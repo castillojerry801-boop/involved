@@ -2,7 +2,7 @@ import type { PersistedWeekProgression } from './prescription'
 
 type CardioTarget = Omit<PersistedWeekProgression, 'week'>
 
-function cardioWorkout(name: string, exerciseId: string, targets: CardioTarget[], notes: string, restSeconds = 0) {
+export function cardioWorkout(name: string, exerciseId: string, targets: CardioTarget[], notes: string, restSeconds = 0) {
   const first = targets[0]
   return {
     name,
@@ -19,7 +19,7 @@ function cardioWorkout(name: string, exerciseId: string, targets: CardioTarget[]
   }
 }
 
-const minutes = (values: number[]) => values.map(duration => ({ durationSeconds: duration * 60 }))
+export const minutes = (values: number[]) => values.map(duration => ({ durationSeconds: duration * 60 }))
 
 const walkIntervals = cardioWorkout(
   'Walk / Jog Intervals',

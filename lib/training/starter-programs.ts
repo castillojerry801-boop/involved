@@ -3,6 +3,7 @@ import { getExerciseById } from '@/lib/exercises'
 import { defaultPrescription, quickEntryToSets } from './program-scheduling'
 import type { PersistedWeekProgression } from './prescription'
 import { starterEndurancePrograms } from './starter-endurance'
+import { starterHybridProgram } from './starter-hybrid'
 
 interface StarterExercise {
   id: string
@@ -172,7 +173,7 @@ export const starterPrograms = [{
     { weekday: 3, workout: gymUpperB },
     { weekday: 4, workout: gymLowerB },
   ],
-}, ...starterEndurancePrograms]
+}, ...starterEndurancePrograms, starterHybridProgram]
 
 function buildExercise(
   key: string,

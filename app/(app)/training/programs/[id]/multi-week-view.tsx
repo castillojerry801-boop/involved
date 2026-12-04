@@ -12,7 +12,7 @@ import {
   type ResolvedPrescription,
 } from '@/lib/training/prescription'
 import { useDistanceUnit, type DistanceUnit, formatDistanceM } from '@/lib/hooks/use-distance-unit'
-import { formatTargetTime } from '@/lib/training/format'
+import { formatProgramTarget } from '@/lib/training/format'
 
 export interface ViewSet {
   targetRepsMin: number | null
@@ -52,23 +52,7 @@ export interface MultiWeekProgramData {
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 function formatPrescription(r: ResolvedPrescription, distUnit: DistanceUnit): string {
-  // Cardio/endurance
-  if (r.durationSeconds != null) {
-    const sets = r.sets > 1 ? `${r.sets} × ` : ''
-    const dist = r.distanceM != null ? ` · ${formatDistanceM(r.distanceM, distUnit)} ${distUnit}` : ''
-    const rpe = r.targetRpe != null ? ` · RPE ${r.targetRpe}` : ''
-    const recovery = r.sets > 1 && r.restSeconds ? ` · ${formatTargetTime(r.restSeconds)} recovery` : ''
-    return `${sets}${formatTargetTime(r.durationSeconds)}${dist}${rpe}${recovery}`
-  }
-  // Strength
-  const reps =
-    r.repsMin != null && r.repsMax != null
-      ? r.repsMin === r.repsMax ? `${r.repsMin}` : `${r.repsMin}–${r.repsMax}`
-      : r.repsMin != null ? `${r.repsMin}` : '—'
-  const parts = [`${r.sets} × ${reps}`]
-  if (r.targetRir != null) parts.push(`RIR ${r.targetRir}`)
-  if (r.load != null) parts.push(`${r.load} kg`)
-  return parts.join(' · ')
+  return formatProgramTarget(r, r.distanceM === null ? null : `${formatDistanceM(r.distanceM, distUnit)} ${distUnit}`)
 }
 
 export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {

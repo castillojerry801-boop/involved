@@ -111,7 +111,7 @@ export default async function ProgramDetailPage({ params }: { params: Promise<{ 
               )}
             </div>
             {program.description && (
-              <p className="mt-0.5 text-sm text-zinc-300">{program.description}</p>
+              <p className="mt-0.5 whitespace-pre-line text-sm text-zinc-300">{program.description}</p>
             )}
             <p className="text-xs text-zinc-300 mt-0.5">{program.days.length} day{program.days.length !== 1 ? 's' : ''}</p>
           </div>

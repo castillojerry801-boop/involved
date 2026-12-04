@@ -7,7 +7,7 @@ import { ArrowLeft, ArrowLeftRight, Plus, Trash2, Copy, Loader2, Calendar } from
 import { cn } from '@/lib/utils'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import type { ExerciseMeta } from '@/lib/exercises'
-import { formatTargetTime } from '@/lib/training/format'
+import { formatProgramTarget } from '@/lib/training/format'
 import { resolveExercisePrescriptionForWeek, type PersistedWeekProgression } from '@/lib/training/prescription'
 import { formatDistanceM, useDistanceUnit } from '@/lib/hooks/use-distance-unit'
 import {
@@ -102,7 +102,7 @@ function PrescriptionEditor({
 }) {
   const showWeight = ['strength', 'assisted', 'carry'].includes(trackingType)
   const showReps = !['cardio', 'isometric'].includes(trackingType)
-  const showDuration = ['cardio', 'isometric', 'intervals'].includes(trackingType)
+  const showDuration = ['cardio', 'carry', 'isometric', 'intervals'].includes(trackingType)
 
   const u = <K extends keyof QuickPrescription>(field: K, value: QuickPrescription[K]) =>
     onChange({ ...prescription, [field]: value })
@@ -343,8 +343,10 @@ function ExerciseCard({
   onToggleAdvanced: () => void
 }) {
   const { unit: distanceUnit } = useDistanceUnit()
-  const weeklyTargets = ex.trackingType === 'cardio' && ex.weekProgressions?.length
-    ? [1, ...ex.weekProgressions.map(target => target.week)].map(week => resolveExercisePrescriptionForWeek(ex, week))
+  const weeklyTargets = ex.weekProgressions?.length
+    ? [...new Set([1, ...ex.weekProgressions.map(target => target.week)])]
+      .sort((a, b) => a - b)
+      .map(week => resolveExercisePrescriptionForWeek(ex, week))
     : []
 
   return (
@@ -409,11 +411,11 @@ function ExerciseCard({
             <dl className="mt-2 space-y-1 tabular-nums">
               {weeklyTargets.map(target => (
                 <div key={target.week} className="flex flex-wrap justify-between gap-x-3 border-b border-zinc-100 py-1 dark:border-zinc-800">
-                  <dt>Week {target.week}</dt>
+                  <dt>Week {target.week}{target.deload ? ' · Lighter week' : ''}</dt>
                   <dd>
-                    {target.sets > 1 ? `${target.sets} × ` : ''}
-                    {target.durationSeconds !== null ? formatTargetTime(target.durationSeconds) : '—'}
-                    {target.distanceM !== null ? ` · ${formatDistanceM(target.distanceM, distanceUnit)} ${distanceUnit}` : ''}
+                    {formatProgramTarget(target, target.distanceM === null
+                      ? null
+                      : `${formatDistanceM(target.distanceM, distanceUnit)} ${distanceUnit}`)}
                   </dd>
                 </div>
               ))}

@@ -50,7 +50,7 @@ export default async function ProgramsPage() {
           Starter programs
         </h2>
         <div className="space-y-5">
-          {['Strength', 'Endurance'].map(category => (
+          {['Strength', 'Endurance', 'Hybrid'].map(category => (
             <div key={category}>
               <h3 className="mb-2 text-sm font-semibold text-zinc-700 dark:text-zinc-300">{category}</h3>
               <div className="flex flex-col gap-3">

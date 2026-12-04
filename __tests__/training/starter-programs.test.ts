@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { getStarterProgram, starterPrograms } from '@/lib/training/starter-programs'
 import { resolveExercisePrescriptionForWeek } from '@/lib/training/prescription'
 import { validProgramWeeks } from '@/lib/training/program-week-schema'
+import { formatProgramTarget } from '@/lib/training/format'
 
 describe('starter programs', () => {
   it('builds editable days with catalog exercises and unique keys for each starter', () => {
@@ -97,5 +98,26 @@ describe('starter programs', () => {
     expect(rides.map(ride => resolveExercisePrescriptionForWeek(ride, 6).durationSeconds)).toEqual([1500, 1500, 2100])
     expect(rides.every(ride => ride.sets.length === 1)).toBe(true)
     expect(validProgramWeeks(program.durationWeeks, rides)).toBe(true)
+  })
+
+  it('reduces work in Hybrid Foundations week four and repeats the week-one benchmark in week eight', () => {
+    const program = getStarterProgram('hybrid-foundations')!
+    expect(program.durationWeeks).toBe(8)
+    expect(program.days.map(day => [day.weekday, day.exercises[0].trackingType])).toEqual([
+      [0, 'strength'], [1, 'cardio'], [2, 'strength'], [4, 'strength'], [5, 'cardio'],
+    ])
+    const squat = program.days[0].exercises[0]
+    const carry = program.days[3].exercises.at(-1)!
+    const benchmark = program.days[4].exercises[0]
+    const lighterSquat = resolveExercisePrescriptionForWeek(squat, 4)
+    expect(lighterSquat).toMatchObject({ sets: 2, targetRir: 4, deload: true })
+    expect(formatProgramTarget(lighterSquat, null)).toBe('2 × 5–8 · RIR 4')
+    expect(resolveExercisePrescriptionForWeek(squat, 6)).toMatchObject({ sets: 4, targetRir: 2 })
+    expect(resolveExercisePrescriptionForWeek(carry, 4)).toMatchObject({ sets: 1, durationSeconds: 20 })
+    expect(resolveExercisePrescriptionForWeek(carry, 7)).toMatchObject({ sets: 2, durationSeconds: 40 })
+    expect([1, 4, 7, 8].map(week => resolveExercisePrescriptionForWeek(benchmark, week).durationSeconds))
+      .toEqual([1500, 1380, 2520, 1500])
+    expect(program.description).toContain('Do Squat Focus, Press & Row Focus, and Steady Endurance')
+    expect(validProgramWeeks(program.durationWeeks, program.days.flatMap(day => day.exercises))).toBe(true)
   })
 })
