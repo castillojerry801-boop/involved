@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import Link from 'next/link'
 import { ArrowLeft, ArrowLeftRight, Plus, Trash2, Copy, Loader2, Calendar } from 'lucide-react'
@@ -417,6 +417,7 @@ export default function ProgramBuilder({
   saveLabel = 'Save program',
   onSave,
 }: ProgramBuilderProps) {
+  const descriptionId = useId()
   const [name, setName] = useState(initialName)
   const [description, setDescription] = useState(initialDescription)
   const [days, setDays] = useState<ProgramDay[]>(
@@ -658,9 +659,10 @@ export default function ProgramBuilder({
           />
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium text-zinc-500">Description (optional)</label>
-          <input
-            type="text"
+          <label htmlFor={descriptionId} className="mb-1 block text-xs font-medium text-zinc-500">Description (optional)</label>
+          <textarea
+            id={descriptionId}
+            rows={initialDescription ? 5 : 2}
             value={description}
             onChange={e => setDescription(e.target.value)}
             placeholder="6-day PPL with progressive overload"

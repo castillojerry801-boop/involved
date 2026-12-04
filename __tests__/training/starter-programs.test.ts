@@ -31,6 +31,22 @@ describe('starter programs', () => {
     expect(program?.days.flatMap(day => day.exercises).every(exercise => exercise.sets.length === 2)).toBe(true)
   })
 
+  it('schedules Home Strength on three days with only bodyweight and band exercises', () => {
+    const program = getStarterProgram('home-strength')
+    expect(program?.days.map(day => [day.weekday, day.name])).toEqual([
+      [0, 'Home Full Body A'],
+      [2, 'Home Full Body B'],
+      [4, 'Home Full Body A'],
+    ])
+    for (const day of program!.days) {
+      expect(day.exercises).toHaveLength(5)
+      for (const exercise of day.exercises) {
+        expect(['body weight', 'band', 'resistance band']).toContain(exercise.exercise?.equipment)
+        expect(exercise.sets).toHaveLength(2)
+      }
+    }
+  })
+
   it('returns no program for an unknown starter', () => {
     expect(getStarterProgram('unknown')).toBeNull()
   })
