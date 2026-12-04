@@ -103,10 +103,15 @@ function PrescriptionEditor({
   const showWeight = ['strength', 'assisted', 'carry'].includes(trackingType)
   const showReps = !['cardio', 'isometric'].includes(trackingType)
   const showDuration = ['cardio', 'carry', 'isometric', 'intervals'].includes(trackingType)
+  const showMinutes = trackingType === 'cardio' || trackingType === 'intervals'
+  const duration = prescription.duration ?? 0
+  const minutes = Math.floor(duration / 60)
+  const seconds = showMinutes ? duration % 60 : duration
 
   const u = <K extends keyof QuickPrescription>(field: K, value: QuickPrescription[K]) =>
     onChange({ ...prescription, [field]: value })
   const { unit, toDisplay, fromInput } = useWeightUnit()
+  const durationInputClass = 'w-14 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1.5 text-xs text-center text-zinc-900 dark:text-white focus:outline-none'
 
   return (
     <div className="mt-2 space-y-2">
@@ -149,14 +154,36 @@ function PrescriptionEditor({
         )}
         {showDuration && (
           <div className="flex items-center gap-1">
+            {showMinutes && (
+              <>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  aria-label="Duration minutes"
+                  min={0}
+                  value={prescription.duration === null ? '' : minutes}
+                  onChange={e => u('duration', (Math.max(0, parseInt(e.target.value, 10) || 0) * 60 + seconds) || null)}
+                  onFocus={e => e.currentTarget.select()}
+                  placeholder="0"
+                  className={durationInputClass}
+                />
+                <span className="text-xs text-zinc-400">min</span>
+              </>
+            )}
             <input
               type="number"
-              min={1}
-              value={prescription.duration ?? ''}
-              onChange={e => u('duration', e.target.value ? parseInt(e.target.value) : null)}
+              inputMode="numeric"
+              aria-label="Duration seconds"
+              min={showMinutes ? 0 : 1}
+              max={showMinutes ? 59 : undefined}
+              value={prescription.duration === null ? '' : seconds}
+              onChange={e => {
+                const amount = Math.max(0, parseInt(e.target.value, 10) || 0)
+                u('duration', (showMinutes ? minutes * 60 + Math.min(amount, 59) : amount) || null)
+              }}
               onFocus={e => e.currentTarget.select()}
-              placeholder="sec"
-              className="w-14 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1.5 text-xs text-center text-zinc-900 dark:text-white focus:outline-none"
+              placeholder="0"
+              className={durationInputClass}
             />
             <span className="text-xs text-zinc-400">sec</span>
           </div>
