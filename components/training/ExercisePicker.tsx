@@ -11,17 +11,22 @@ import { ExerciseDetailModal } from './exercise-detail-modal'
 // ── ExerciseDB mode ───────────────────────────────────────────────────────────
 
 const BODY_PARTS = ['all', 'back', 'chest', 'shoulders', 'upper arms', 'lower arms', 'upper legs', 'lower legs', 'waist', 'neck', 'cardio']
+  .map(id => ({ id, label: id === 'all' ? 'All body parts' : id }))
 
+const ALL_EQUIPMENT = { id: null, label: 'All equipment' }
 const PRIMARY_EQUIPMENT = [
-  'body weight', 'dumbbell', 'kettlebell', 'cable', 'barbell', 'leverage machine',
-  'band', 'smith machine', 'weighted', 'stability ball',
-  'ez barbell', 'medicine ball', 'sled machine', 'resistance band',
-].map(id => ({ id, label: id }))
+  ALL_EQUIPMENT,
+  ...[
+    'body weight', 'dumbbell', 'kettlebell', 'cable', 'barbell', 'leverage machine',
+    'band', 'smith machine', 'weighted', 'stability ball',
+    'ez barbell', 'medicine ball', 'sled machine', 'resistance band',
+  ].map(id => ({ id, label: id })),
+]
 
 // ── YMove mode ────────────────────────────────────────────────────────────────
 
 const MOVEMENT_FAMILIES: { id: string; label: string }[] = [
-  { id: 'all',                 label: 'All' },
+  { id: 'all',                 label: 'All movements' },
   { id: 'fam_squat',           label: 'Squat' },
   { id: 'fam_lunge',           label: 'Lunge' },
   { id: 'fam_hip_hinge',       label: 'Hip Hinge' },
@@ -44,7 +49,8 @@ const MOVEMENT_FAMILIES: { id: string; label: string }[] = [
   { id: 'fam_neck',            label: 'Neck' },
 ]
 
-const YMOVE_EQUIPMENT: { id: string; label: string }[] = [
+const YMOVE_EQUIPMENT = [
+  ALL_EQUIPMENT,
   { id: 'bodyweight', label: 'Bodyweight' },
   { id: 'dumbbell',   label: 'Dumbbell' },
   { id: 'kettlebell', label: 'Kettlebell' },
@@ -65,10 +71,11 @@ export { normalizeExdbEquipment as exdbToEqFamily }
 
 const YMOVE_PAGE_SIZE = 20
 
-function EquipmentFilters({ options, selected, onSelect }: {
-  options: { id: string; label: string }[]
-  selected: string | null
-  onSelect: (equipment: string | null) => void
+function ScrollableFilters<T extends string | null>({ label, options, selected, onSelect }: {
+  label: string
+  options: { id: T; label: string }[]
+  selected: T
+  onSelect: (id: T) => void
 }) {
   const rowRef = useRef<HTMLDivElement>(null)
   const [scrollable, setScrollable] = useState({ left: false, right: false })
@@ -96,14 +103,14 @@ function EquipmentFilters({ options, selected, onSelect }: {
   const arrowClass = 'flex size-8 shrink-0 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800'
 
   return (
-    <div role="group" aria-label="Equipment" className="shrink-0 px-4 pt-2 pb-2">
-      <p className="mb-1 text-xs font-semibold text-zinc-600 dark:text-zinc-300">Equipment</p>
+    <div role="group" aria-label={label} className="shrink-0 px-4 pb-2">
+      <p className="mb-1 text-xs font-semibold text-zinc-600 dark:text-zinc-300">{label}</p>
       <div className="flex items-start gap-1">
-        <button type="button" aria-label="Scroll equipment left" disabled={!scrollable.left} onClick={() => scroll(-1)} className={arrowClass}>
+        <button type="button" aria-label={`Scroll ${label.toLowerCase()} left`} disabled={!scrollable.left} onClick={() => scroll(-1)} className={arrowClass}>
           <ChevronLeft aria-hidden="true" className="size-4" />
         </button>
         <div ref={rowRef} onScroll={updateScroll} className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto scroll-smooth pb-1 [scrollbar-width:thin] motion-reduce:scroll-auto">
-          {[{ id: null, label: 'All equipment' }, ...options].map(({ id, label }) => (
+          {options.map(({ id, label }) => (
             <button
               key={id ?? 'all'}
               type="button"
@@ -120,7 +127,7 @@ function EquipmentFilters({ options, selected, onSelect }: {
             </button>
           ))}
         </div>
-        <button type="button" aria-label="Scroll equipment right" disabled={!scrollable.right} onClick={() => scroll(1)} className={arrowClass}>
+        <button type="button" aria-label={`Scroll ${label.toLowerCase()} right`} disabled={!scrollable.right} onClick={() => scroll(1)} className={arrowClass}>
           <ChevronRight aria-hidden="true" className="size-4" />
         </button>
       </div>
@@ -426,27 +433,8 @@ export default function ExercisePicker({
       {/* Filters — rendered once mode is known */}
       {ymoveMode === false && (
         <>
-          {/* Body part pills */}
-          <div className="px-4 pb-1 shrink-0 overflow-x-auto scrollbar-none">
-            <div className="flex gap-1.5 w-max">
-              {BODY_PARTS.map(bp => (
-                <button
-                  key={bp}
-                  onClick={() => handleBodyPart(bp)}
-                  className={cn(
-                    'px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors capitalize',
-                    bodyPart === bp
-                      ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
-                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700',
-                  )}
-                >
-                  {bp}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <EquipmentFilters options={PRIMARY_EQUIPMENT} selected={equipment} onSelect={handleEquipment} />
+          <ScrollableFilters label="Body part" options={BODY_PARTS} selected={bodyPart} onSelect={handleBodyPart} />
+          <ScrollableFilters label="Equipment" options={PRIMARY_EQUIPMENT} selected={equipment} onSelect={handleEquipment} />
         </>
       )}
 
@@ -481,32 +469,13 @@ export default function ExercisePicker({
             </div>
           )}
 
-          {/* Movement family pills */}
-          <div className="px-4 pb-1 shrink-0 overflow-x-auto scrollbar-none">
-            <div className="flex gap-1.5 w-max">
-              {MOVEMENT_FAMILIES.map(fam => (
-                <button
-                  key={fam.id}
-                  onClick={() => handleMovement(fam.id)}
-                  className={cn(
-                    'px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors',
-                    movement === fam.id
-                      ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
-                      : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700',
-                  )}
-                >
-                  {fam.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <EquipmentFilters options={YMOVE_EQUIPMENT} selected={eqFamily} onSelect={handleEqFamily} />
+          <ScrollableFilters label="Movement" options={MOVEMENT_FAMILIES} selected={movement} onSelect={handleMovement} />
+          <ScrollableFilters label="Equipment" options={YMOVE_EQUIPMENT} selected={eqFamily} onSelect={handleEqFamily} />
         </>
       )}
 
       {/* Results */}
-      <div ref={scrollRef} className="flex-1 overflow-y-auto">
+      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {loading || ymoveMode === null ? (
           <div className="flex justify-center py-12">
             <Loader2 className="size-5 animate-spin text-zinc-400" />
