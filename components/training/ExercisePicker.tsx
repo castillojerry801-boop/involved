@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Image from 'next/image'
-import { Search, X, Plus, Loader2, Dumbbell, ChevronDown, ArrowLeftRight } from 'lucide-react'
+import { Search, X, Plus, Loader2, Dumbbell, ChevronLeft, ChevronRight, ArrowLeftRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { normalizeExdbEquipment } from '@/lib/ymove/hierarchy-scorer'
@@ -13,10 +13,10 @@ import { ExerciseDetailModal } from './exercise-detail-modal'
 const BODY_PARTS = ['all', 'back', 'chest', 'shoulders', 'upper arms', 'lower arms', 'upper legs', 'lower legs', 'waist', 'neck', 'cardio']
 
 const PRIMARY_EQUIPMENT = [
-  'body weight', 'dumbbell', 'cable', 'barbell', 'leverage machine',
-  'band', 'smith machine', 'weighted', 'kettlebell', 'stability ball',
+  'body weight', 'dumbbell', 'kettlebell', 'cable', 'barbell', 'leverage machine',
+  'band', 'smith machine', 'weighted', 'stability ball',
   'ez barbell', 'medicine ball', 'sled machine', 'resistance band',
-]
+].map(id => ({ id, label: id }))
 
 // ── YMove mode ────────────────────────────────────────────────────────────────
 
@@ -45,12 +45,12 @@ const MOVEMENT_FAMILIES: { id: string; label: string }[] = [
 ]
 
 const YMOVE_EQUIPMENT: { id: string; label: string }[] = [
-  { id: 'barbell',    label: 'Barbell' },
+  { id: 'bodyweight', label: 'Bodyweight' },
   { id: 'dumbbell',   label: 'Dumbbell' },
+  { id: 'kettlebell', label: 'Kettlebell' },
+  { id: 'barbell',    label: 'Barbell' },
   { id: 'cable',      label: 'Cable' },
   { id: 'machine',    label: 'Machine' },
-  { id: 'kettlebell', label: 'Kettlebell' },
-  { id: 'bodyweight', label: 'Bodyweight' },
   { id: 'band',       label: 'Band' },
   { id: 'smith',      label: 'Smith' },
   { id: 'weighted',   label: 'Weighted' },
@@ -64,6 +64,69 @@ const YMOVE_EQUIPMENT: { id: string; label: string }[] = [
 export { normalizeExdbEquipment as exdbToEqFamily }
 
 const YMOVE_PAGE_SIZE = 20
+
+function EquipmentFilters({ options, selected, onSelect }: {
+  options: { id: string; label: string }[]
+  selected: string | null
+  onSelect: (equipment: string | null) => void
+}) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  const [scrollable, setScrollable] = useState({ left: false, right: false })
+  const updateScroll = useCallback(() => {
+    const row = rowRef.current
+    if (!row) return
+    const left = row.scrollLeft > 1
+    const right = row.scrollLeft + row.clientWidth < row.scrollWidth - 1
+    setScrollable(previous => previous.left === left && previous.right === right ? previous : { left, right })
+  }, [])
+
+  useEffect(() => {
+    const row = rowRef.current
+    if (!row) return
+    const observer = new ResizeObserver(updateScroll)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [updateScroll])
+
+  const scroll = (direction: -1 | 1) => {
+    const row = rowRef.current
+    if (row) row.scrollBy({ left: direction * row.clientWidth * 0.8 })
+  }
+
+  const arrowClass = 'flex size-8 shrink-0 items-center justify-center rounded-lg text-zinc-600 hover:bg-zinc-100 disabled:opacity-30 dark:text-zinc-300 dark:hover:bg-zinc-800'
+
+  return (
+    <div role="group" aria-label="Equipment" className="shrink-0 px-4 pt-2 pb-2">
+      <p className="mb-1 text-xs font-semibold text-zinc-600 dark:text-zinc-300">Equipment</p>
+      <div className="flex items-start gap-1">
+        <button type="button" aria-label="Scroll equipment left" disabled={!scrollable.left} onClick={() => scroll(-1)} className={arrowClass}>
+          <ChevronLeft aria-hidden="true" className="size-4" />
+        </button>
+        <div ref={rowRef} onScroll={updateScroll} className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto scroll-smooth pb-1 [scrollbar-width:thin] motion-reduce:scroll-auto">
+          {[{ id: null, label: 'All equipment' }, ...options].map(({ id, label }) => (
+            <button
+              key={id ?? 'all'}
+              type="button"
+              aria-pressed={selected === id}
+              onClick={() => onSelect(id)}
+              className={cn(
+                'min-h-8 shrink-0 whitespace-nowrap rounded-full px-3 text-xs font-semibold capitalize transition-colors',
+                selected === id
+                  ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900'
+                  : 'bg-zinc-100 text-zinc-600 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700',
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <button type="button" aria-label="Scroll equipment right" disabled={!scrollable.right} onClick={() => scroll(1)} className={arrowClass}>
+          <ChevronRight aria-hidden="true" className="size-4" />
+        </button>
+      </div>
+    </div>
+  )
+}
 
 interface YmoveItem extends ExerciseMeta {
   source: 'ymove'
@@ -108,12 +171,10 @@ export default function ExercisePicker({
   // ExerciseDB mode filters
   const [bodyPart, setBodyPart] = useState('all')
   const [equipment, setEquipment] = useState<string | null>(null)
-  const [showEquipment, setShowEquipment] = useState(false)
 
   // YMove mode filters
   const [movement, setMovement] = useState('all')
   const [eqFamily, setEqFamily] = useState<string | null>(null)
-  const [showEqFamily, setShowEqFamily] = useState(false)
 
   // Pagination state (YMove mode only)
   const [page, setPage] = useState(1)
@@ -143,8 +204,8 @@ export default function ExercisePicker({
   const [exercises, setExercises] = useState<ExerciseMeta[]>([])
   const [loading, setLoading] = useState(true)
   const [previewExercise, setPreviewExercise] = useState<ExerciseMeta | null>(null)
-  const inputRef = useRef<HTMLInputElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const searchRef = useRef<AbortController | null>(null)
   const scrollRef = useRef<HTMLDivElement>(null)
   const savedScrollRef = useRef<number>(0)
 
@@ -168,6 +229,11 @@ export default function ExercisePicker({
       .catch(() => setYmoveMode(false))
   }, [])
 
+  useEffect(() => () => {
+    if (debounceRef.current) clearTimeout(debounceRef.current)
+    searchRef.current?.abort()
+  }, [])
+
   /**
    * Fetch YMove exercises for the given filters/page.
    *
@@ -184,6 +250,10 @@ export default function ExercisePicker({
     pg: number,
     profileActive: boolean,
   ) => {
+    searchRef.current?.abort()
+    const request = new AbortController()
+    searchRef.current = request
+    const { signal } = request
     const isFirstPage = pg === 1
     if (isFirstPage) {
       setLoading(true)
@@ -206,61 +276,75 @@ export default function ExercisePicker({
       if (isFirstPage) {
         // On first page: fetch catalog + custom exercises in parallel
         const [ymoveRes, customRes] = await Promise.all([
-          fetch(`/api/training/exercises/ymove?${params}`),
-          fetch(`/api/training/exercises?includeCustom=true&q=${encodeURIComponent(query)}&limit=20`),
+          fetch(`/api/training/exercises/ymove?${params}`, { signal }),
+          fetch(`/api/training/exercises?includeCustom=true&q=${encodeURIComponent(query)}&limit=20`, { signal }),
         ])
 
         const ymoveData = await ymoveRes.json() as { items: YmoveItem[]; total: number; pages: number }
         const customData = await customRes.json() as { exercises: ExerciseMeta[] }
+        if (signal.aborted) return
 
         const ymoveItems = ymoveData.items ?? []
-        const customItems = (customData.exercises ?? []).filter(e => e.isCustom)
+        const customItems = (customData.exercises ?? []).filter(
+          e => e.isCustom && (!eq || normalizeExdbEquipment(e.equipment.toLowerCase()) === eq),
+        )
 
         setTotalPages(ymoveData.pages ?? 1)
         setExercises([...customItems, ...ymoveItems])
       } else {
         // Load More: only fetch the next catalog page, append to existing list
-        const ymoveRes = await fetch(`/api/training/exercises/ymove?${params}`)
+        const ymoveRes = await fetch(`/api/training/exercises/ymove?${params}`, { signal })
         const ymoveData = await ymoveRes.json() as { items: YmoveItem[]; total: number; pages: number }
+        if (signal.aborted) return
 
         setTotalPages(ymoveData.pages ?? 1)
         setPage(pg)
         setExercises(prev => [...prev, ...(ymoveData.items ?? [])])
       }
     } catch {
-      if (isFirstPage) setExercises([])
+      if (!signal.aborted && isFirstPage) setExercises([])
     } finally {
-      setLoading(false)
-      setLoadingMore(false)
+      if (!signal.aborted) {
+        setLoading(false)
+        setLoadingMore(false)
+      }
     }
   }, [allowedFamilies])
 
   const searchExdb = useCallback(async (query: string, bp: string, eq: string | null) => {
+    searchRef.current?.abort()
+    const request = new AbortController()
+    searchRef.current = request
+    const { signal } = request
     setLoading(true)
     try {
       const params = new URLSearchParams({ q: query, includeCustom: 'true', limit: '60' })
       if (bp !== 'all') params.set('bodyPart', bp)
       if (eq) params.set('equipment', eq)
-      const res = await fetch(`/api/training/exercises?${params}`)
+      const res = await fetch(`/api/training/exercises?${params}`, { signal })
       const data = await res.json() as { exercises: ExerciseMeta[] }
-      setExercises(data.exercises ?? [])
+      if (signal.aborted) return
+      setExercises((data.exercises ?? []).filter(e => {
+        if (!eq || !e.isCustom) return true
+        const equipmentId = e.equipment.toLowerCase()
+        const family = normalizeExdbEquipment(eq)
+        return equipmentId === eq || (family !== null && normalizeExdbEquipment(equipmentId) === family)
+      }))
     } catch {
-      setExercises([])
+      if (!signal.aborted) setExercises([])
     } finally {
-      setLoading(false)
+      if (!signal.aborted) setLoading(false)
     }
   }, [])
 
   // Kick off initial search once the mode is known
   useEffect(() => {
     if (ymoveMode === null) return
-    inputRef.current?.focus()
-    if (ymoveMode) {
-      // eslint-disable-next-line react-hooks/exhaustive-deps
-      searchYmove('', 'all', null, 1, profileFilterActive)
-    } else {
-      searchExdb('', 'all', null)
-    }
+    const frame = requestAnimationFrame(() => {
+      if (ymoveMode) searchYmove('', 'all', null, 1, profileFilterActive)
+      else searchExdb('', 'all', null)
+    })
+    return () => cancelAnimationFrame(frame)
     // profileFilterActive intentionally excluded — only the initial value matters here
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ymoveMode, searchYmove, searchExdb])
@@ -283,6 +367,7 @@ export default function ExercisePicker({
   }
   const handleEquipment = (eq: string | null) => {
     setEquipment(eq)
+    if (debounceRef.current) clearTimeout(debounceRef.current)
     searchExdb(q, bodyPart, eq)
   }
 
@@ -294,6 +379,7 @@ export default function ExercisePicker({
   }
   const handleEqFamily = (eq: string | null) => {
     setEqFamily(eq)
+    if (debounceRef.current) clearTimeout(debounceRef.current)
     searchYmove(q, movement, eq, 1, profileFilterActive)
   }
   // Profile filter toggle — re-fetches page 1 with the new filter state
@@ -328,7 +414,6 @@ export default function ExercisePicker({
         <div className="relative">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-zinc-400" />
           <input
-            ref={inputRef}
             type="text"
             value={q}
             onChange={e => handleQueryChange(e.target.value)}
@@ -361,60 +446,7 @@ export default function ExercisePicker({
             </div>
           </div>
 
-          {/* Equipment filter */}
-          <div className="px-4 pb-2 shrink-0">
-            <button
-              onClick={() => setShowEquipment(v => !v)}
-              className={cn(
-                'flex items-center gap-1 text-xs font-medium transition-colors mb-1',
-                equipment
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300',
-              )}
-            >
-              <ChevronDown className={cn('size-3 transition-transform', showEquipment && 'rotate-180')} />
-              {equipment ? `Equipment: ${equipment}` : 'Filter by equipment'}
-              {equipment && (
-                <button
-                  onClick={e => { e.stopPropagation(); handleEquipment(null) }}
-                  className="ml-1 text-zinc-400 hover:text-zinc-600"
-                >
-                  <X className="size-3" />
-                </button>
-              )}
-            </button>
-            {showEquipment && (
-              <div className="overflow-x-auto scrollbar-none">
-                <div className="flex gap-1.5 w-max">
-                  <button
-                    onClick={() => { handleEquipment(null); setShowEquipment(false) }}
-                    className={cn(
-                      'px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors',
-                      !equipment
-                        ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
-                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700',
-                    )}
-                  >
-                    All
-                  </button>
-                  {PRIMARY_EQUIPMENT.map(eq => (
-                    <button
-                      key={eq}
-                      onClick={() => { handleEquipment(equipment === eq ? null : eq); setShowEquipment(false) }}
-                      className={cn(
-                        'px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors capitalize',
-                        equipment === eq
-                          ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
-                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700',
-                      )}
-                    >
-                      {eq}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <EquipmentFilters options={PRIMARY_EQUIPMENT} selected={equipment} onSelect={handleEquipment} />
         </>
       )}
 
@@ -469,62 +501,7 @@ export default function ExercisePicker({
             </div>
           </div>
 
-          {/* Equipment family filter */}
-          <div className="px-4 pb-2 shrink-0">
-            <button
-              onClick={() => setShowEqFamily(v => !v)}
-              className={cn(
-                'flex items-center gap-1 text-xs font-medium transition-colors mb-1',
-                eqFamily
-                  ? 'text-emerald-600 dark:text-emerald-400'
-                  : 'text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300',
-              )}
-            >
-              <ChevronDown className={cn('size-3 transition-transform', showEqFamily && 'rotate-180')} />
-              {eqFamily
-                ? `Equipment: ${YMOVE_EQUIPMENT.find(e => e.id === eqFamily)?.label ?? eqFamily}`
-                : 'Filter by equipment'}
-              {eqFamily && (
-                <button
-                  onClick={e => { e.stopPropagation(); handleEqFamily(null) }}
-                  className="ml-1 text-zinc-400 hover:text-zinc-600"
-                >
-                  <X className="size-3" />
-                </button>
-              )}
-            </button>
-            {showEqFamily && (
-              <div className="overflow-x-auto scrollbar-none">
-                <div className="flex gap-1.5 w-max">
-                  <button
-                    onClick={() => { handleEqFamily(null); setShowEqFamily(false) }}
-                    className={cn(
-                      'px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors',
-                      !eqFamily
-                        ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
-                        : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700',
-                    )}
-                  >
-                    All
-                  </button>
-                  {YMOVE_EQUIPMENT.map(eq => (
-                    <button
-                      key={eq.id}
-                      onClick={() => { handleEqFamily(eqFamily === eq.id ? null : eq.id); setShowEqFamily(false) }}
-                      className={cn(
-                        'px-3 py-1 rounded-full text-xs font-semibold whitespace-nowrap transition-colors',
-                        eqFamily === eq.id
-                          ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
-                          : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700',
-                      )}
-                    >
-                      {eq.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
+          <EquipmentFilters options={YMOVE_EQUIPMENT} selected={eqFamily} onSelect={handleEqFamily} />
         </>
       )}
 
