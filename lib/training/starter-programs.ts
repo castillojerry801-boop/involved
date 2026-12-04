@@ -5,6 +5,7 @@ import { defaultPrescription, quickEntryToSets } from './program-scheduling'
 interface StarterExercise {
   id: string
   reps: [number, number]
+  sets?: number
   trackingType?: ProgramExercise['trackingType']
   restSeconds?: number
   notes?: string
@@ -83,6 +84,56 @@ const homeWorkoutB = {
   ] satisfies StarterExercise[],
 }
 
+const gymUpperA = {
+  name: 'Upper A',
+  focus: 'Bench press and upper-body strength',
+  exercises: [
+    { id: '0025', reps: [5, 8], sets: 3, restSeconds: 150 },
+    { id: '0861', reps: [8, 12], sets: 3, restSeconds: 120 },
+    { id: '0198', reps: [8, 12], sets: 3 },
+    { id: '0334', reps: [12, 15], restSeconds: 60 },
+    { id: '0201', reps: [10, 15], restSeconds: 60 },
+    { id: '0294', reps: [10, 15], restSeconds: 60 },
+  ] satisfies StarterExercise[],
+}
+
+const gymLowerA = {
+  name: 'Lower A',
+  focus: 'Squat and hinge strength',
+  exercises: [
+    { id: '0043', reps: [5, 8], sets: 3, restSeconds: 150 },
+    { id: '0085', reps: [6, 10], sets: 3, restSeconds: 120 },
+    { id: '0586', reps: [10, 15] },
+    { id: '0417', reps: [10, 15], restSeconds: 60 },
+    { id: '0276', reps: [6, 10], trackingType: 'bodyweight', restSeconds: 45, notes: 'Reps per side.' },
+  ] satisfies StarterExercise[],
+}
+
+const gymUpperB = {
+  name: 'Upper B',
+  focus: 'Incline pressing, back and arms',
+  exercises: [
+    { id: '0314', reps: [8, 12], sets: 3, restSeconds: 120 },
+    { id: '0327', reps: [8, 12], sets: 3, restSeconds: 120 },
+    { id: '0405', reps: [8, 12], sets: 3 },
+    { id: '0198', reps: [10, 15] },
+    { id: '1724', reps: [10, 15], restSeconds: 60 },
+    { id: '0313', reps: [10, 15], restSeconds: 60 },
+  ] satisfies StarterExercise[],
+}
+
+const gymLowerB = {
+  name: 'Lower B',
+  focus: 'Leg press, single-leg work and hamstrings',
+  exercises: [
+    { id: '0739', reps: [8, 12], sets: 3, restSeconds: 120 },
+    { id: '0381', reps: [8, 12], restSeconds: 90, notes: 'Reps per leg.' },
+    { id: '0599', reps: [10, 15], sets: 3 },
+    { id: '0585', reps: [10, 15], restSeconds: 60 },
+    { id: '0594', reps: [12, 15], restSeconds: 60 },
+  ] satisfies StarterExercise[],
+}
+
 export const starterPrograms = [{
   slug: 'dumbbell-foundations',
   name: 'Dumbbell Foundations',
@@ -103,18 +154,36 @@ export const starterPrograms = [{
     { weekday: 2, workout: homeWorkoutB },
     { weekday: 4, workout: homeWorkoutA },
   ],
+}, {
+  slug: 'gym-strength-and-muscle',
+  name: 'Gym Strength & Muscle',
+  summary: 'Regular lifters · 4 days a week · About 45–60 min · Full gym',
+  description: 'Repeat this upper/lower split for six weeks. Do a few lighter warm-up sets before the first lift. In week one, pick loads that leave 2–3 reps in reserve. Add reps within the range over time. Once every working set reaches the top of its range with good form, make the smallest available weight increase and work up from the low end again. If you miss a day, pick up with that workout the next time you train and keep a day between sessions that train the same muscles.',
+  schedule: [
+    { weekday: 0, workout: gymUpperA },
+    { weekday: 1, workout: gymLowerA },
+    { weekday: 3, workout: gymUpperB },
+    { weekday: 4, workout: gymLowerB },
+  ],
 }]
 
 function buildExercise(
   key: string,
-  { id: exerciseId, reps: [repsMin, repsMax], trackingType = 'strength', restSeconds = 90, notes = '' }: StarterExercise,
+  {
+    id: exerciseId,
+    reps: [repsMin, repsMax],
+    sets: workingSets = 2,
+    trackingType = 'strength',
+    restSeconds = 90,
+    notes = '',
+  }: StarterExercise,
 ): ProgramExercise {
   const exercise = getExerciseById(exerciseId)
   if (!exercise) throw new Error(`Starter program exercise ${exerciseId} is missing from the catalog`)
 
   const sets = quickEntryToSets({
     ...defaultPrescription(trackingType),
-    sets: 2,
+    sets: workingSets,
     repsMin,
     repsMax,
     rest: restSeconds,

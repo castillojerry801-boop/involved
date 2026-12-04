@@ -47,6 +47,26 @@ describe('starter programs', () => {
     }
   })
 
+  it('alternates gym upper and lower days and preserves distinct working-set prescriptions', () => {
+    const program = getStarterProgram('gym-strength-and-muscle')
+    expect(program?.days.map(day => [day.weekday, day.name])).toEqual([
+      [0, 'Upper A'],
+      [1, 'Lower A'],
+      [3, 'Upper B'],
+      [4, 'Lower B'],
+    ])
+    const [upperA, lowerA, upperB, lowerB] = program!.days
+    expect([upperA, lowerA, upperB, lowerB].map(day => day.exercises[0].exerciseId))
+      .toEqual(['0025', '0043', '0314', '0739'])
+    expect(upperA.exercises[0].sets).toHaveLength(3)
+    expect(upperA.exercises[0].sets[0]).toMatchObject({
+      targetRepsMin: 5,
+      targetRepsMax: 8,
+      restSeconds: 150,
+    })
+    expect(upperA.exercises[3].sets).toHaveLength(2)
+  })
+
   it('returns no program for an unknown starter', () => {
     expect(getStarterProgram('unknown')).toBeNull()
   })
