@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import Link from 'next/link'
-import { ArrowLeft, Plus, Trash2, Copy, Loader2, Calendar } from 'lucide-react'
+import { ArrowLeft, ArrowLeftRight, Plus, Trash2, Copy, Loader2, Calendar } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import type { ExerciseMeta } from '@/lib/exercises'
@@ -11,6 +11,7 @@ import {
   quickEntryToSets,
   defaultPrescription,
   prescriptionFromSets,
+  setsForExerciseSwap,
   WEEKDAY_FULL,
   type QuickPrescription,
   type ProgramSetInput,
@@ -322,6 +323,7 @@ function ExerciseCard({
   ex,
   prescription,
   isAdvanced,
+  onSwap,
   onRemove,
   onPrescriptionChange,
   onSetsChange,
@@ -330,6 +332,7 @@ function ExerciseCard({
   ex: ProgramExercise
   prescription: QuickPrescription
   isAdvanced: boolean
+  onSwap: () => void
   onRemove: () => void
   onPrescriptionChange: (p: QuickPrescription) => void
   onSetsChange: (sets: ProgramSet[]) => void
@@ -352,6 +355,15 @@ function ExerciseCard({
           </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={onSwap}
+            aria-label={`Swap ${ex.exercise?.name ?? ex.exerciseId}`}
+            className="inline-flex min-h-8 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950"
+          >
+            <ArrowLeftRight aria-hidden="true" className="size-3.5" />
+            Swap
+          </button>
           <button
             onClick={onToggleAdvanced}
             className="px-2 py-1 rounded-lg text-[10px] font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:border-zinc-300 dark:hover:border-zinc-600 transition-colors"
@@ -416,7 +428,9 @@ export default function ProgramBuilder({
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [pickerDayKey, setPickerDayKey] = useState<string | null>(null)
+  const [picker, setPicker] = useState<{ dayKey: string; exerciseKey?: string } | null>(null)
+  const pickerDay = days.find(day => day.key === picker?.dayKey)
+  const swappingExercise = pickerDay?.exercises.find(exercise => exercise.key === picker?.exerciseKey)
 
   // Quick-entry prescriptions keyed by exercise key
   const [prescriptions, setPrescriptions] = useState<Record<string, QuickPrescription>>(() => {
@@ -496,8 +510,7 @@ export default function ProgramBuilder({
   // ─── Exercise operations ─────────────────────────────────────────────────────
 
   const addExercise = (dayKey: string, ex: ExerciseMeta) => {
-    setPickerDayKey(null)
-    const exKey = `ex-${Date.now()}-${Math.random()}`
+    const exKey = `ex-${crypto.randomUUID()}`
     const trackingType = inferTrackingType(ex)
     const prescription = defaultPrescription(trackingType)
     const sets = quickEntryToSets(prescription).map(fromSetInput)
@@ -507,6 +520,36 @@ export default function ProgramBuilder({
       const newEx: ProgramExercise = { key: exKey, exerciseId: ex.id, exercise: ex, trackingType, notes: '', restSeconds: 90, sets }
       return { ...d, exercises: [...d.exercises, newEx] }
     }))
+  }
+
+  const selectExercise = (exercise: ExerciseMeta) => {
+    setPicker(null)
+    if (!pickerDay) return
+    if (!swappingExercise) {
+      addExercise(pickerDay.key, exercise)
+      return
+    }
+    if (pickerDay.exercises.some(item => item.exerciseId === exercise.id)) return
+
+    const trackingType = inferTrackingType(exercise)
+    const sets = setsForExerciseSwap(
+      swappingExercise.sets.map(toSetInput),
+      swappingExercise.trackingType,
+      trackingType,
+    ).map(fromSetInput)
+    const replacement: ProgramExercise = {
+      ...swappingExercise,
+      exerciseId: exercise.id,
+      exercise,
+      trackingType,
+      notes: '',
+      sets,
+    }
+    const { prescription } = prescriptionFromSets(sets)
+    setPrescriptions(prev => ({ ...prev, [replacement.key]: prescription }))
+    updateDay(pickerDay.key, {
+      exercises: pickerDay.exercises.map(item => item.key === replacement.key ? replacement : item),
+    })
   }
 
   const removeExercise = (dayKey: string, exKey: string) => {
@@ -571,12 +614,15 @@ export default function ProgramBuilder({
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-8 md:px-8">
-      {pickerDayKey && (
+      {pickerDay && (
         <>
-          <div className="fixed inset-0 z-40 bg-black/60 md:hidden" onClick={() => setPickerDayKey(null)} />
+          <div className="fixed inset-0 z-40 bg-black/60 md:hidden" onClick={() => setPicker(null)} />
           <ExercisePicker
-            onSelect={ex => addExercise(pickerDayKey, ex)}
-            onClose={() => setPickerDayKey(null)}
+            title={swappingExercise ? `Swap ${swappingExercise.exercise?.name ?? 'exercise'}` : undefined}
+            selectionMode={swappingExercise ? 'swap' : 'add'}
+            selectedIds={swappingExercise ? new Set(pickerDay.exercises.map(exercise => exercise.exerciseId)) : undefined}
+            onSelect={selectExercise}
+            onClose={() => setPicker(null)}
           />
         </>
       )}
@@ -688,6 +734,7 @@ export default function ProgramBuilder({
                   ex={ex}
                   prescription={prescriptions[ex.key] ?? defaultPrescription(ex.trackingType)}
                   isAdvanced={advancedMode.has(ex.key)}
+                  onSwap={() => setPicker({ dayKey: day.key, exerciseKey: ex.key })}
                   onRemove={() => removeExercise(day.key, ex.key)}
                   onPrescriptionChange={p => updatePrescription(day.key, ex.key, p)}
                   onSetsChange={sets => updateSets(day.key, ex.key, sets)}
@@ -695,7 +742,7 @@ export default function ProgramBuilder({
                 />
               ))}
               <button
-                onClick={() => setPickerDayKey(day.key)}
+                onClick={() => setPicker({ dayKey: day.key })}
                 className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors"
               >
                 <Plus className="size-3.5" /> Add exercise

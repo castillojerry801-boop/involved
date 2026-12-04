@@ -30,6 +30,7 @@ export default function NewProgramForm({ starter }: {
             targetRepsMax: s.targetRepsMax ?? undefined,
             targetWeightKg: s.targetWeightKg ?? undefined,
             targetDurationSeconds: s.targetDurationSeconds ?? undefined,
+            targetDistanceM: s.targetDistanceM ?? undefined,
             restSeconds: s.restSeconds ?? undefined,
           })),
         })),

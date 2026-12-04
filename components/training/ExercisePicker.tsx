@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Image from 'next/image'
-import { Search, X, Plus, Loader2, Dumbbell, ChevronDown } from 'lucide-react'
+import { Search, X, Plus, Loader2, Dumbbell, ChevronDown, ArrowLeftRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { normalizeExdbEquipment } from '@/lib/ymove/hierarchy-scorer'
@@ -79,6 +79,7 @@ interface Props {
   onClose: () => void
   selectedIds?: Set<string>
   title?: string
+  selectionMode?: 'add' | 'swap'
   /**
    * Raw ExerciseDB equipment strings from the user's active equipment profile
    * (e.g. ['barbell', 'dumbbell', 'cable']).  When provided the picker starts in
@@ -97,8 +98,10 @@ export default function ExercisePicker({
   onClose,
   selectedIds,
   title = 'Add exercise',
+  selectionMode = 'add',
   activeEquipmentStrings,
 }: Props) {
+  const isSwap = selectionMode === 'swap'
   const [ymoveMode, setYmoveMode] = useState<boolean | null>(null)
   const [q, setQ] = useState('')
 
@@ -606,14 +609,16 @@ export default function ExercisePicker({
 
                       {/* Add button — direct add without preview */}
                       {already ? (
-                        <span className="text-xs text-zinc-400 shrink-0">Added</span>
+                        <span className="text-xs text-zinc-400 shrink-0">{isSwap ? 'In this workout' : 'Added'}</span>
                       ) : (
                         <button
                           onClick={() => onSelect(ex)}
-                          aria-label={`Add ${ex.name} to workout`}
+                          aria-label={isSwap ? `Swap to ${ex.name}` : `Add ${ex.name} to workout`}
                           className="shrink-0 flex size-8 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors"
                         >
-                          <Plus className="size-4 text-zinc-600 dark:text-zinc-400" />
+                          {isSwap
+                            ? <ArrowLeftRight className="size-4 text-zinc-600 dark:text-zinc-400" />
+                            : <Plus className="size-4 text-zinc-600 dark:text-zinc-400" />}
                         </button>
                       )}
                     </div>
@@ -657,6 +662,7 @@ export default function ExercisePicker({
         <ExerciseDetailModal
           exercise={previewExercise}
           onClose={closePreview}
+          addLabel={isSwap ? 'Swap to this exercise' : undefined}
           onAdd={selectedIds?.has(previewExercise.id) ? undefined : () => {
             onSelect(previewExercise)
             closePreview()

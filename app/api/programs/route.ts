@@ -2,8 +2,9 @@ import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
-import { getExerciseById } from '@/lib/exercises'
+import { getExerciseById, isCustomExerciseId } from '@/lib/exercises'
 import { isYmvId } from '@/lib/exercises/identity'
+import { verifyCustomExerciseIds } from '@/lib/training/custom-exercises'
 import { verifyYmvIds } from '@/lib/ymove/resolver'
 
 // ─── GET: list user's programs ────────────────────────────────────────────────
@@ -78,13 +79,16 @@ export async function POST(req: NextRequest) {
   // Validate all exercise IDs up front — syntax + ExerciseDB catalog
   for (const day of body.days ?? []) {
     for (const ex of day.exercises ?? []) {
-      if (!isYmvId(ex.exerciseId) && !getExerciseById(ex.exerciseId)) {
+      if (!isYmvId(ex.exerciseId) && !isCustomExerciseId(ex.exerciseId) && !getExerciseById(ex.exerciseId)) {
         return Response.json({ error: `Exercise "${ex.exerciseId}" not found` }, { status: 400 })
       }
     }
   }
   // DB-validate ymv: IDs against catalog
   const allExIds = (body.days ?? []).flatMap(d => (d.exercises ?? []).map(e => e.exerciseId))
+  if (!(await verifyCustomExerciseIds(allExIds, user.id))) {
+    return Response.json({ error: 'One or more custom exercises not found' }, { status: 400 })
+  }
   const ymvIds = allExIds.filter(isYmvId)
   if (ymvIds.length > 0 && !(await verifyYmvIds(ymvIds, prisma))) {
     return Response.json({ error: 'One or more YMove exercise IDs not found in catalog' }, { status: 400 })
