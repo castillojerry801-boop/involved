@@ -139,6 +139,53 @@ const gymLowerB = {
   ] satisfies StarterExercise[],
 }
 
+const classicChestAndBiceps = {
+  name: 'Chest & Biceps',
+  focus: 'Chest presses, flyes and curls',
+  exercises: [
+    { id: '0025', reps: [5, 8], sets: 3, restSeconds: 150 },
+    { id: '0314', reps: [8, 12], sets: 3, restSeconds: 120 },
+    { id: '0308', reps: [10, 15], restSeconds: 75 },
+    { id: '0294', reps: [8, 12], sets: 3, restSeconds: 75 },
+    { id: '0313', reps: [10, 15], restSeconds: 75 },
+  ] satisfies StarterExercise[],
+}
+
+const classicBackAndTriceps = {
+  name: 'Back & Triceps',
+  focus: 'Rows, pulldowns and triceps work',
+  exercises: [
+    { id: '0861', reps: [8, 12], sets: 3, restSeconds: 120 },
+    { id: '0198', reps: [8, 12], sets: 3, restSeconds: 90 },
+    { id: '0327', reps: [10, 12], restSeconds: 90 },
+    { id: '0201', reps: [10, 15], sets: 3, restSeconds: 75 },
+    { id: '1724', reps: [10, 15], restSeconds: 75 },
+  ] satisfies StarterExercise[],
+}
+
+const classicLegs = {
+  name: 'Legs',
+  focus: 'Quads, hamstrings, glutes and calves',
+  exercises: [
+    { id: '0043', reps: [5, 8], sets: 3, restSeconds: 150 },
+    { id: '1459', reps: [8, 12], sets: 3, restSeconds: 120 },
+    { id: '0585', reps: [10, 15], restSeconds: 75 },
+    { id: '0599', reps: [10, 15], restSeconds: 75 },
+    { id: '0417', reps: [10, 15], sets: 3, restSeconds: 75 },
+  ] satisfies StarterExercise[],
+}
+
+const classicShoulders = {
+  name: 'Shoulders',
+  focus: 'Overhead press, side delts, rear delts and traps',
+  exercises: [
+    { id: '0405', reps: [6, 10], sets: 3, restSeconds: 120 },
+    { id: '0334', reps: [12, 15], sets: 3, restSeconds: 60 },
+    { id: '0383', reps: [12, 15], sets: 3, restSeconds: 60 },
+    { id: '0406', reps: [10, 15], restSeconds: 75 },
+  ] satisfies StarterExercise[],
+}
+
 export const starterPrograms = [{
   slug: 'dumbbell-foundations',
   name: 'Dumbbell Foundations',
@@ -172,6 +219,18 @@ export const starterPrograms = [{
     { weekday: 1, workout: gymLowerA },
     { weekday: 3, workout: gymUpperB },
     { weekday: 4, workout: gymLowerB },
+  ],
+}, {
+  slug: 'classic-strength-split',
+  name: 'Classic Strength Split',
+  category: 'Strength',
+  summary: '4 days a week · Muscle-group split · Straight sets',
+  description: 'Repeat this gym split each week. Do a few lighter warm-up sets before the first lift, then complete all working sets for one exercise before moving to the next. Use the same weight for your working sets and aim to finish with about 2 reps in reserve. When every set reaches the top of its rep range with good form, use the smallest available weight increase next time.',
+  schedule: [
+    { weekday: 0, workout: classicChestAndBiceps },
+    { weekday: 1, workout: classicBackAndTriceps },
+    { weekday: 3, workout: classicLegs },
+    { weekday: 4, workout: classicShoulders },
   ],
 }, ...starterEndurancePrograms, starterHybridProgram]
 

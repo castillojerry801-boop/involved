@@ -70,6 +70,25 @@ describe('starter programs', () => {
     expect(upperA.exercises[3].sets).toHaveLength(2)
   })
 
+  it('builds Classic Strength Split as a repeatable four-day straight-set routine', () => {
+    const program = getStarterProgram('classic-strength-split')!
+    expect(program.days.map(day => [day.weekday, day.name])).toEqual([
+      [0, 'Chest & Biceps'],
+      [1, 'Back & Triceps'],
+      [3, 'Legs'],
+      [4, 'Shoulders'],
+    ])
+    expect(program.durationWeeks).toBeUndefined()
+    for (const exercise of program.days.flatMap(day => day.exercises)) {
+      expect(exercise.weekProgressions).toBeUndefined()
+      expect(exercise.sets.every(set =>
+        set.setType === 'working' &&
+        set.targetRepsMin === exercise.sets[0].targetRepsMin &&
+        set.targetRepsMax === exercise.sets[0].targetRepsMax,
+      )).toBe(true)
+    }
+  })
+
   it('returns no program for an unknown starter', () => {
     expect(getStarterProgram('unknown')).toBeNull()
   })
