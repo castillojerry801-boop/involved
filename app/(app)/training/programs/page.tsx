@@ -46,12 +46,12 @@ export default async function ProgramsPage() {
       </PageHeader>
 
       <section id="starter-programs" aria-labelledby="starter-programs-title" className="mb-8 scroll-mt-6">
-        <h2 id="starter-programs-title" className="mb-3 font-bold text-zinc-900 dark:text-white">
-          Starter programs
+        <h2 id="starter-programs-title" className="mb-4 text-lg font-bold text-zinc-900 dark:text-white">
+          Involved Programs
         </h2>
         <div className="space-y-5">
-          {['Strength', 'Endurance', 'Hybrid'].map(category => (
-            <div key={category}>
+          {['Strength', 'Hybrid', 'Endurance'].map(category => (
+            <section key={category} aria-label={category}>
               <h3 className="mb-2 text-sm font-semibold text-zinc-700 dark:text-zinc-300">{category}</h3>
               <div className="flex flex-col gap-3">
                 {starterPrograms.filter(program => program.category === category).map(program => (
@@ -68,7 +68,7 @@ export default async function ProgramsPage() {
                   </Link>
                 ))}
               </div>
-            </div>
+            </section>
           ))}
         </div>
       </section>
