@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation'
 import ProgramBuilder, { type ProgramDay } from '@/components/training/ProgramBuilder'
 
 export default function NewProgramForm({ starter }: {
-  starter?: { name: string; description: string; days: ProgramDay[] }
+  starter?: { name: string; description: string; days: ProgramDay[]; durationWeeks?: number }
 }) {
   const router = useRouter()
 
@@ -12,6 +12,7 @@ export default function NewProgramForm({ starter }: {
     const body = {
       name: name.trim(),
       description: description.trim() || undefined,
+      durationWeeks: starter?.durationWeeks,
       days: days.map((d, di) => ({
         name: d.name.trim() || `Day ${di + 1}`,
         weekday: d.weekday ?? undefined,
@@ -23,6 +24,7 @@ export default function NewProgramForm({ starter }: {
           trackingType: ex.trackingType,
           notes: ex.notes || undefined,
           restSeconds: ex.restSeconds ?? undefined,
+          weekProgressions: ex.weekProgressions,
           sets: ex.sets.map(s => ({
             setNumber: s.setNumber,
             setType: s.setType,

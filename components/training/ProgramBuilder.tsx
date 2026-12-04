@@ -7,6 +7,9 @@ import { ArrowLeft, ArrowLeftRight, Plus, Trash2, Copy, Loader2, Calendar } from
 import { cn } from '@/lib/utils'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import type { ExerciseMeta } from '@/lib/exercises'
+import { formatTargetTime } from '@/lib/training/format'
+import { resolveExercisePrescriptionForWeek, type PersistedWeekProgression } from '@/lib/training/prescription'
+import { formatDistanceM, useDistanceUnit } from '@/lib/hooks/use-distance-unit'
 import {
   quickEntryToSets,
   defaultPrescription,
@@ -37,6 +40,7 @@ export interface ProgramExercise {
   notes: string
   restSeconds: number | null
   sets: ProgramSet[]
+  weekProgressions?: PersistedWeekProgression[]
 }
 
 export interface ProgramDay {
@@ -338,6 +342,11 @@ function ExerciseCard({
   onSetsChange: (sets: ProgramSet[]) => void
   onToggleAdvanced: () => void
 }) {
+  const { unit: distanceUnit } = useDistanceUnit()
+  const weeklyTargets = ex.trackingType === 'cardio' && ex.weekProgressions?.length
+    ? [1, ...ex.weekProgressions.map(target => target.week)].map(week => resolveExercisePrescriptionForWeek(ex, week))
+    : []
+
   return (
     <div className="border border-zinc-100 dark:border-zinc-800 rounded-xl p-3">
       <div className="flex items-start justify-between gap-2">
@@ -391,6 +400,26 @@ function ExerciseCard({
           onChange={onPrescriptionChange}
           trackingType={ex.trackingType}
         />
+      )}
+      {weeklyTargets.length > 0 && (
+        <>
+          {ex.notes && <p className="mt-3 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{ex.notes}</p>}
+          <details className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">
+            <summary className="cursor-pointer font-semibold text-emerald-700 dark:text-emerald-400">Weekly targets</summary>
+            <dl className="mt-2 space-y-1 tabular-nums">
+              {weeklyTargets.map(target => (
+                <div key={target.week} className="flex flex-wrap justify-between gap-x-3 border-b border-zinc-100 py-1 dark:border-zinc-800">
+                  <dt>Week {target.week}</dt>
+                  <dd>
+                    {target.sets > 1 ? `${target.sets} × ` : ''}
+                    {target.durationSeconds !== null ? formatTargetTime(target.durationSeconds) : '—'}
+                    {target.distanceM !== null ? ` · ${formatDistanceM(target.distanceM, distanceUnit)} ${distanceUnit}` : ''}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </details>
+        </>
       )}
     </div>
   )
@@ -545,6 +574,9 @@ export default function ProgramBuilder({
       trackingType,
       notes: '',
       sets,
+      weekProgressions: trackingType === swappingExercise.trackingType
+        ? swappingExercise.weekProgressions
+        : undefined,
     }
     const { prescription } = prescriptionFromSets(sets)
     setPrescriptions(prev => ({ ...prev, [replacement.key]: prescription }))

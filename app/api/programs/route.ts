@@ -6,6 +6,8 @@ import { getExerciseById, isCustomExerciseId } from '@/lib/exercises'
 import { isYmvId } from '@/lib/exercises/identity'
 import { verifyCustomExerciseIds } from '@/lib/training/custom-exercises'
 import { verifyYmvIds } from '@/lib/ymove/resolver'
+import { validProgramWeeks } from '@/lib/training/program-week-schema'
+import type { PersistedWeekProgression } from '@/lib/training/prescription'
 
 // ─── GET: list user's programs ────────────────────────────────────────────────
 
@@ -41,6 +43,7 @@ export async function GET() {
 interface CreateProgramBody {
   name: string
   description?: string
+  durationWeeks?: number
   days?: Array<{
     name: string
     weekday?: number
@@ -52,6 +55,7 @@ interface CreateProgramBody {
       trackingType?: string
       notes?: string
       restSeconds?: number
+      weekProgressions?: PersistedWeekProgression[]
       sets?: Array<{
         setNumber: number
         setType?: string
@@ -75,6 +79,9 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json() as CreateProgramBody
   if (!body.name?.trim()) return Response.json({ error: 'Name is required' }, { status: 400 })
+  if (!validProgramWeeks(body.durationWeeks, (body.days ?? []).flatMap(day => day.exercises ?? []))) {
+    return Response.json({ error: 'Invalid weekly targets' }, { status: 400 })
+  }
 
   // Validate all exercise IDs up front — syntax + ExerciseDB catalog
   for (const day of body.days ?? []) {
@@ -100,6 +107,7 @@ export async function POST(req: NextRequest) {
         userId: user.id,
         name: body.name.trim(),
         description: body.description?.trim() ?? null,
+        durationWeeks: body.durationWeeks ?? null,
         days: {
           create: (body.days ?? []).map((day, di) => ({
             name: day.name,
@@ -113,6 +121,7 @@ export async function POST(req: NextRequest) {
                 trackingType: (ex.trackingType as 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals') ?? 'strength',
                 notes: ex.notes ?? null,
                 restSeconds: ex.restSeconds ?? null,
+                weekProgressions: ex.weekProgressions?.map(target => ({ ...target })),
                 sets: {
                   create: (ex.sets ?? []).map(s => ({
                     setNumber: s.setNumber,

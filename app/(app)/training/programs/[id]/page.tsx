@@ -77,6 +77,7 @@ export default async function ProgramDetailPage({ params }: { params: Promise<{ 
           secondaryMuscles: meta?.secondaryMuscles ?? [],
           restSeconds: ex.restSeconds ?? null,
           startingLoad: e.startingLoad ?? null,
+          notes: ex.trackingType === 'cardio' ? ex.notes : null,
           weekProgressions: e.weekProgressions ?? null,
           sets: ex.sets.map(s => ({
             targetRepsMin: s.targetRepsMin ?? null,

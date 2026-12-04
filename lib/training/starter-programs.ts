@@ -1,11 +1,15 @@
 import type { ProgramDay, ProgramExercise } from '@/components/training/ProgramBuilder'
 import { getExerciseById } from '@/lib/exercises'
 import { defaultPrescription, quickEntryToSets } from './program-scheduling'
+import type { PersistedWeekProgression } from './prescription'
+import { starterEndurancePrograms } from './starter-endurance'
 
 interface StarterExercise {
   id: string
-  reps: [number, number]
+  reps?: [number, number]
   sets?: number
+  durationSeconds?: number
+  weekProgressions?: PersistedWeekProgression[]
   trackingType?: ProgramExercise['trackingType']
   restSeconds?: number
   notes?: string
@@ -137,6 +141,7 @@ const gymLowerB = {
 export const starterPrograms = [{
   slug: 'dumbbell-foundations',
   name: 'Dumbbell Foundations',
+  category: 'Strength',
   summary: 'Beginner · 3 days a week · Dumbbells and a bench',
   description: 'Build a full-body strength routine on three nonconsecutive days. Start with weights that leave about 2–3 reps in reserve. Once every set reaches the top of its rep range with good form, try the next small weight increase and work back up from the low end.',
   schedule: [
@@ -147,6 +152,7 @@ export const starterPrograms = [{
 }, {
   slug: 'home-strength',
   name: 'Home Strength',
+  category: 'Strength',
   summary: 'Beginner · 3 days a week · About 25 min · Long resistance band',
   description: 'Repeat this schedule for six weeks, with a rest day between workouts. In week one, start at the low end of each rep range and finish each set feeling like you could do 2–3 more reps. Add reps as you get stronger. Once both sets reach the top of the range with good form, try a stronger band or a harder variation and start at the low end again. If you miss a workout, do it on your next available day and keep a rest day between sessions.',
   schedule: [
@@ -157,6 +163,7 @@ export const starterPrograms = [{
 }, {
   slug: 'gym-strength-and-muscle',
   name: 'Gym Strength & Muscle',
+  category: 'Strength',
   summary: 'Regular lifters · 4 days a week · About 45–60 min · Full gym',
   description: 'Repeat this upper/lower split for six weeks. Do a few lighter warm-up sets before the first lift. In week one, pick loads that leave 2–3 reps in reserve. Add reps within the range over time. Once every working set reaches the top of its range with good form, make the smallest available weight increase and work up from the low end again. If you miss a day, pick up with that workout the next time you train and keep a day between sessions that train the same muscles.',
   schedule: [
@@ -165,14 +172,16 @@ export const starterPrograms = [{
     { weekday: 3, workout: gymUpperB },
     { weekday: 4, workout: gymLowerB },
   ],
-}]
+}, ...starterEndurancePrograms]
 
 function buildExercise(
   key: string,
   {
     id: exerciseId,
-    reps: [repsMin, repsMax],
+    reps,
     sets: workingSets = 2,
+    durationSeconds,
+    weekProgressions,
     trackingType = 'strength',
     restSeconds = 90,
     notes = '',
@@ -184,12 +193,13 @@ function buildExercise(
   const sets = quickEntryToSets({
     ...defaultPrescription(trackingType),
     sets: workingSets,
-    repsMin,
-    repsMax,
+    repsMin: reps?.[0] ?? null,
+    repsMax: reps?.[1] ?? null,
+    duration: durationSeconds ?? null,
     rest: restSeconds,
   }).map(set => ({ ...set, notes: null }))
 
-  return { key, exerciseId, exercise, trackingType, notes, restSeconds, sets }
+  return { key, exerciseId, exercise, trackingType, notes, restSeconds, sets, weekProgressions }
 }
 
 export function getStarterProgram(slug: string) {
@@ -207,5 +217,6 @@ export function getStarterProgram(slug: string) {
     }
   })
 
-  return { name: program.name, description: program.description, days }
+  const durationWeeks = 'durationWeeks' in program ? program.durationWeeks : undefined
+  return { name: program.name, description: program.description, days, durationWeeks }
 }

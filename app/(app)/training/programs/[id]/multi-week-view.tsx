@@ -12,6 +12,7 @@ import {
   type ResolvedPrescription,
 } from '@/lib/training/prescription'
 import { useDistanceUnit, type DistanceUnit, formatDistanceM } from '@/lib/hooks/use-distance-unit'
+import { formatTargetTime } from '@/lib/training/format'
 
 export interface ViewSet {
   targetRepsMin: number | null
@@ -31,6 +32,7 @@ export interface ViewExercise {
   secondaryMuscles: string[]
   restSeconds: number | null
   startingLoad: number | null
+  notes?: string | null
   weekProgressions: PersistedWeekProgression[] | null
   sets: ViewSet[]
 }
@@ -52,10 +54,11 @@ const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satur
 function formatPrescription(r: ResolvedPrescription, distUnit: DistanceUnit): string {
   // Cardio/endurance
   if (r.durationSeconds != null) {
-    const mins = Math.round(r.durationSeconds / 60)
+    const sets = r.sets > 1 ? `${r.sets} × ` : ''
     const dist = r.distanceM != null ? ` · ${formatDistanceM(r.distanceM, distUnit)} ${distUnit}` : ''
     const rpe = r.targetRpe != null ? ` · RPE ${r.targetRpe}` : ''
-    return `${mins} min${dist}${rpe}`
+    const recovery = r.sets > 1 && r.restSeconds ? ` · ${formatTargetTime(r.restSeconds)} recovery` : ''
+    return `${sets}${formatTargetTime(r.durationSeconds)}${dist}${rpe}${recovery}`
   }
   // Strength
   const reps =
@@ -204,6 +207,7 @@ export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {
                       {formatPrescription(resolved, distUnit)}
                       {ex.bodyPart ? ` · ${ex.bodyPart}` : ''}
                     </p>
+                    {ex.notes && <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{ex.notes}</p>}
                   </div>
                   {(resolved.deload || resolved.taper) && (
                     <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">
