@@ -62,7 +62,7 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     // ── startActivity ─────────────────────────────────────────────────────────
 
     @objc func startActivity(_ call: CAPPluginCall) {
-        guard #available(iOS 16.1, *) else {
+        guard #available(iOS 16.2, *) else {
             call.resolve(["activityId": ""])
             return
         }
@@ -100,7 +100,7 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     // ── updateActivity ────────────────────────────────────────────────────────
 
     @objc func updateActivity(_ call: CAPPluginCall) {
-        guard #available(iOS 16.1, *) else { call.resolve(); return }
+        guard #available(iOS 16.2, *) else { call.resolve(); return }
         guard let workoutId = call.getString("workoutId"),
               let state     = contentState(from: call) else {
             call.reject("Missing required parameters")
@@ -118,7 +118,7 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     // ── endActivity ───────────────────────────────────────────────────────────
 
     @objc func endActivity(_ call: CAPPluginCall) {
-        guard #available(iOS 16.1, *) else { call.resolve(); return }
+        guard #available(iOS 16.2, *) else { call.resolve(); return }
         let workoutId = call.getString("workoutId")
 
         let finalState: WorkoutActivityAttributes.ContentState? = workoutId != nil
@@ -145,7 +145,7 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
 
     // ── Helpers ───────────────────────────────────────────────────────────────
 
-    @available(iOS 16.1, *)
+    @available(iOS 16.2, *)
     private func contentState(from call: CAPPluginCall) -> WorkoutActivityAttributes.ContentState? {
         guard let exerciseName      = call.getString("exerciseName"),
               let prescribedDisplay = call.getString("prescribedDisplay"),

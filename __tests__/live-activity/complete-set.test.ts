@@ -99,7 +99,10 @@ describe('POST /api/live-activity/complete-set — auth', () => {
   })
 })
 
-// ── Idempotency ───────────────────────────────────────────────────────────────
+// ── Idempotency + rest deadline preservation ──────────────────────────────────
+// A second tap must NOT restart the countdown (new restEndsAt) nor erase it
+// (restEndsAt absent). Both paths reconstruct the original deadline from
+// completedAt so the Lock Screen timer is unaffected.
 
 describe('POST /api/live-activity/complete-set — idempotency', () => {
   it('returns 200 with alreadyCompleted=true when set is already done (pre-read)', async () => {
@@ -111,13 +114,54 @@ describe('POST /api/live-activity/complete-set — idempotency', () => {
     expect(mockUpdateMany).not.toHaveBeenCalled()
   })
 
+  it('pre-read path: response includes restEndsAt derived from completedAt (not restarted)', async () => {
+    const completedAt = new Date(Date.now() - 10_000)  // completed 10s ago
+    mockSet.mockResolvedValue({ id: 'set1', setNumber: 1, completed: true, completedAt } as never)
+    const before = Date.now() / 1000
+    const res = await POST(req({ restSeconds: 90 }))
+    const body = await res.json()
+    const restEndsAt: number = body.activityState.restEndsAt
+
+    // Must equal completedAt + 90 s (within 1 s tolerance)
+    const expected = completedAt.getTime() / 1000 + 90
+    expect(restEndsAt).toBeCloseTo(expected, 0)
+
+    // Must NOT be close to now + 90 (a restart)
+    const restart = before + 90
+    expect(Math.abs(restEndsAt - restart)).toBeGreaterThan(5)
+
+    // Must be a resting state
+    expect(body.activityState.isResting).toBe(true)
+  })
+
   it('returns 200 with alreadyCompleted=true when updateMany hits a race (count=0)', async () => {
     mockSet.mockResolvedValue({ id: 'set1', setNumber: 1, completed: false, completedAt: null } as never)
     mockUpdateMany.mockResolvedValue({ count: 0 } as never)
+    // Mock the re-read that fetches completedAt after the race
+    vi.mocked(prisma.workoutSet.findFirst)
+      .mockResolvedValueOnce({ id: 'set1', setNumber: 1, completed: false, completedAt: null } as never) // first read
+      .mockResolvedValueOnce({ setNumber: 1, completedAt: new Date(Date.now() - 50) } as never)          // re-read after race
     const res = await POST(req())
     expect(res.status).toBe(200)
     const body = await res.json()
     expect(body.alreadyCompleted).toBe(true)
+  })
+
+  it('race path: response includes restEndsAt derived from the winning request completedAt', async () => {
+    const completedAt = new Date(Date.now() - 50)   // won the race 50 ms ago
+    mockSet.mockResolvedValue({ id: 'set1', setNumber: 1, completed: false, completedAt: null } as never)
+    mockUpdateMany.mockResolvedValue({ count: 0 } as never)
+    vi.mocked(prisma.workoutSet.findFirst)
+      .mockResolvedValueOnce({ id: 'set1', setNumber: 1, completed: false, completedAt: null } as never)
+      .mockResolvedValueOnce({ setNumber: 1, completedAt } as never)
+
+    const res = await POST(req({ restSeconds: 60 }))
+    const body = await res.json()
+    const restEndsAt: number = body.activityState.restEndsAt
+
+    const expected = completedAt.getTime() / 1000 + 60
+    expect(restEndsAt).toBeCloseTo(expected, 0)
+    expect(body.activityState.isResting).toBe(true)
   })
 })
 

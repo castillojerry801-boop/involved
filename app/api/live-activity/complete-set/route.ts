@@ -59,8 +59,16 @@ export async function POST(req: NextRequest) {
     if (!set) return Response.json({ error: 'Set not found' }, { status: 404 })
 
     // ── Idempotency: already completed ─────────────────────────────────────────
+    // Reconstruct the original rest deadline from completedAt so the duplicate
+    // tap neither restarts nor erases the countdown on the Lock Screen.
     if (set.completed) {
-      const activityState = await buildActivityState(workout.id, workout.title, restSeconds, user.id)
+      const restEndsAtSec = set.completedAt
+        ? set.completedAt.getTime() / 1000 + restSeconds
+        : Date.now() / 1000 + restSeconds
+      const activityState = await buildActivityState(
+        workout.id, workout.title, restSeconds, user.id,
+        { workoutExerciseId, justCompletedSetNumber: set.setNumber, restEndsAtSec },
+      )
       return Response.json({ activityState, alreadyCompleted: true })
     }
 
@@ -86,8 +94,19 @@ export async function POST(req: NextRequest) {
     })
 
     if (result.count === 0) {
-      // Race: completed by another request between our read and write
-      const activityState = await buildActivityState(workout.id, workout.title, restSeconds, user.id)
+      // Race: completed between our read and write. Re-read completedAt to
+      // reconstruct the original deadline — the winning request set it milliseconds ago.
+      const raced = await prisma.workoutSet.findFirst({
+        where: { id: expectedSetId },
+        select: { setNumber: true, completedAt: true },
+      })
+      const restEndsAtSec = raced?.completedAt
+        ? raced.completedAt.getTime() / 1000 + restSeconds
+        : Date.now() / 1000 + restSeconds
+      const activityState = await buildActivityState(
+        workout.id, workout.title, restSeconds, user.id,
+        { workoutExerciseId, justCompletedSetNumber: raced?.setNumber ?? set.setNumber, restEndsAtSec },
+      )
       return Response.json({ activityState, alreadyCompleted: true })
     }
 
