@@ -1,19 +1,17 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect } from 'react'
 import { X, Timer } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { remainingRestSeconds, type RestCountdown } from '@/lib/training/rest-countdown'
 
 interface Props {
-  seconds: number
-  onDone: () => void
+  countdown: RestCountdown
+  onRestart: (seconds: number) => void
   onDismiss: () => void
 }
 
-export default function RestTimer({ seconds, onDone, onDismiss }: Props) {
-  const [remaining, setRemaining] = useState(seconds)
-
-  const done = useCallback(() => {
+function playRestChime() {
     try {
       const ctx = new AudioContext()
       const osc = ctx.createOscillator()
@@ -25,17 +23,40 @@ export default function RestTimer({ seconds, onDone, onDismiss }: Props) {
       gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4)
       osc.start()
       osc.stop(ctx.currentTime + 0.4)
+      osc.onended = () => { void ctx.close() }
     } catch {}
-    onDone()
-  }, [onDone])
+}
 
+export default function RestTimer({ countdown, onRestart, onDismiss }: Props) {
+  const [remaining, setRemaining] = useState(() => remainingRestSeconds(countdown))
   useEffect(() => {
-    if (remaining <= 0) { done(); return }
-    const id = setTimeout(() => setRemaining(r => r - 1), 1000)
-    return () => clearTimeout(id)
-  }, [remaining, done])
+    let timeout: ReturnType<typeof setTimeout>
+    let finished = remainingRestSeconds(countdown) === 0
+    const tick = () => {
+      clearTimeout(timeout)
+      const now = Date.now()
+      const seconds = remainingRestSeconds(countdown, now)
+      setRemaining(seconds)
+      if (seconds === 0) {
+        if (!finished && document.visibilityState === 'visible' && now - countdown.endsAt < 1500) {
+          playRestChime()
+        }
+        finished = true
+        return
+      }
+      timeout = setTimeout(tick, Math.max(1, countdown.endsAt - now - (seconds - 1) * 1000))
+    }
+    timeout = setTimeout(tick, 0)
+    document.addEventListener('visibilitychange', tick)
+    window.addEventListener('pageshow', tick)
+    return () => {
+      clearTimeout(timeout)
+      document.removeEventListener('visibilitychange', tick)
+      window.removeEventListener('pageshow', tick)
+    }
+  }, [countdown])
 
-  const pct = Math.max(0, remaining / seconds)
+  const pct = remaining / countdown.seconds
   const mins = Math.floor(remaining / 60)
   const secs = remaining % 60
 
@@ -49,11 +70,15 @@ export default function RestTimer({ seconds, onDone, onDismiss }: Props) {
           </div>
           <button
             onClick={onDismiss}
+            aria-label="Dismiss rest timer"
             className="flex size-6 items-center justify-center rounded-full bg-zinc-700 hover:bg-zinc-600 transition-colors"
           >
             <X className="size-3" />
           </button>
         </div>
+        {remaining === 0 ? (
+          <p role="status" className="text-xl font-bold">Ready for next set</p>
+        ) : (
         <div className="flex items-center gap-3">
           <span className="text-3xl font-black tabular-nums w-16 shrink-0">
             {mins > 0 ? `${mins}:${secs.toString().padStart(2, '0')}` : secs}
@@ -67,11 +92,12 @@ export default function RestTimer({ seconds, onDone, onDismiss }: Props) {
             </div>
           </div>
         </div>
+        )}
         <div className="flex gap-1.5 mt-2">
           {[30, 60, 90].map(s => (
             <button
               key={s}
-              onClick={() => setRemaining(s)}
+              onClick={() => onRestart(s)}
               className="flex-1 py-1 rounded-lg bg-zinc-700 hover:bg-zinc-600 text-xs font-semibold transition-colors"
             >
               {s}s
@@ -81,7 +107,7 @@ export default function RestTimer({ seconds, onDone, onDismiss }: Props) {
             onClick={onDismiss}
             className="flex-1 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold transition-colors"
           >
-            Skip
+            {remaining === 0 ? 'Done' : 'Skip'}
           </button>
         </div>
       </div>

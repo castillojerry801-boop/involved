@@ -16,6 +16,7 @@ import { ShortenModal } from '@/components/v/ShortenModal'
 import RestTimer from '@/components/training/RestTimer'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import type { ExerciseMeta } from '@/lib/exercises'
+import { readRestCountdown, saveRestCountdown, startRestCountdown, type RestCountdown } from '@/lib/training/rest-countdown'
 
 // Fire-and-forget behavioral signal — never blocks the workout UI
 function recordBehaviorEvent(
@@ -886,7 +887,7 @@ export default function WorkoutPage() {
   const [elapsed, setElapsed] = useState(0)
   const [completedSets, setCompletedSets] = useState(0)
   const [showShortenModal, setShowShortenModal] = useState(false)
-  const [restTimer, setRestTimer] = useState<{ seconds: number } | null>(null)
+  const [restTimer, setRestTimer] = useState<(RestCountdown & { workoutId: string }) | null>(null)
   const [showAddExercise, setShowAddExercise] = useState(false)
   const [addingExercise, setAddingExercise] = useState(false)
   const [activeEquipmentStrings, setActiveEquipmentStrings] = useState<string[]>([])
@@ -911,6 +912,10 @@ export default function WorkoutPage() {
       .then(async data => {
         if (!data) return
         setWorkout(data.workout)
+        if (data.workout.status === 'in_progress') {
+          const saved = readRestCountdown(id)
+          setRestTimer(current => current?.workoutId === id ? current : saved && { ...saved, workoutId: id })
+        }
         if (data.workout.status === 'planned') {
           await fetch(`/api/workouts/${id}`, {
             method: 'PATCH',
@@ -944,11 +949,12 @@ export default function WorkoutPage() {
     if (!workout) return
     setCompleting(true)
     try {
-      await fetch(`/api/workouts/${id}`, {
+      const response = await fetch(`/api/workouts/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status: 'completed' }),
       })
+      if (response.ok) saveRestCountdown(id, null)
       if (intervalRef.current) clearInterval(intervalRef.current)
       router.push('/training')
     } finally {
@@ -979,10 +985,21 @@ export default function WorkoutPage() {
     }
   }
 
+  const restartRest = (seconds: number) => {
+    const countdown = startRestCountdown(seconds)
+    saveRestCountdown(id, countdown)
+    setRestTimer({ ...countdown, workoutId: id })
+  }
+
+  const dismissRest = () => {
+    saveRestCountdown(id, null)
+    setRestTimer(null)
+  }
+
   const handleSetCompleted = (restSeconds?: number) => {
     setCompletedSets(c => c + 1)
     if (restSeconds && workout?.status === 'in_progress') {
-      setRestTimer({ seconds: restSeconds })
+      restartRest(restSeconds)
     }
   }
 
@@ -990,6 +1007,7 @@ export default function WorkoutPage() {
   const elapsedMinutes = Math.floor(elapsed / 60)
   const targetProgress = targetMinutes ? Math.min(elapsedMinutes / targetMinutes, 1) : null
   const minutesLeft = targetMinutes ? Math.max(targetMinutes - elapsedMinutes, 0) : null
+  const activeRest = workout?.status === 'in_progress' && restTimer?.workoutId === id ? restTimer : null
 
   if (loading) return (
     <div className="flex h-screen items-center justify-center">
@@ -1007,7 +1025,7 @@ export default function WorkoutPage() {
   const totalSets = workout.exercises.reduce((n, ex) => n + Math.max(ex.sets.length, ex.targetSets ?? 1), 0)
 
   return (
-    <div className={cn("mx-auto max-w-2xl px-4 pt-6 pb-28 md:px-8 md:pb-10", restTimer && 'pb-72')}>
+    <div className={cn("mx-auto max-w-2xl px-4 pt-6 pb-28 md:px-8 md:pb-10", activeRest && 'pb-72')}>
 
       {/* Header */}
       <div className="mb-4 flex items-center justify-between gap-3 rounded-2xl border border-emerald-500 bg-zinc-900/80 backdrop-blur-sm px-4 py-3">
@@ -1137,11 +1155,12 @@ export default function WorkoutPage() {
         <CompletedCard workout={workout} />
       )}
 
-      {restTimer && (
+      {activeRest && (
         <RestTimer
-          seconds={restTimer.seconds}
-          onDone={() => setRestTimer(null)}
-          onDismiss={() => setRestTimer(null)}
+          key={activeRest.endsAt}
+          countdown={activeRest}
+          onRestart={restartRest}
+          onDismiss={dismissRest}
         />
       )}
 
