@@ -1,8 +1,9 @@
+#if canImport(ActivityKit)
 import ActivityKit
 import Foundation
 
 // TARGETS: App, WorkoutWidget
-// Add this file to both the "App" and "WorkoutWidget" targets in Xcode.
+// Add this file to both targets in Xcode.
 
 @available(iOS 16.1, *)
 struct WorkoutActivityAttributes: ActivityAttributes {
@@ -13,34 +14,44 @@ struct WorkoutActivityAttributes: ActivityAttributes {
     var workoutTitle: String
 
     // ── Dynamic content state ─────────────────────────────────────────────────
+    //
+    // Key invariant: ALL action fields (workoutExerciseId, currentSetId, actualReps…)
+    // ALWAYS describe the PENDING next set, regardless of isResting.
+    //
+    // When isResting = false: "pending" = the current uncompleted set.
+    // When isResting = true:  "pending" = the upcoming set after rest ends.
+    //
+    // This lets the action button stay visible and correct throughout rest
+    // without requiring a push update when rest expires.
 
     struct ContentState: Codable, Hashable {
 
-        // Current set display
+        // ── Display ───────────────────────────────────────────────────────────
         var exerciseName: String
         var setNumber: Int
         var totalSets: Int
-        var prescribedDisplay: String  // "8–12 reps · 60 kg"  or  "30 sec"
+        /// Target prescription: "8–12 reps · 60 kg" or "30 sec"
+        var prescribedDisplay: String
+        /// What one tap will record: "10 × 60 kg", "30 s", "8 reps".
+        /// Empty when hasSpecificTarget = false.
+        var logDescription: String
 
-        // Values bound into CompleteSetIntent at render time
+        // ── Intent parameters ─────────────────────────────────────────────────
         var workoutExerciseId: String
-        // Empty string means no DB record yet — render an "Open app" deep-link
-        // button instead of the Complete Set intent button.
+        /// Empty string → no DB record yet → show "Open App" instead of intent button.
         var currentSetId: String
-        var actualReps: Int            // prescribed lower-bound reps (0 for duration)
-        var actualWeightKg: Double     // prescribed weight (0 when weightless)
-        var actualDurationSeconds: Int // prescribed duration (0 for reps)
-        var restSeconds: Int           // exercise rest setting
+        /// false when target is a range or absent → show "Open App".
+        var hasSpecificTarget: Bool
+        var actualReps: Int
+        var actualWeightKg: Double
+        var actualDurationSeconds: Int
+        var restSeconds: Int
 
-        // "Up next" copy shown while resting
-        var nextExerciseName: String   // "" when this is the last set of the workout
-        var nextSetLabel: String       // "Set 3 of 3" or ""
-
-        // Rest timer — nil when not resting
+        // ── Rest ──────────────────────────────────────────────────────────────
+        /// Wall-clock deadline matching the in-app rest timer.
         var restEndsAt: Date?
-
-        // Phase
         var isResting: Bool
         var isFinished: Bool
     }
 }
+#endif

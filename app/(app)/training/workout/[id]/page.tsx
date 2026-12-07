@@ -23,9 +23,10 @@ import {
   updateLiveActivity,
   endLiveActivity,
   storeLiveActivityToken,
+  getLiveActivityRestState,
   type LiveActivityState,
 } from '@/lib/native/workout-live-activity'
-import { buildActiveSetState, formatPrescribed, type LAExercise } from '@/lib/training/live-activity-state'
+import { buildActiveSetState, buildRestingState, type LAExercise } from '@/lib/training/live-activity-state'
 import { createClient as createSupabaseBrowserClient } from '@/lib/supabase/client'
 
 // Fire-and-forget behavioral signal — never blocks the workout UI
@@ -105,14 +106,11 @@ interface WorkoutData {
   exercises: ExerciseData[]
 }
 
+// Minimal context passed from ExerciseCard → handleSetCompleted so the page
+// can call buildRestingState (which looks up the NEXT set itself).
 interface SetCompletionLACtx {
-  exerciseName: string
   workoutExerciseId: string
   justCompletedSetNumber: number
-  totalSets: number
-  prescribedDisplay: string
-  nextExerciseName: string
-  nextSetLabel: string
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -380,10 +378,9 @@ interface SubstituteOption {
   reason: string
 }
 
-function ExerciseCard({ ex, workoutId, nextExercise, onUpdate, onRemove, onRefresh }: {
+function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
   ex: ExerciseData
   workoutId: string
-  nextExercise?: ExerciseData | null
   onUpdate: (restSeconds?: number, laCtx?: SetCompletionLACtx | null) => void
   onRemove: (id: string) => void
   onRefresh: () => void
@@ -424,25 +421,9 @@ function ExerciseCard({ ex, workoutId, nextExercise, onUpdate, onRemove, onRefre
       if (allDone) recordBehaviorEvent(ex.exerciseId, 'exercise_completed', { workoutId })
       const justCompleted = next.find(s => s.id === setId)
       if (justCompleted && trackingType !== 'cardio' && trackingType !== 'intervals') {
-        const moreInThisEx = next.filter(s => !s.completed && s.setNumber > justCompleted.setNumber)
-        let nextExerciseName = ''
-        let nextSetLabel = ''
-        if (moreInThisEx.length > 0) {
-          nextExerciseName = ex.exercise?.name ?? ''
-          nextSetLabel = `Set ${moreInThisEx[0].setNumber} of ${next.length}`
-        } else if (nextExercise) {
-          nextExerciseName = nextExercise.exercise?.name ?? ''
-          const nextFirst = nextExercise.sets.find(s => !s.completed)
-          if (nextFirst) nextSetLabel = `Set ${nextFirst.setNumber} of ${nextExercise.sets.length}`
-        }
         laCtx = {
-          exerciseName: ex.exercise?.name ?? '',
-          workoutExerciseId: ex.id,
+          workoutExerciseId:      ex.id,
           justCompletedSetNumber: justCompleted.setNumber,
-          totalSets: next.length,
-          prescribedDisplay: formatPrescribed(justCompleted),
-          nextExerciseName,
-          nextSetLabel,
         }
       }
       return next
@@ -959,8 +940,22 @@ export default function WorkoutPage() {
         if (!data) return
         setWorkout(data.workout)
         if (data.workout.status === 'in_progress') {
-          const saved = readRestCountdown(id)
-          setRestTimer(current => current?.workoutId === id ? current : saved && { ...saved, workoutId: id })
+          // Sync rest timer — prefer a deadline stored by CompleteSetIntent (Lock
+          // Screen tap) over localStorage so both surfaces use the same deadline.
+          void (async () => {
+            const saved = readRestCountdown(id)
+            const liveRest = await getLiveActivityRestState()
+            const liveRestEndsAt = liveRest.workoutId === id ? liveRest.restEndsAt : undefined
+
+            if (liveRestEndsAt && liveRestEndsAt > Date.now() &&
+                liveRestEndsAt > (saved?.endsAt ?? 0)) {
+              const synced = { seconds: Math.ceil((liveRestEndsAt - Date.now()) / 1000), endsAt: liveRestEndsAt }
+              saveRestCountdown(id, synced)
+              setRestTimer({ ...synced, workoutId: id })
+            } else {
+              setRestTimer(current => current?.workoutId === id ? current : saved && { ...saved, workoutId: id })
+            }
+          })()
 
           if (!liveActivityStartedRef.current) {
             void (async () => {
@@ -1068,25 +1063,15 @@ export default function WorkoutPage() {
     if (restSeconds && workout?.status === 'in_progress') {
       restartRest(restSeconds)
       if (laCtx && liveActivityStartedRef.current && workout) {
-        void updateLiveActivity({
-          workoutId: id,
-          workoutTitle: workout.title,
-          exerciseName: laCtx.exerciseName,
-          setNumber: laCtx.justCompletedSetNumber,
-          totalSets: laCtx.totalSets,
-          prescribedDisplay: laCtx.prescribedDisplay,
-          workoutExerciseId: laCtx.workoutExerciseId,
-          currentSetId: '',
-          actualReps: 0,
-          actualWeightKg: 0,
-          actualDurationSeconds: 0,
-          restSeconds,
-          nextExerciseName: laCtx.nextExerciseName,
-          nextSetLabel: laCtx.nextSetLabel,
-          restEndsAt: Date.now() + restSeconds * 1000,
-          isResting: true,
-          isFinished: false,
-        })
+        const restEndsAt = Date.now() + restSeconds * 1000
+        const laExercises = workout.exercises as unknown as LAExercise[]
+        const restingState = buildRestingState(
+          workout, laExercises,
+          laCtx.workoutExerciseId,
+          laCtx.justCompletedSetNumber,
+          restEndsAt, restSeconds,
+        )
+        void updateLiveActivity(restingState)
       }
     }
   }
@@ -1202,7 +1187,6 @@ export default function WorkoutPage() {
               key={ex.id}
               ex={ex}
               workoutId={workout.id}
-              nextExercise={workout.exercises[idx + 1] ?? null}
               onUpdate={handleSetCompleted}
               onRemove={handleRemoveExercise}
               onRefresh={fetchWorkout}

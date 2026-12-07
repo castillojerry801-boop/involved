@@ -1,7 +1,6 @@
 import type { LiveActivityState } from '@/lib/native/workout-live-activity'
 
-// Minimal workout/exercise shapes needed for state computation.
-// These align with the data the workout page fetches.
+// Minimal workout/exercise shapes used by state computation.
 
 export interface LASet {
   id: string
@@ -29,9 +28,42 @@ export interface LAWorkout {
   exercises: LAExercise[]
 }
 
+// ── Target analysis ───────────────────────────────────────────────────────────
+
+function isStrengthLike(trackingType: string): boolean {
+  return ['strength', 'bodyweight', 'assisted', 'carry', 'isometric'].includes(trackingType)
+}
+
+/** Returns true when the target is a single unambiguous value (not a range, not absent). */
+export function hasSpecificTarget(set: LASet): boolean {
+  if (set.targetDurationSeconds) return true
+  if (set.targetReps != null) return true
+  if (set.targetRepsMin != null && set.targetRepsMin === set.targetRepsMax) return true
+  return false
+}
+
+/** The specific rep/duration count to log — 0 if not specific. */
+function targetRepsValue(set: LASet): number {
+  if (set.targetReps != null) return set.targetReps
+  if (set.targetRepsMin != null && set.targetRepsMin === set.targetRepsMax) return set.targetRepsMin
+  return 0
+}
+
+/** e.g. "10 × 60 kg", "30 s", "8 reps". Empty if no specific target. */
+export function computeLogDescription(set: LASet): string {
+  if (!hasSpecificTarget(set)) return ''
+  if (set.targetDurationSeconds) return `${set.targetDurationSeconds} s`
+  const reps   = targetRepsValue(set)
+  const weight = set.targetWeightKg
+  if (reps && weight) return `${reps} × ${weight} kg`
+  if (reps)           return `${reps} reps`
+  return ''
+}
+
+/** e.g. "8–12 reps · 60 kg" or "30 sec" */
 export function formatPrescribed(set: LASet): string {
   const repPart = set.targetRepsMin
-    ? set.targetRepsMax
+    ? set.targetRepsMax && set.targetRepsMax !== set.targetRepsMin
       ? `${set.targetRepsMin}–${set.targetRepsMax} reps`
       : `${set.targetRepsMin} reps`
     : set.targetReps
@@ -39,88 +71,114 @@ export function formatPrescribed(set: LASet): string {
       : ''
 
   const weightPart = set.targetWeightKg ? `${set.targetWeightKg} kg` : ''
-  const durPart    = set.targetDurationSeconds ? `${set.targetDurationSeconds}s` : ''
+  const durPart    = set.targetDurationSeconds ? `${set.targetDurationSeconds} s` : ''
 
   if (durPart) return durPart
   return [repPart, weightPart].filter(Boolean).join(' · ')
 }
 
-function isStrengthLike(trackingType: string): boolean {
-  return ['strength', 'bodyweight', 'assisted', 'carry', 'isometric'].includes(trackingType)
-}
+// ── Set finders ───────────────────────────────────────────────────────────────
 
-interface NextSetInfo {
+interface SetInfo {
   exerciseName: string
-  workoutExerciseId: string
-  setNumber: number
+  exerciseId: string        // workoutExercise.id
+  set: LASet
   totalSets: number
-  prescribedDisplay: string
-  currentSetId: string
-  actualReps: number
-  actualWeightKg: number
-  actualDurationSeconds: number
   restSeconds: number
 }
 
-// Find the first uncompleted strength-like set across all exercises.
-export function findCurrentSet(exercises: LAExercise[]): NextSetInfo | null {
+/** First uncompleted strength-like set across all exercises. */
+export function findCurrentSet(exercises: LAExercise[]): SetInfo | null {
   for (const ex of exercises) {
     if (!isStrengthLike(ex.trackingType)) continue
     const nextSet = ex.sets.find(s => !s.completed)
     if (!nextSet) continue
     return {
-      exerciseName:          ex.exercise?.name ?? ex.exerciseId,
-      workoutExerciseId:     ex.id,
-      setNumber:             nextSet.setNumber,
-      totalSets:             ex.sets.length,
-      prescribedDisplay:     formatPrescribed(nextSet),
-      currentSetId:          nextSet.id.startsWith('pending-') ? '' : nextSet.id,
-      actualReps:            nextSet.targetReps ?? nextSet.targetRepsMin ?? 0,
-      actualWeightKg:        nextSet.targetWeightKg ?? 0,
-      actualDurationSeconds: nextSet.targetDurationSeconds ?? 0,
-      restSeconds:           ex.restSeconds ?? 90,
+      exerciseName: ex.exercise?.name ?? ex.exerciseId,
+      exerciseId:   ex.id,
+      set:          nextSet,
+      totalSets:    ex.sets.length,
+      restSeconds:  ex.restSeconds ?? 90,
     }
   }
   return null
 }
 
-// Find what comes AFTER a given exercise+set completes.
-export function findNextInfo(
+/**
+ * First uncompleted strength-like set that comes AFTER a given
+ * (workoutExerciseId, setNumber) pair. Used to build resting state.
+ */
+export function findNextSet(
   exercises: LAExercise[],
   workoutExerciseId: string,
   justCompletedSetNumber: number,
-): { nextExerciseName: string; nextSetLabel: string } {
+): SetInfo | null {
   const exIdx = exercises.findIndex(e => e.id === workoutExerciseId)
-  if (exIdx < 0) return { nextExerciseName: '', nextSetLabel: '' }
+  if (exIdx < 0) return null
 
   const ex = exercises[exIdx]
-  if (!isStrengthLike(ex.trackingType)) return { nextExerciseName: '', nextSetLabel: '' }
+  if (!isStrengthLike(ex.trackingType)) return null
 
-  // More sets remaining in this exercise?
-  const nextInSame = ex.sets.find(s => s.setNumber > justCompletedSetNumber && !s.completed)
+  // More sets in the same exercise
+  const nextInSame = ex.sets.find(
+    s => s.setNumber > justCompletedSetNumber && !s.completed,
+  )
   if (nextInSame) {
     return {
-      nextExerciseName: ex.exercise?.name ?? ex.exerciseId,
-      nextSetLabel:     `Set ${nextInSame.setNumber} of ${ex.sets.length}`,
+      exerciseName: ex.exercise?.name ?? ex.exerciseId,
+      exerciseId:   ex.id,
+      set:          nextInSame,
+      totalSets:    ex.sets.length,
+      restSeconds:  ex.restSeconds ?? 90,
     }
   }
 
-  // Find next non-cardio exercise with uncompleted sets
+  // First uncompleted set of any subsequent exercise
   for (let i = exIdx + 1; i < exercises.length; i++) {
     const next = exercises[i]
     if (!isStrengthLike(next.trackingType)) continue
     const firstSet = next.sets.find(s => !s.completed)
     if (!firstSet) continue
     return {
-      nextExerciseName: next.exercise?.name ?? next.exerciseId,
-      nextSetLabel:     `Set ${firstSet.setNumber} of ${next.sets.length}`,
+      exerciseName: next.exercise?.name ?? next.exerciseId,
+      exerciseId:   next.id,
+      set:          firstSet,
+      totalSets:    next.sets.length,
+      restSeconds:  next.restSeconds ?? 90,
     }
   }
 
-  return { nextExerciseName: '', nextSetLabel: '' }
+  return null
 }
 
-// Build the full Live Activity state for the "active set" phase.
+// ── State builders ────────────────────────────────────────────────────────────
+
+function setInfoToState(
+  workout: LAWorkout,
+  info: SetInfo,
+  restSeconds?: number,
+): Omit<LiveActivityState, 'workoutId' | 'workoutTitle' | 'restEndsAt' | 'isResting' | 'isFinished'> {
+  const specific  = hasSpecificTarget(info.set)
+  const hasPendingId = !info.set.id.startsWith('pending-')
+  const canLog    = specific && hasPendingId
+
+  return {
+    exerciseName:          info.exerciseName,
+    setNumber:             info.set.setNumber,
+    totalSets:             info.totalSets,
+    prescribedDisplay:     formatPrescribed(info.set),
+    logDescription:        canLog ? computeLogDescription(info.set) : '',
+    workoutExerciseId:     info.exerciseId,
+    currentSetId:          hasPendingId ? info.set.id : '',
+    hasSpecificTarget:     canLog,
+    actualReps:            canLog ? targetRepsValue(info.set) : 0,
+    actualWeightKg:        canLog ? (info.set.targetWeightKg ?? 0) : 0,
+    actualDurationSeconds: canLog ? (info.set.targetDurationSeconds ?? 0) : 0,
+    restSeconds:           restSeconds ?? info.restSeconds,
+  }
+}
+
+/** Active-set state: the first uncompleted set, not resting. */
 export function buildActiveSetState(
   workout: LAWorkout,
   exercises: LAExercise[],
@@ -128,64 +186,58 @@ export function buildActiveSetState(
   const current = findCurrentSet(exercises)
   if (!current) return null
 
-  const { nextExerciseName, nextSetLabel } = findNextInfo(
-    exercises,
-    current.workoutExerciseId,
-    current.setNumber,
-  )
-
   return {
-    workoutId:             workout.id,
-    workoutTitle:          workout.title,
-    exerciseName:          current.exerciseName,
-    setNumber:             current.setNumber,
-    totalSets:             current.totalSets,
-    prescribedDisplay:     current.prescribedDisplay,
-    workoutExerciseId:     current.workoutExerciseId,
-    currentSetId:          current.currentSetId,
-    actualReps:            current.actualReps,
-    actualWeightKg:        current.actualWeightKg,
-    actualDurationSeconds: current.actualDurationSeconds,
-    restSeconds:           current.restSeconds,
-    nextExerciseName,
-    nextSetLabel,
-    isResting:             false,
-    isFinished:            false,
+    workoutId:   workout.id,
+    workoutTitle: workout.title,
+    ...setInfoToState(workout, current),
+    isResting:   false,
+    isFinished:  false,
   }
 }
 
-// Build the Live Activity state for the "resting" phase after a set completes.
+/**
+ * Resting state: ALL action fields describe the NEXT SET (not the
+ * just-completed one) so the button is actionable as soon as rest expires.
+ */
 export function buildRestingState(
   workout: LAWorkout,
+  exercises: LAExercise[],
   workoutExerciseId: string,
   justCompletedSetNumber: number,
   restEndsAt: number,          // ms since epoch
   restSeconds: number,
-  currentEx: { name: string; totalSets: number; workoutExerciseId: string; prescribedDisplay: string; currentSetId: string; actualReps: number; actualWeightKg: number; actualDurationSeconds: number },
 ): LiveActivityState {
-  const { nextExerciseName, nextSetLabel } = findNextInfo(
-    workout.exercises,
-    workoutExerciseId,
-    justCompletedSetNumber,
-  )
+  const next = findNextSet(exercises, workoutExerciseId, justCompletedSetNumber)
+
+  if (!next) {
+    // Last set of the workout — resting with no next action
+    return {
+      workoutId:    workout.id,
+      workoutTitle: workout.title,
+      exerciseName: '',
+      setNumber:    1,
+      totalSets:    1,
+      prescribedDisplay:     '',
+      logDescription:        '',
+      workoutExerciseId:     workoutExerciseId,
+      currentSetId:          '',
+      hasSpecificTarget:     false,
+      actualReps:            0,
+      actualWeightKg:        0,
+      actualDurationSeconds: 0,
+      restSeconds,
+      restEndsAt,
+      isResting:  true,
+      isFinished: false,
+    }
+  }
 
   return {
-    workoutId:             workout.id,
-    workoutTitle:          workout.title,
-    exerciseName:          currentEx.name,
-    setNumber:             justCompletedSetNumber,
-    totalSets:             currentEx.totalSets,
-    prescribedDisplay:     currentEx.prescribedDisplay,
-    workoutExerciseId:     currentEx.workoutExerciseId,
-    currentSetId:          currentEx.currentSetId,
-    actualReps:            currentEx.actualReps,
-    actualWeightKg:        currentEx.actualWeightKg,
-    actualDurationSeconds: currentEx.actualDurationSeconds,
-    restSeconds,
-    nextExerciseName,
-    nextSetLabel,
+    workoutId:   workout.id,
+    workoutTitle: workout.title,
+    ...setInfoToState(workout, next, restSeconds),
     restEndsAt,
-    isResting:             true,
-    isFinished:            false,
+    isResting:  true,
+    isFinished: false,
   }
 }

@@ -12,6 +12,7 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "isSupported",    returnType: "promise"),
         CAPPluginMethod(name: "storeToken",     returnType: "promise"),
+        CAPPluginMethod(name: "getRestState",   returnType: "promise"),
         CAPPluginMethod(name: "startActivity",  returnType: "promise"),
         CAPPluginMethod(name: "updateActivity", returnType: "promise"),
         CAPPluginMethod(name: "endActivity",    returnType: "promise"),
@@ -28,8 +29,6 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     // ── storeToken ────────────────────────────────────────────────────────────
-    // Called once when the workout page loads. Writes the Supabase access token
-    // to the shared App Group store so CompleteSetIntent can use it.
 
     @objc func storeToken(_ call: CAPPluginCall) {
         guard let token = call.getString("token"), !token.isEmpty else {
@@ -39,6 +38,25 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         let store = UserDefaults(suiteName: WorkoutActivityConstants.appGroup)
         store?.set(token, forKey: WorkoutActivityConstants.tokenKey)
         call.resolve()
+    }
+
+    // ── getRestState ──────────────────────────────────────────────────────────
+    // Returns the rest deadline stored by CompleteSetIntent so the in-app timer
+    // can sync to the same wall-clock deadline when the user reopens the app.
+
+    @objc func getRestState(_ call: CAPPluginCall) {
+        let store = UserDefaults(suiteName: WorkoutActivityConstants.appGroup)
+        let restEndsAt  = store?.double(forKey: WorkoutActivityConstants.restEndsAtKey) ?? 0
+        let workoutId   = store?.string(forKey: WorkoutActivityConstants.restWorkoutIdKey) ?? ""
+
+        guard restEndsAt > 0, !workoutId.isEmpty else {
+            call.resolve([:])
+            return
+        }
+        call.resolve([
+            "workoutId":  workoutId,
+            "restEndsAt": restEndsAt * 1000,  // return as ms so JS can use Date.now() comparison
+        ])
     }
 
     // ── startActivity ─────────────────────────────────────────────────────────
@@ -60,7 +78,6 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
 
-        // End any stale activity for the same workout before starting fresh
         for activity in Activity<WorkoutActivityAttributes>.activities {
             Task { await activity.end(nil, dismissalPolicy: .immediate) }
         }
@@ -104,7 +121,6 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
         guard #available(iOS 16.1, *) else { call.resolve(); return }
         let workoutId = call.getString("workoutId")
 
-        // Build a final "finished" state if the workout id is known
         let finalState: WorkoutActivityAttributes.ContentState? = workoutId != nil
             ? contentState(from: call)
             : nil
@@ -119,9 +135,11 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
 
-        // Clear stored token
-        UserDefaults(suiteName: WorkoutActivityConstants.appGroup)?
-            .removeObject(forKey: WorkoutActivityConstants.tokenKey)
+        // Clear stored token and rest state
+        let store = UserDefaults(suiteName: WorkoutActivityConstants.appGroup)
+        store?.removeObject(forKey: WorkoutActivityConstants.tokenKey)
+        store?.removeObject(forKey: WorkoutActivityConstants.restEndsAtKey)
+        store?.removeObject(forKey: WorkoutActivityConstants.restWorkoutIdKey)
         call.resolve()
     }
 
@@ -142,20 +160,20 @@ public class WorkoutLiveActivityPlugin: CAPPlugin, CAPBridgedPlugin {
 
         return WorkoutActivityAttributes.ContentState(
             exerciseName:          exerciseName,
-            setNumber:             call.getInt("setNumber")            ?? 1,
-            totalSets:             call.getInt("totalSets")            ?? 1,
+            setNumber:             call.getInt("setNumber")             ?? 1,
+            totalSets:             call.getInt("totalSets")             ?? 1,
             prescribedDisplay:     prescribedDisplay,
+            logDescription:        call.getString("logDescription")     ?? "",
             workoutExerciseId:     workoutExerciseId,
-            currentSetId:          call.getString("currentSetId")      ?? "",
-            actualReps:            call.getInt("actualReps")           ?? 0,
-            actualWeightKg:        call.getDouble("actualWeightKg")    ?? 0,
+            currentSetId:          call.getString("currentSetId")       ?? "",
+            hasSpecificTarget:     call.getBool("hasSpecificTarget")    ?? false,
+            actualReps:            call.getInt("actualReps")            ?? 0,
+            actualWeightKg:        call.getDouble("actualWeightKg")     ?? 0,
             actualDurationSeconds: call.getInt("actualDurationSeconds") ?? 0,
-            restSeconds:           call.getInt("restSeconds")          ?? 90,
-            nextExerciseName:      call.getString("nextExerciseName")  ?? "",
-            nextSetLabel:          call.getString("nextSetLabel")      ?? "",
+            restSeconds:           call.getInt("restSeconds")           ?? 90,
             restEndsAt:            restEndsAt,
-            isResting:             call.getBool("isResting")           ?? false,
-            isFinished:            call.getBool("isFinished")          ?? false
+            isResting:             call.getBool("isResting")            ?? false,
+            isFinished:            call.getBool("isFinished")           ?? false
         )
     }
 }

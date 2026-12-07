@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { prisma } from '@/lib/prisma'
 import { resolveExerciseMeta } from '@/lib/ymove/resolver'
-import { findNextInfo, formatPrescribed } from '@/lib/training/live-activity-state'
+import { findNextSet, formatPrescribed, hasSpecificTarget, computeLogDescription } from '@/lib/training/live-activity-state'
 import type { LAExercise, LASet } from '@/lib/training/live-activity-state'
 
 // Called exclusively by CompleteSetIntent (iOS Lock Screen button).
@@ -45,26 +45,22 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    // Verify the workout belongs to this user
+    // ── Ownership verification ─────────────────────────────────────────────────
     const workout = await prisma.workout.findFirst({
       where: { id: workoutId, userId: user.id },
       select: { id: true, title: true },
     })
     if (!workout) return Response.json({ error: 'Not found' }, { status: 404 })
 
-    // Verify the set exists, belongs to this workout, and hasn't been completed
     const set = await prisma.workoutSet.findFirst({
-      where: {
-        id: expectedSetId,
-        workoutExercise: { id: workoutExerciseId, workoutId },
-      },
-      select: { id: true, completed: true, setNumber: true, workoutExerciseId: true },
+      where: { id: expectedSetId, workoutExercise: { id: workoutExerciseId, workoutId } },
+      select: { id: true, setNumber: true, completed: true, completedAt: true },
     })
     if (!set) return Response.json({ error: 'Set not found' }, { status: 404 })
 
-    // Idempotency: if already completed by a previous tap, return current state
+    // ── Idempotency: already completed ─────────────────────────────────────────
     if (set.completed) {
-      const activityState = await buildActivityStateForWorkout(workout.id, workout.title, restSeconds, user.id)
+      const activityState = await buildActivityState(workout.id, workout.title, restSeconds, user.id)
       return Response.json({ activityState, alreadyCompleted: true })
     }
 
@@ -76,9 +72,10 @@ export async function POST(req: NextRequest) {
       return Response.json({ error: 'actualReps or actualDurationSeconds required' }, { status: 422 })
     }
 
-    // Complete the set
-    await prisma.workoutSet.update({
-      where: { id: expectedSetId },
+    // ── Atomic conditional update ───────────────────────────────────────────────
+    // Guard includes completed = false so a racing duplicate request is a no-op.
+    const result = await prisma.workoutSet.updateMany({
+      where: { id: expectedSetId, completed: false },
       data: {
         completed:             true,
         completedAt:           new Date(),
@@ -88,13 +85,16 @@ export async function POST(req: NextRequest) {
       },
     })
 
-    // Build the response state (now shows rest + "up next")
+    if (result.count === 0) {
+      // Race: completed by another request between our read and write
+      const activityState = await buildActivityState(workout.id, workout.title, restSeconds, user.id)
+      return Response.json({ activityState, alreadyCompleted: true })
+    }
+
+    // ── Build resting state (data = NEXT set) ──────────────────────────────────
     const restEndsAtSec = Date.now() / 1000 + restSeconds
-    const activityState = await buildActivityStateForWorkout(
-      workout.id,
-      workout.title,
-      restSeconds,
-      user.id,
+    const activityState = await buildActivityState(
+      workout.id, workout.title, restSeconds, user.id,
       { workoutExerciseId, justCompletedSetNumber: set.setNumber, restEndsAtSec },
     )
 
@@ -109,43 +109,35 @@ export async function POST(req: NextRequest) {
 interface RestingOpts {
   workoutExerciseId: string
   justCompletedSetNumber: number
-  restEndsAtSec: number
+  restEndsAtSec: number      // Unix seconds
 }
 
-async function buildActivityStateForWorkout(
+async function buildActivityState(
   workoutId: string,
   workoutTitle: string,
   restSeconds: number,
   userId: string,
   restingOpts?: RestingOpts,
 ) {
-  // Load exercises + sets from DB
   const dbExercises = await prisma.workoutExercise.findMany({
     where: { workoutId },
     orderBy: { order: 'asc' },
     select: {
       id: true,
-      order: true,
       restSeconds: true,
       trackingType: true,
       exerciseId: true,
       sets: {
         orderBy: { setNumber: 'asc' },
         select: {
-          id: true,
-          setNumber: true,
-          completed: true,
-          targetReps: true,
-          targetRepsMin: true,
-          targetRepsMax: true,
-          targetWeightKg: true,
-          targetDurationSeconds: true,
+          id: true, setNumber: true, completed: true,
+          targetReps: true, targetRepsMin: true, targetRepsMax: true,
+          targetWeightKg: true, targetDurationSeconds: true,
         },
       },
     },
   })
 
-  // Resolve exercise names (batch via Promise.all)
   const metas = await Promise.all(
     dbExercises.map(ex => resolveExerciseMeta(ex.exerciseId, userId, prisma))
   )
@@ -168,69 +160,84 @@ async function buildActivityStateForWorkout(
     })) as LASet[],
   }))
 
+  // ── Resting state: data = NEXT set ─────────────────────────────────────────
   if (restingOpts) {
     const { workoutExerciseId, justCompletedSetNumber, restEndsAtSec } = restingOpts
-    const ex = laExercises.find(e => e.id === workoutExerciseId)
-    const { nextExerciseName, nextSetLabel } = findNextInfo(laExercises, workoutExerciseId, justCompletedSetNumber)
-    const completedSet = ex?.sets.find(s => s.setNumber === justCompletedSetNumber)
+    const next = findNextSet(laExercises, workoutExerciseId, justCompletedSetNumber)
+
+    if (!next) {
+      // Last set of workout — resting with no next action
+      return {
+        workoutId, workoutTitle,
+        exerciseName: '', setNumber: 1, totalSets: 1,
+        prescribedDisplay: '', logDescription: '',
+        workoutExerciseId, currentSetId: '', hasSpecificTarget: false,
+        actualReps: 0, actualWeightKg: 0, actualDurationSeconds: 0,
+        restSeconds, restEndsAt: restEndsAtSec,
+        isResting: true, isFinished: false,
+      }
+    }
+
+    const specific   = hasSpecificTarget(next.set)
+    const hasPending = !next.set.id.startsWith('pending-')
+    const canLog     = specific && hasPending
 
     return {
-      workoutId,
-      workoutTitle,
-      exerciseName:          ex?.exercise?.name ?? '',
-      setNumber:             justCompletedSetNumber,
-      totalSets:             ex?.sets.length ?? 1,
-      prescribedDisplay:     completedSet ? formatPrescribed(completedSet) : '',
-      workoutExerciseId,
-      currentSetId:          '',
-      actualReps:            0,
-      actualWeightKg:        0,
-      actualDurationSeconds: 0,
-      restSeconds,
-      nextExerciseName,
-      nextSetLabel,
+      workoutId, workoutTitle,
+      exerciseName:          next.exerciseName,
+      setNumber:             next.set.setNumber,
+      totalSets:             next.totalSets,
+      prescribedDisplay:     formatPrescribed(next.set),
+      logDescription:        canLog ? computeLogDescription(next.set) : '',
+      workoutExerciseId:     next.exerciseId,
+      currentSetId:          hasPending ? next.set.id : '',
+      hasSpecificTarget:     canLog,
+      actualReps:            canLog ? (next.set.targetReps ?? next.set.targetRepsMin ?? 0) : 0,
+      actualWeightKg:        canLog ? (next.set.targetWeightKg ?? 0) : 0,
+      actualDurationSeconds: canLog ? (next.set.targetDurationSeconds ?? 0) : 0,
+      restSeconds:           next.restSeconds,
       restEndsAt:            restEndsAtSec,
-      isResting:             true,
-      isFinished:            false,
+      isResting: true, isFinished: false,
     }
   }
 
-  // Find next uncompleted set
+  // ── Active state: first uncompleted set ───────────────────────────────────
   const strengthTypes = ['strength', 'bodyweight', 'assisted', 'carry', 'isometric']
   for (const ex of laExercises) {
     if (!strengthTypes.includes(ex.trackingType)) continue
     const nextSet = ex.sets.find(s => !s.completed)
     if (!nextSet) continue
-    const { nextExerciseName, nextSetLabel } = findNextInfo(laExercises, ex.id, nextSet.setNumber)
+
+    const specific   = hasSpecificTarget(nextSet)
+    const hasPending = !nextSet.id.startsWith('pending-')
+    const canLog     = specific && hasPending
 
     return {
-      workoutId,
-      workoutTitle,
+      workoutId, workoutTitle,
       exerciseName:          ex.exercise?.name ?? '',
       setNumber:             nextSet.setNumber,
       totalSets:             ex.sets.length,
       prescribedDisplay:     formatPrescribed(nextSet),
+      logDescription:        canLog ? computeLogDescription(nextSet) : '',
       workoutExerciseId:     ex.id,
-      currentSetId:          nextSet.id,
-      actualReps:            nextSet.targetReps ?? nextSet.targetRepsMin ?? 0,
-      actualWeightKg:        nextSet.targetWeightKg ?? 0,
-      actualDurationSeconds: nextSet.targetDurationSeconds ?? 0,
+      currentSetId:          hasPending ? nextSet.id : '',
+      hasSpecificTarget:     canLog,
+      actualReps:            canLog ? (nextSet.targetReps ?? nextSet.targetRepsMin ?? 0) : 0,
+      actualWeightKg:        canLog ? (nextSet.targetWeightKg ?? 0) : 0,
+      actualDurationSeconds: canLog ? (nextSet.targetDurationSeconds ?? 0) : 0,
       restSeconds:           ex.restSeconds ?? restSeconds,
-      nextExerciseName,
-      nextSetLabel,
       restEndsAt:            undefined,
-      isResting:             false,
-      isFinished:            false,
+      isResting: false, isFinished: false,
     }
   }
 
   // All sets done
   return {
     workoutId, workoutTitle,
-    exerciseName: '', setNumber: 1, totalSets: 1, prescribedDisplay: '',
-    workoutExerciseId: '', currentSetId: '',
+    exerciseName: '', setNumber: 1, totalSets: 1,
+    prescribedDisplay: '', logDescription: '',
+    workoutExerciseId: '', currentSetId: '', hasSpecificTarget: false,
     actualReps: 0, actualWeightKg: 0, actualDurationSeconds: 0,
-    restSeconds, nextExerciseName: '', nextSetLabel: '',
-    restEndsAt: undefined, isResting: false, isFinished: true,
+    restSeconds, restEndsAt: undefined, isResting: false, isFinished: true,
   }
 }

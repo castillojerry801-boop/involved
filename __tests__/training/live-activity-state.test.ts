@@ -1,9 +1,12 @@
 import { describe, it, expect } from 'vitest'
 import {
   formatPrescribed,
+  hasSpecificTarget,
+  computeLogDescription,
   findCurrentSet,
-  findNextInfo,
+  findNextSet,
   buildActiveSetState,
+  buildRestingState,
   type LASet,
   type LAExercise,
   type LAWorkout,
@@ -13,24 +16,16 @@ import {
 
 function makeSet(overrides: Partial<LASet> & { id: string; setNumber: number; completed: boolean }): LASet {
   return {
-    targetReps: null,
-    targetRepsMin: null,
-    targetRepsMax: null,
-    targetWeightKg: null,
-    targetDurationSeconds: null,
+    targetReps: null, targetRepsMin: null, targetRepsMax: null,
+    targetWeightKg: null, targetDurationSeconds: null,
     ...overrides,
   }
 }
 
 function makeEx(id: string, name: string, sets: LASet[], overrides: Partial<LAExercise> = {}): LAExercise {
   return {
-    id,
-    exerciseId: id,
-    trackingType: 'strength',
-    restSeconds: 90,
-    exercise: { id, name },
-    sets,
-    ...overrides,
+    id, exerciseId: id, trackingType: 'strength', restSeconds: 90,
+    exercise: { id, name }, sets, ...overrides,
   }
 }
 
@@ -48,11 +43,7 @@ const rowSets: LASet[] = [
 const bench = makeEx('bench', 'Bench Press', benchSets)
 const row   = makeEx('row',   'Barbell Row',  rowSets)
 
-const workout: LAWorkout = {
-  id: 'w1',
-  title: 'Push / Pull',
-  exercises: [bench, row],
-}
+const workout: LAWorkout = { id: 'w1', title: 'Push / Pull', exercises: [bench, row] }
 
 // ── formatPrescribed ──────────────────────────────────────────────────────────
 
@@ -68,12 +59,65 @@ describe('formatPrescribed', () => {
 
   it('formats duration only', () => {
     const s = makeSet({ id: 'x', setNumber: 1, completed: false, targetDurationSeconds: 30 })
-    expect(formatPrescribed(s)).toBe('30s')
+    expect(formatPrescribed(s)).toBe('30 s')
   })
 
   it('returns empty string for no targets', () => {
-    const s = makeSet({ id: 'x', setNumber: 1, completed: false })
-    expect(formatPrescribed(s)).toBe('')
+    expect(formatPrescribed(makeSet({ id: 'x', setNumber: 1, completed: false }))).toBe('')
+  })
+})
+
+// ── hasSpecificTarget ─────────────────────────────────────────────────────────
+
+describe('hasSpecificTarget', () => {
+  it('true for exact reps', () => {
+    expect(hasSpecificTarget(makeSet({ id: 'x', setNumber: 1, completed: false, targetReps: 10 }))).toBe(true)
+  })
+
+  it('true for duration', () => {
+    expect(hasSpecificTarget(makeSet({ id: 'x', setNumber: 1, completed: false, targetDurationSeconds: 30 }))).toBe(true)
+  })
+
+  it('true for single-value rep range (min === max)', () => {
+    const s = makeSet({ id: 'x', setNumber: 1, completed: false, targetRepsMin: 10, targetRepsMax: 10 })
+    expect(hasSpecificTarget(s)).toBe(true)
+  })
+
+  it('false for rep range (min !== max)', () => {
+    const s = makeSet({ id: 'x', setNumber: 1, completed: false, targetRepsMin: 8, targetRepsMax: 12 })
+    expect(hasSpecificTarget(s)).toBe(false)
+  })
+
+  it('false when no targets at all', () => {
+    expect(hasSpecificTarget(makeSet({ id: 'x', setNumber: 1, completed: false }))).toBe(false)
+  })
+})
+
+// ── computeLogDescription ─────────────────────────────────────────────────────
+
+describe('computeLogDescription', () => {
+  it('formats reps × weight', () => {
+    const s = makeSet({ id: 'x', setNumber: 1, completed: false, targetReps: 10, targetWeightKg: 60 })
+    expect(computeLogDescription(s)).toBe('10 × 60 kg')
+  })
+
+  it('formats reps only', () => {
+    const s = makeSet({ id: 'x', setNumber: 1, completed: false, targetReps: 8 })
+    expect(computeLogDescription(s)).toBe('8 reps')
+  })
+
+  it('formats duration in seconds', () => {
+    const s = makeSet({ id: 'x', setNumber: 1, completed: false, targetDurationSeconds: 30 })
+    expect(computeLogDescription(s)).toBe('30 s')
+  })
+
+  it('returns empty for rep range (not specific)', () => {
+    const s = makeSet({ id: 'x', setNumber: 1, completed: false, targetRepsMin: 8, targetRepsMax: 12 })
+    expect(computeLogDescription(s)).toBe('')
+  })
+
+  it('returns empty when no targets', () => {
+    expect(computeLogDescription(makeSet({ id: 'x', setNumber: 1, completed: false }))).toBe('')
   })
 })
 
@@ -83,9 +127,9 @@ describe('findCurrentSet', () => {
   it('returns the first uncompleted set of the first exercise', () => {
     const result = findCurrentSet([bench, row])
     expect(result?.exerciseName).toBe('Bench Press')
-    expect(result?.setNumber).toBe(1)
+    expect(result?.set.setNumber).toBe(1)
     expect(result?.totalSets).toBe(3)
-    expect(result?.currentSetId).toBe('s1')
+    expect(result?.set.id).toBe('s1')
   })
 
   it('skips completed sets', () => {
@@ -93,15 +137,14 @@ describe('findCurrentSet', () => {
       makeSet({ id: 's1', setNumber: 1, completed: true }),
       makeSet({ id: 's2', setNumber: 2, completed: false, targetReps: 8 }),
     ])
-    const result = findCurrentSet([done, row])
-    expect(result?.setNumber).toBe(2)
+    expect(findCurrentSet([done, row])?.set.setNumber).toBe(2)
   })
 
   it('advances to the next exercise when first is fully done', () => {
     const doneBench = makeEx('bench', 'Bench Press', benchSets.map(s => ({ ...s, completed: true })))
     const result = findCurrentSet([doneBench, row])
     expect(result?.exerciseName).toBe('Barbell Row')
-    expect(result?.setNumber).toBe(1)
+    expect(result?.set.setNumber).toBe(1)
   })
 
   it('returns null when all sets are complete', () => {
@@ -114,38 +157,29 @@ describe('findCurrentSet', () => {
     const cardio = makeEx('tread', 'Treadmill', [
       makeSet({ id: 'c1', setNumber: 1, completed: false, targetDurationSeconds: 1200 }),
     ], { trackingType: 'cardio' })
-    const result = findCurrentSet([cardio, row])
-    expect(result?.exerciseName).toBe('Barbell Row')
-  })
-
-  it('marks pending sets (pending- prefix) as currentSetId = ""', () => {
-    const ex = makeEx('bench', 'Bench Press', [
-      makeSet({ id: 'pending-0', setNumber: 1, completed: false }),
-    ])
-    const result = findCurrentSet([ex])
-    expect(result?.currentSetId).toBe('')
+    expect(findCurrentSet([cardio, row])?.exerciseName).toBe('Barbell Row')
   })
 })
 
-// ── findNextInfo ──────────────────────────────────────────────────────────────
+// ── findNextSet ───────────────────────────────────────────────────────────────
 
-describe('findNextInfo', () => {
+describe('findNextSet', () => {
   it('returns next set in same exercise', () => {
-    const { nextExerciseName, nextSetLabel } = findNextInfo([bench, row], 'bench', 1)
-    expect(nextExerciseName).toBe('Bench Press')
-    expect(nextSetLabel).toBe('Set 2 of 3')
+    const next = findNextSet([bench, row], 'bench', 1)
+    expect(next?.exerciseName).toBe('Bench Press')
+    expect(next?.set.setNumber).toBe(2)
+    expect(next?.totalSets).toBe(3)
   })
 
   it('returns first set of next exercise after last set of current', () => {
-    const { nextExerciseName, nextSetLabel } = findNextInfo([bench, row], 'bench', 3)
-    expect(nextExerciseName).toBe('Barbell Row')
-    expect(nextSetLabel).toBe('Set 1 of 2')
+    const next = findNextSet([bench, row], 'bench', 3)
+    expect(next?.exerciseName).toBe('Barbell Row')
+    expect(next?.set.setNumber).toBe(1)
+    expect(next?.totalSets).toBe(2)
   })
 
-  it('returns empty strings when nothing comes after the last set of the last exercise', () => {
-    const { nextExerciseName, nextSetLabel } = findNextInfo([bench, row], 'row', 2)
-    expect(nextExerciseName).toBe('')
-    expect(nextSetLabel).toBe('')
+  it('returns null when nothing comes after the last set of the last exercise', () => {
+    expect(findNextSet([bench, row], 'row', 2)).toBeNull()
   })
 
   it('skips already-completed sets in the same exercise', () => {
@@ -154,8 +188,12 @@ describe('findNextInfo', () => {
       makeSet({ id: 's2', setNumber: 2, completed: true }),
       makeSet({ id: 's3', setNumber: 3, completed: false }),
     ])
-    const { nextExerciseName, nextSetLabel } = findNextInfo([ex, row], 'bench', 2)
-    expect(nextSetLabel).toBe('Set 3 of 3')
+    const next = findNextSet([ex, row], 'bench', 2)
+    expect(next?.set.setNumber).toBe(3)
+  })
+
+  it('returns null for unknown workoutExerciseId', () => {
+    expect(findNextSet([bench, row], 'unknown', 1)).toBeNull()
   })
 })
 
@@ -175,21 +213,19 @@ describe('buildActiveSetState', () => {
     expect(state!.workoutTitle).toBe('Push / Pull')
   })
 
-  it('includes "up next" info for mid-exercise sets', () => {
+  it('marks rep-range sets as hasSpecificTarget = false with empty logDescription', () => {
     const state = buildActiveSetState(workout, [bench, row])
-    expect(state!.nextExerciseName).toBe('Bench Press')
-    expect(state!.nextSetLabel).toBe('Set 2 of 3')
+    expect(state!.hasSpecificTarget).toBe(false)
+    expect(state!.logDescription).toBe('')
+    // currentSetId is populated (real set exists); widget gates action on hasSpecificTarget
+    expect(state!.currentSetId).toBe('s1')
   })
 
-  it('shows next exercise as "up next" after last set of an exercise', () => {
-    const almostDone = makeEx('bench', 'Bench Press', [
-      makeSet({ id: 's1', setNumber: 1, completed: true }),
-      makeSet({ id: 's2', setNumber: 2, completed: true }),
-      makeSet({ id: 's3', setNumber: 3, completed: false }),
-    ])
-    const state = buildActiveSetState(workout, [almostDone, row])
-    expect(state!.nextExerciseName).toBe('Barbell Row')
-    expect(state!.nextSetLabel).toBe('Set 1 of 2')
+  it('marks exact-rep sets as hasSpecificTarget = true with logDescription', () => {
+    const state = buildActiveSetState(workout, [row, bench])
+    expect(state!.hasSpecificTarget).toBe(true)
+    expect(state!.logDescription).toBe('10 × 50 kg')
+    expect(state!.currentSetId).toBe('r1')
   })
 
   it('returns null when all sets complete', () => {
@@ -199,24 +235,57 @@ describe('buildActiveSetState', () => {
   })
 })
 
+// ── buildRestingState ─────────────────────────────────────────────────────────
+
+describe('buildRestingState', () => {
+  const restEndsAt = 1_700_000_000_000
+
+  it('populates ALL fields with the NEXT set data', () => {
+    const state = buildRestingState(workout, [bench, row], 'bench', 1, restEndsAt, 90)
+    expect(state.isResting).toBe(true)
+    expect(state.isFinished).toBe(false)
+    expect(state.restEndsAt).toBe(restEndsAt)
+    // next set is bench set 2 (still a rep range)
+    expect(state.exerciseName).toBe('Bench Press')
+    expect(state.setNumber).toBe(2)
+    expect(state.totalSets).toBe(3)
+    expect(state.hasSpecificTarget).toBe(false)
+    // currentSetId populated; widget gates action via hasSpecificTarget
+    expect(state.currentSetId).toBe('s2')
+  })
+
+  it('transitions to next exercise after last set of an exercise', () => {
+    const state = buildRestingState(workout, [bench, row], 'bench', 3, restEndsAt, 90)
+    expect(state.exerciseName).toBe('Barbell Row')
+    expect(state.setNumber).toBe(1)
+    expect(state.hasSpecificTarget).toBe(true)
+    expect(state.logDescription).toBe('10 × 50 kg')
+    expect(state.currentSetId).toBe('r1')
+  })
+
+  it('returns empty-action resting state when last set of last exercise is done', () => {
+    const state = buildRestingState(workout, [bench, row], 'row', 2, restEndsAt, 90)
+    expect(state.isResting).toBe(true)
+    expect(state.currentSetId).toBe('')
+    expect(state.hasSpecificTarget).toBe(false)
+  })
+})
+
 // ── Idempotency guard: expectedSetId semantics ────────────────────────────────
 
 describe('stale tap guard (currentSetId)', () => {
   it('advances currentSetId when a set is completed so a delayed tap hits the wrong ID', () => {
-    // Set 1 is current → currentSetId = s1
-    const state1 = buildActiveSetState(workout, [bench, row])
-    expect(state1!.currentSetId).toBe('s1')
+    const state1 = buildActiveSetState(workout, [row, bench])
+    expect(state1!.currentSetId).toBe('r1')
 
-    // After completing set 1, set 2 becomes current → currentSetId = s2
-    const afterSet1 = makeEx('bench', 'Bench Press', [
-      makeSet({ id: 's1', setNumber: 1, completed: true }),
-      ...benchSets.slice(1),
+    const afterSet1 = makeEx('row', 'Barbell Row', [
+      makeSet({ id: 'r1', setNumber: 1, completed: true }),
+      ...rowSets.slice(1),
     ])
-    const state2 = buildActiveSetState(workout, [afterSet1, row])
-    expect(state2!.currentSetId).toBe('s2')
+    const state2 = buildActiveSetState(workout, [afterSet1, bench])
+    expect(state2!.currentSetId).toBe('r2')
 
-    // A delayed tap with expectedSetId=s1 would be rejected by the API
-    // because s1.completed = true (idempotency guard)
+    // A delayed tap with expectedSetId=r1 would be rejected because r1.completed = true
     expect(state2!.currentSetId).not.toBe(state1!.currentSetId)
   })
 })
