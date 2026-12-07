@@ -16,6 +16,7 @@ export const metadata: Metadata = { title: 'Training' }
 
 const TOOLS = [
   { href: '/training/programs/new',     icon: ClipboardList, label: 'Build program'  },
+  { href: '/training/programs#starter-programs', icon: BookOpen, label: 'Involved Programs' },
   { href: '/training/weekly-targets',   icon: Target,        label: 'Weekly targets' },
   { href: '/training/equipment',        icon: Zap,           label: 'Equipment'      },
   { href: '/training/volume',           icon: BarChart2,     label: 'Volume'         },
@@ -42,6 +43,7 @@ export default async function TrainingPage() {
       }))
     : []
   const todayDay = activeProgram ? resolveScheduledDay(schedulableDays, todayWd) : null
+  const chooseProgramWeek = (activeProgram?.durationWeeks ?? 1) > 1
   const upcoming = activeProgram ? upcomingSchedule(schedulableDays, todayWd) : []
 
   const trainerPrograms = ent.isTrainer
@@ -147,10 +149,10 @@ export default async function TrainingPage() {
                 <p className="font-bold text-zinc-900 dark:text-white truncate">{todayDay.name}</p>
                 <p className="text-xs text-zinc-500">{todayDay.exerciseCount} exercise{todayDay.exerciseCount !== 1 ? 's' : ''}</p>
               </div>
-              <Link href={`/training/workout/new?programDayId=${todayDay.id}`} className="shrink-0">
+              <Link href={chooseProgramWeek ? `/training/programs/${activeProgram.id}` : `/training/workout/new?programDayId=${todayDay.id}`} className="shrink-0">
                 <Button>
                   <PlayCircle className="size-4" />
-                  Start
+                  {chooseProgramWeek ? 'Choose week' : 'Start'}
                 </Button>
               </Link>
             </div>

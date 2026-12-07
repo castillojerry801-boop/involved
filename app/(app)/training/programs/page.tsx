@@ -1,12 +1,13 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Plus, ClipboardList, ChevronRight, Zap } from 'lucide-react'
+import { Plus, ClipboardList, ChevronDown, ChevronRight, Zap } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Card } from '@/components/ui/card'
 import { getUser } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import { starterPrograms } from '@/lib/training/starter-programs'
 
 export const metadata: Metadata = { title: 'Programs' }
 
@@ -44,6 +45,54 @@ export default async function ProgramsPage() {
         </Link>
       </PageHeader>
 
+      {programs.length > 0 && <YourPrograms programs={programs} />}
+
+      <section id="starter-programs" aria-labelledby="starter-programs-title" className="mb-8 scroll-mt-6">
+        <h2 id="starter-programs-title" className="mb-4 text-lg font-bold text-zinc-900 dark:text-white">
+          Involved Programs
+        </h2>
+        <div className="space-y-3">
+          {['Strength', 'Hybrid', 'Endurance'].map(category => (
+            <details
+              key={category}
+              open={programs.length === 0 && category === 'Strength'}
+              className="group rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900"
+            >
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-2xl px-4 py-3 text-sm font-semibold text-zinc-900 hover:bg-zinc-50 dark:text-white dark:hover:bg-zinc-800 [&::-webkit-details-marker]:hidden">
+                {category}
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-zinc-500 transition-transform group-open:rotate-180" />
+              </summary>
+              <div className="flex flex-col gap-2 px-3 pb-3">
+                {starterPrograms.filter(program => program.category === category).map(program => (
+                  <Link
+                    key={program.slug}
+                    href={`/training/programs/new?starter=${program.slug}`}
+                    className="flex items-center gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-4 hover:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-emerald-500"
+                  >
+                    <div className="flex-1">
+                      <p className="text-sm font-semibold text-zinc-900 dark:text-white">{program.name}</p>
+                      <p className="text-xs text-zinc-500 dark:text-zinc-400">{program.summary}</p>
+                    </div>
+                    <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-zinc-400" />
+                  </Link>
+                ))}
+              </div>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      {programs.length === 0 && <YourPrograms programs={programs} />}
+    </div>
+  )
+}
+
+function YourPrograms({ programs }: {
+  programs: { id: string; name: string; isActive: boolean; days: { name: string }[] }[]
+}) {
+  return (
+    <section aria-labelledby="your-programs-title" className="mb-8">
+      <h2 id="your-programs-title" className="mb-3 font-bold text-zinc-900 dark:text-white">Your programs</h2>
       {programs.length === 0 ? (
         <Card className="flex flex-col items-center py-12 text-center">
           <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-800">
@@ -93,6 +142,6 @@ export default async function ProgramsPage() {
           ))}
         </div>
       )}
-    </div>
+    </section>
   )
 }

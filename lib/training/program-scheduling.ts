@@ -94,6 +94,29 @@ export function defaultPrescription(trackingType: string): QuickPrescription {
   }
 }
 
+export function setsForExerciseSwap(
+  sets: ProgramSetInput[],
+  previousTrackingType: string,
+  trackingType: string,
+): ProgramSetInput[] {
+  if (previousTrackingType === trackingType) {
+    return sets.map(set => ({ ...set, targetWeightKg: null }))
+  }
+
+  const defaults = defaultPrescription(trackingType)
+  const showReps = trackingType !== 'cardio' && trackingType !== 'isometric'
+  const showDuration = ['cardio', 'isometric', 'intervals'].includes(trackingType)
+
+  return sets.map(set => ({
+    ...set,
+    targetRepsMin: showReps ? set.targetRepsMin ?? defaults.repsMin : null,
+    targetRepsMax: showReps ? set.targetRepsMax ?? defaults.repsMax : null,
+    targetWeightKg: null,
+    targetDurationSeconds: showDuration ? set.targetDurationSeconds ?? defaults.duration ?? 30 : null,
+    targetDistanceM: null,
+  }))
+}
+
 export function prescriptionFromSets(
   sets: ProgramSetInput[],
 ): { prescription: QuickPrescription; mode: 'quick' | 'advanced' } {

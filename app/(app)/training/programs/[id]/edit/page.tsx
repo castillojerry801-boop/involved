@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Loader2 } from 'lucide-react'
 import ProgramBuilder, { type ProgramDay, type ProgramExercise, defaultSet } from '@/components/training/ProgramBuilder'
 import type { ExerciseMeta } from '@/lib/exercises'
+import type { PersistedWeekProgression } from '@/lib/training/prescription'
 
 interface LoadedSet {
   setNumber: number
@@ -25,6 +26,7 @@ interface LoadedExercise {
   notes: string | null
   restSeconds: number | null
   exercise: ExerciseMeta | null
+  weekProgressions?: PersistedWeekProgression[] | null
   sets: LoadedSet[]
 }
 
@@ -77,6 +79,7 @@ export default function EditProgramPage({ params }: { params: Promise<{ id: stri
           trackingType: ex.trackingType,
           notes: ex.notes || undefined,
           restSeconds: ex.restSeconds ?? undefined,
+          weekProgressions: ex.weekProgressions,
           sets: ex.sets.map(s => ({
             setNumber: s.setNumber,
             setType: s.setType,
@@ -126,6 +129,7 @@ export default function EditProgramPage({ params }: { params: Promise<{ id: stri
       trackingType: ex.trackingType as ProgramExercise['trackingType'],
       notes: ex.notes ?? '',
       restSeconds: ex.restSeconds,
+      weekProgressions: ex.weekProgressions ?? undefined,
       sets: ex.sets.length > 0
         ? ex.sets.map(s => ({
             setNumber: s.setNumber,

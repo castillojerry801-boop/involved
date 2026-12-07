@@ -47,7 +47,7 @@ export async function verifyCustomExerciseOwner(id: string, userId: string): Pro
 // Returns false if any custom ID is not owned by the user.
 export async function verifyCustomExerciseIds(ids: string[], userId: string): Promise<boolean> {
   const { isCustomExerciseId } = await import('@/lib/exercises')
-  const customIds = ids.filter(isCustomExerciseId)
+  const customIds = [...new Set(ids.filter(isCustomExerciseId))]
   if (customIds.length === 0) return true
   const found = await prisma.customExercise.findMany({
     where: { id: { in: customIds }, userId },
