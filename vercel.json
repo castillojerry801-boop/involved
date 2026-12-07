@@ -7,7 +7,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "coach-v/monthly-message-caps": false
+      "coach-v/monthly-message-caps": false,
+      "release/involved-programs-rest-timer": false
     }
   }
 }
