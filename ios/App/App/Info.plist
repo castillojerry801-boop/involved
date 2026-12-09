@@ -85,10 +85,15 @@
 	</array>
 	<key>UIViewControllerBasedStatusBarAppearance</key>
 	<true/>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>WKAppBoundDomains</key>
 	<array>
 		<string>involvedfit.com</string>
 		<string>www.involvedfit.com</string>
+		<string>vercel.app</string>
 	</array>
 </dict>
 </plist>
