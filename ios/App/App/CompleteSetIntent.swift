@@ -137,6 +137,13 @@ enum WorkoutActivityConstants {
     static let tokenKey          = "workoutLiveActivityAuthToken"
     static let restEndsAtKey     = "workoutLiveActivityRestEndsAt"    // Unix seconds (Double)
     static let restWorkoutIdKey  = "workoutLiveActivityRestWorkoutId"
+    // Debug builds point at the PR preview so the native intent hits the same
+    // API version as the web app loaded in the WebView. Release builds always
+    // use production. Update the DEBUG URL after the Vercel preview deploys.
+    #if DEBUG
+    static let apiBaseURL        = "https://involvedfit-git-feat-workout-live-activi-castillojerry801-boops-projects.vercel.app"
+    #else
     static let apiBaseURL        = "https://www.involvedfit.com"
+    #endif
 }
 #endif
