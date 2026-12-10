@@ -5,8 +5,11 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
   ArrowLeft, Plus, Trash2, Loader2, Trophy, Dumbbell,
-  FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2,
+  FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2, Sparkles,
 } from 'lucide-react'
+import { getCatalogSummaries } from '@/lib/trainer/involved-catalog'
+
+const CATALOG_SUMMARIES = getCatalogSummaries()
 import { cn } from '@/lib/utils'
 
 type Tab = 'overview' | 'workouts' | 'programs' | 'notes'
@@ -299,6 +302,174 @@ function WorkoutSender({ clientId, programs, onSent }: {
   )
 }
 
+// ─── AssignProgramPanel ───────────────────────────────────────────────────────
+
+function AssignProgramPanel({ clientId, onAssigned }: {
+  clientId:   string
+  onAssigned: () => void
+}) {
+  const [open, setOpen]               = useState(false)
+  const [tab, setTab]                 = useState<'involved' | 'mine'>('involved')
+  const [trainerPrograms, setTrainer] = useState<TrainerProgramBrief[] | null>(null)
+  const [loadingTP, setLoadingTP]     = useState(false)
+  const [assigning, setAssigning]     = useState<string | null>(null)
+  const [assigned, setAssigned]       = useState<string | null>(null)
+  const [error, setError]             = useState<string | null>(null)
+
+  const loadTrainerPrograms = () => {
+    if (trainerPrograms !== null) return
+    setLoadingTP(true)
+    fetch('/api/trainer/programs')
+      .then(r => r.json())
+      .then((d: { programs: TrainerProgramBrief[] }) => setTrainer(d.programs ?? []))
+      .finally(() => setLoadingTP(false))
+  }
+
+  const handleTabChange = (t: 'involved' | 'mine') => {
+    setTab(t)
+    if (t === 'mine') loadTrainerPrograms()
+  }
+
+  const assignCatalog = async (slug: string) => {
+    setAssigning(slug)
+    setError(null)
+    const r = await fetch('/api/trainer/programs/catalog/assign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ slug, clientId }),
+    })
+    const d = await r.json() as { error?: string }
+    if (!r.ok) { setError(d.error ?? 'Failed to assign.'); setAssigning(null); return }
+    setAssigned(slug)
+    setAssigning(null)
+    setTimeout(() => { setAssigned(null); setOpen(false); onAssigned() }, 1500)
+  }
+
+  const assignTrainerProgram = async (programId: string) => {
+    setAssigning(programId)
+    setError(null)
+    const r = await fetch(`/api/trainer/programs/${programId}/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ clientId }),
+    })
+    const d = await r.json() as { error?: string }
+    if (!r.ok) { setError(d.error ?? 'Failed to assign.'); setAssigning(null); return }
+    setAssigned(programId)
+    setAssigning(null)
+    setTimeout(() => { setAssigned(null); setOpen(false); onAssigned() }, 1500)
+  }
+
+  if (!open) return (
+    <button
+      onClick={() => setOpen(true)}
+      className="flex items-center gap-1.5 w-full rounded-2xl border border-dashed border-zinc-200 dark:border-zinc-700 px-4 py-3 text-sm font-medium text-zinc-400 hover:border-emerald-300 hover:text-emerald-600 dark:hover:border-emerald-700 dark:hover:text-emerald-400 transition-colors"
+    >
+      <Dumbbell className="size-4" /> Assign a full program
+    </button>
+  )
+
+  return (
+    <div className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 overflow-hidden">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-100 dark:border-zinc-800">
+        <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Assign program</p>
+        <button onClick={() => setOpen(false)} className="text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors">Cancel</button>
+      </div>
+
+      {/* Tabs */}
+      <div className="flex border-b border-zinc-100 dark:border-zinc-800">
+        <button
+          onClick={() => handleTabChange('involved')}
+          className={cn(
+            'flex-1 py-2 text-xs font-semibold transition-colors',
+            tab === 'involved' ? 'text-emerald-600 dark:text-emerald-400 border-b-2 border-emerald-500' : 'text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300',
+          )}
+        >
+          <span className="flex items-center justify-center gap-1"><Sparkles className="size-3" /> Involved</span>
+        </button>
+        <button
+          onClick={() => handleTabChange('mine')}
+          className={cn(
+            'flex-1 py-2 text-xs font-semibold transition-colors',
+            tab === 'mine' ? 'text-emerald-600 dark:text-emerald-400 border-b-2 border-emerald-500' : 'text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300',
+          )}
+        >
+          My Programs
+        </button>
+      </div>
+
+      {/* Content */}
+      <div className="max-h-72 overflow-y-auto divide-y divide-zinc-50 dark:divide-zinc-800">
+        {tab === 'involved' && CATALOG_SUMMARIES.map(p => (
+          <div key={p.slug} className="flex items-center gap-3 px-4 py-3">
+            <div className="flex-1 min-w-0">
+              <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">{p.name}</p>
+              <p className="text-xs text-zinc-400 truncate">
+                {p.category}
+                {p.durationWeeks ? ` · ${p.durationWeeks}w` : ''}
+                {` · ${p.sessionsPerWeek}x/wk`}
+              </p>
+            </div>
+            <div className="shrink-0 flex items-center gap-1.5">
+              {/* Preview opens catalog detail with this client preselected */}
+              <Link
+                href={`/trainer/programs/catalog/${p.slug}?clientId=${clientId}`}
+                className="flex items-center gap-1 rounded-xl border border-zinc-200 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-500 hover:text-emerald-600 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+              >
+                Preview
+              </Link>
+              <button
+                onClick={() => assignCatalog(p.slug)}
+                disabled={!!assigning}
+                className="flex items-center gap-1 rounded-xl bg-emerald-600 text-white px-3 py-1.5 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 transition-colors"
+              >
+                {assigned === p.slug ? (
+                  <><CheckCircle2 className="size-3.5" /> Done!</>
+                ) : assigning === p.slug ? (
+                  <><Loader2 className="size-3.5 animate-spin" /></>
+                ) : 'Assign'}
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {tab === 'mine' && (
+          loadingTP ? (
+            <div className="flex justify-center py-6">
+              <Loader2 className="size-4 animate-spin text-zinc-400" />
+            </div>
+          ) : !trainerPrograms || trainerPrograms.length === 0 ? (
+            <div className="px-4 py-6 text-center">
+              <p className="text-sm text-zinc-400 mb-2">No templates yet.</p>
+              <Link href="/trainer/programs/new" className="text-xs text-emerald-600 hover:underline">Create one</Link>
+            </div>
+          ) : trainerPrograms.map(p => (
+            <div key={p.id} className="flex items-center gap-3 px-4 py-3">
+              <div className="flex-1 min-w-0">
+                <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">{p.name}</p>
+                <p className="text-xs text-zinc-400">{p.days.length} day{p.days.length !== 1 ? 's' : ''}</p>
+              </div>
+              <button
+                onClick={() => assignTrainerProgram(p.id)}
+                disabled={!!assigning}
+                className="shrink-0 flex items-center gap-1 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 px-3 py-1.5 text-xs font-bold hover:opacity-90 disabled:opacity-40 transition-opacity"
+              >
+                {assigned === p.id ? (
+                  <><CheckCircle2 className="size-3.5" /> Done!</>
+                ) : assigning === p.id ? (
+                  <><Loader2 className="size-3.5 animate-spin" /></>
+                ) : 'Assign'}
+              </button>
+            </div>
+          ))
+        )}
+      </div>
+
+      {error && <p className="px-4 pb-3 text-xs text-red-500">{error}</p>}
+    </div>
+  )
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ClientDetailPage({ params }: { params: Promise<{ clientId: string }> }) {
@@ -540,7 +711,10 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
       {/* Programs tab */}
       {tab === 'programs' && (
         <div className="space-y-3">
-          {/* Send a workout */}
+          {/* Assign full program */}
+          <AssignProgramPanel clientId={clientId} onAssigned={fetchDetail} />
+
+          {/* Send a single workout day */}
           {trainerPrograms === null ? (
             <div className="flex justify-center py-4">
               <Loader2 className="size-4 animate-spin text-zinc-400" />
@@ -550,22 +724,29 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
           )}
 
           {/* Assigned programs */}
-          {assignedPrograms.length === 0 ? (
-            <p className="text-sm text-zinc-400 py-2">No programs assigned yet.</p>
-          ) : assignedPrograms.map(p => (
-            <div key={p.id} className="flex items-center justify-between rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3">
-              <div className="flex items-center gap-2">
-                <Dumbbell className="size-4 text-zinc-400" />
-                <p className="text-sm font-medium text-zinc-900 dark:text-white">{p.name}</p>
-              </div>
-              {p.isActive && (
-                <span className="rounded-full bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">Active</span>
-              )}
-            </div>
-          ))}
-          <Link href="/trainer/programs" className="flex items-center gap-1.5 text-sm text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors mt-1">
-            Assign a full program <ChevronRight className="size-4" />
-          </Link>
+          {assignedPrograms.length > 0 && (
+            <>
+              <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide pt-1">Assigned plans</p>
+              {assignedPrograms.map(p => (
+                <Link
+                  key={p.id}
+                  href={`/trainer/clients/${clientId}/programs/${p.id}`}
+                  className="flex items-center justify-between rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+                >
+                  <div className="flex items-center gap-2">
+                    <Dumbbell className="size-4 text-zinc-400" />
+                    <p className="text-sm font-medium text-zinc-900 dark:text-white">{p.name}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {p.isActive && (
+                      <span className="rounded-full bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">Active</span>
+                    )}
+                    <ChevronRight className="size-4 text-zinc-300" />
+                  </div>
+                </Link>
+              ))}
+            </>
+          )}
         </div>
       )}
 
