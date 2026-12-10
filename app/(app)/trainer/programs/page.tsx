@@ -7,7 +7,9 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { INVOLVED_CATALOG, type CatalogProgram } from '@/lib/trainer/involved-catalog'
+import { getCatalogSummaries, type CatalogSummary } from '@/lib/trainer/involved-catalog'
+
+const CATALOG_SUMMARIES = getCatalogSummaries()
 
 interface TrainerProgram {
   id:              string
@@ -21,7 +23,7 @@ interface TrainerProgram {
   days:            Array<{ id: string; name: string }>
 }
 
-function CatalogCard({ program }: { program: CatalogProgram }) {
+function CatalogCard({ program }: { program: CatalogSummary }) {
   return (
     <Link href={`/trainer/programs/catalog/${program.slug}`}>
       <Card className="hover:border-emerald-500 transition-colors cursor-pointer h-full relative">
@@ -34,21 +36,15 @@ function CatalogCard({ program }: { program: CatalogProgram }) {
               <Sparkles className="size-2.5" /> Involved
             </span>
           </div>
-          <Badge className="text-xs capitalize w-fit">{program.level}</Badge>
+          <Badge className="text-xs capitalize w-fit">{program.category}</Badge>
         </CardHeader>
         <div className="text-sm space-y-2">
-          {program.description && (
-            <p className="text-xs text-zinc-500 line-clamp-2">{program.description}</p>
+          {program.summary && (
+            <p className="text-xs text-zinc-500 line-clamp-2">{program.summary}</p>
           )}
           <div className="flex flex-wrap gap-3 text-xs text-zinc-500">
-            <span>{program.durationWeeks}w</span>
+            {program.durationWeeks && <span>{program.durationWeeks}w</span>}
             <span>{program.sessionsPerWeek}x/week</span>
-            <span>{program.days.length} day{program.days.length !== 1 ? 's' : ''}</span>
-          </div>
-          <div className="flex flex-wrap gap-1 pt-1">
-            {program.tags.map(tag => (
-              <span key={tag} className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 text-[10px] text-zinc-500">{tag}</span>
-            ))}
           </div>
         </div>
       </Card>
@@ -97,7 +93,7 @@ export default function TrainerProgramsPage() {
           </h2>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {INVOLVED_CATALOG.map(p => (
+          {CATALOG_SUMMARIES.map(p => (
             <CatalogCard key={p.slug} program={p} />
           ))}
         </div>

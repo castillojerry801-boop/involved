@@ -3,7 +3,7 @@ import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { getUserEntitlement } from '@/lib/subscription/entitlements'
-import { getCatalogProgram } from '@/lib/trainer/involved-catalog'
+import { getCatalogSummary, catalogToProgramCreateDays } from '@/lib/trainer/involved-catalog'
 
 /**
  * POST /api/trainer/programs/catalog/assign
@@ -27,8 +27,13 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'slug and clientId are required' }, { status: 400 })
   }
 
-  const catalog = getCatalogProgram(body.slug)
-  if (!catalog) {
+  const summary = getCatalogSummary(body.slug)
+  if (!summary) {
+    return Response.json({ error: 'Catalog program not found' }, { status: 404 })
+  }
+
+  const days = catalogToProgramCreateDays(body.slug)
+  if (!days) {
     return Response.json({ error: 'Catalog program not found' }, { status: 404 })
   }
 
@@ -43,35 +48,11 @@ export async function POST(req: NextRequest) {
   const program = await prisma.program.create({
     data: {
       userId:             body.clientId,
-      name:               body.name?.trim()        ?? catalog.name,
-      description:        body.description?.trim() ?? catalog.description,
+      name:               body.name?.trim()        ?? summary.name,
+      description:        body.description?.trim() ?? summary.description,
       isActive:           false,
       trainerCreatedById: user.id,
-      days: {
-        create: catalog.days.map(day => ({
-          name:      day.name,
-          sortOrder: day.sortOrder,
-          exercises: {
-            create: day.exercises.map(ex => ({
-              exerciseId:   ex.exerciseId,
-              sortOrder:    ex.sortOrder,
-              trackingType: ex.trackingType,
-              notes:        ex.notes   ?? null,
-              restSeconds:  ex.restSeconds ?? null,
-              sets: {
-                create: ex.sets.map(s => ({
-                  setNumber:    s.setNumber,
-                  setType:      'working' as const,
-                  targetRepsMin: s.targetRepsMin ?? null,
-                  targetRepsMax: s.targetRepsMax ?? null,
-                  targetWeightKg: s.targetWeightKg ?? null,
-                  restSeconds:  s.restSeconds ?? null,
-                })),
-              },
-            })),
-          },
-        })),
-      },
+      days:               { create: days },
     },
     include: { days: { include: { exercises: { include: { sets: true } } } } },
   })

@@ -36,6 +36,7 @@ export interface ProgramExercise {
   notes: string
   restSeconds: number | null
   sets: ProgramSet[]
+  weekProgressions?: import('@/lib/training/prescription').PersistedWeekProgression[]
 }
 
 export interface ProgramDay {

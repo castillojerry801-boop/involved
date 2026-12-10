@@ -7,7 +7,9 @@ import {
   ArrowLeft, Plus, Trash2, Loader2, Trophy, Dumbbell,
   FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2, Sparkles,
 } from 'lucide-react'
-import { INVOLVED_CATALOG } from '@/lib/trainer/involved-catalog'
+import { getCatalogSummaries } from '@/lib/trainer/involved-catalog'
+
+const CATALOG_SUMMARIES = getCatalogSummaries()
 import { cn } from '@/lib/utils'
 
 type Tab = 'overview' | 'workouts' | 'programs' | 'notes'
@@ -398,23 +400,36 @@ function AssignProgramPanel({ clientId, onAssigned }: {
 
       {/* Content */}
       <div className="max-h-72 overflow-y-auto divide-y divide-zinc-50 dark:divide-zinc-800">
-        {tab === 'involved' && INVOLVED_CATALOG.map(p => (
+        {tab === 'involved' && CATALOG_SUMMARIES.map(p => (
           <div key={p.slug} className="flex items-center gap-3 px-4 py-3">
             <div className="flex-1 min-w-0">
               <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">{p.name}</p>
-              <p className="text-xs text-zinc-400 truncate">{p.level} · {p.durationWeeks}w · {p.sessionsPerWeek}x/wk</p>
+              <p className="text-xs text-zinc-400 truncate">
+                {p.category}
+                {p.durationWeeks ? ` · ${p.durationWeeks}w` : ''}
+                {` · ${p.sessionsPerWeek}x/wk`}
+              </p>
             </div>
-            <button
-              onClick={() => assignCatalog(p.slug)}
-              disabled={!!assigning}
-              className="shrink-0 flex items-center gap-1 rounded-xl bg-emerald-600 text-white px-3 py-1.5 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 transition-colors"
-            >
-              {assigned === p.slug ? (
-                <><CheckCircle2 className="size-3.5" /> Done!</>
-              ) : assigning === p.slug ? (
-                <><Loader2 className="size-3.5 animate-spin" /></>
-              ) : 'Assign'}
-            </button>
+            <div className="shrink-0 flex items-center gap-1.5">
+              {/* Preview opens catalog detail with this client preselected */}
+              <Link
+                href={`/trainer/programs/catalog/${p.slug}?clientId=${clientId}`}
+                className="flex items-center gap-1 rounded-xl border border-zinc-200 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-500 hover:text-emerald-600 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+              >
+                Preview
+              </Link>
+              <button
+                onClick={() => assignCatalog(p.slug)}
+                disabled={!!assigning}
+                className="flex items-center gap-1 rounded-xl bg-emerald-600 text-white px-3 py-1.5 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 transition-colors"
+              >
+                {assigned === p.slug ? (
+                  <><CheckCircle2 className="size-3.5" /> Done!</>
+                ) : assigning === p.slug ? (
+                  <><Loader2 className="size-3.5 animate-spin" /></>
+                ) : 'Assign'}
+              </button>
+            </div>
           </div>
         ))}
 
@@ -713,15 +728,22 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
             <>
               <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide pt-1">Assigned plans</p>
               {assignedPrograms.map(p => (
-                <div key={p.id} className="flex items-center justify-between rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3">
+                <Link
+                  key={p.id}
+                  href={`/trainer/clients/${clientId}/programs/${p.id}`}
+                  className="flex items-center justify-between rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+                >
                   <div className="flex items-center gap-2">
                     <Dumbbell className="size-4 text-zinc-400" />
                     <p className="text-sm font-medium text-zinc-900 dark:text-white">{p.name}</p>
                   </div>
-                  {p.isActive && (
-                    <span className="rounded-full bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">Active</span>
-                  )}
-                </div>
+                  <div className="flex items-center gap-2">
+                    {p.isActive && (
+                      <span className="rounded-full bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">Active</span>
+                    )}
+                    <ChevronRight className="size-4 text-zinc-300" />
+                  </div>
+                </Link>
               ))}
             </>
           )}

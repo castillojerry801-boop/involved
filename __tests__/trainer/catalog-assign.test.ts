@@ -10,16 +10,15 @@
  * - 201 with deep-copied Program on success
  *
  * Also covers catalog helpers:
- * - getCatalogProgram returns the correct program
- * - getCatalogProgram returns undefined for unknown slug
- * - INVOLVED_CATALOG has the required programs
- * - Dumbbell Foundations has 3 days with exercises
+ * - getCatalogSummary returns the correct program
+ * - getCatalogSummary returns undefined for unknown slug
+ * - INVOLVED_CATALOG has the required programs (Dumbbell Foundations, etc.)
+ * - catalogToProgramCreateDays resolves exercises for Dumbbell Foundations
  *
  * Acceptance scenario (mocked):
  * - Trainer assigns Dumbbell Foundations to clientA → Program created for clientA
- * - Trainer creates "Week 1 Baseline" and assigns to clientA and clientB
- * - Modifying clientA's Program does not affect clientB's Program
- * - sourceTrainerProgram still has original sets after modification
+ * - Trainer assigns Dumbbell Foundations to clientB → separate Program, independent userId
+ * - sourceTrainerProgramId is absent for catalog assignments (no DB template needed)
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -51,7 +50,11 @@ vi.mock('@/lib/prisma', () => ({
 
 import { POST } from '@/app/api/trainer/programs/catalog/assign/route'
 import { getUserEntitlement } from '@/lib/subscription/entitlements'
-import { INVOLVED_CATALOG, getCatalogProgram } from '@/lib/trainer/involved-catalog'
+import {
+  INVOLVED_CATALOG,
+  getCatalogSummary,
+  catalogToProgramCreateDays,
+} from '@/lib/trainer/involved-catalog'
 
 const TRAINER_ID = 'trainer-uuid'
 const CLIENT_A   = 'client-a-uuid'
@@ -78,48 +81,62 @@ describe('INVOLVED_CATALOG', () => {
     expect(p!.name).toBe('Dumbbell Foundations')
   })
 
-  it('contains Bodyweight Essentials', () => {
-    const p = INVOLVED_CATALOG.find(x => x.slug === 'bodyweight-essentials')
+  it('contains Home Strength', () => {
+    const p = INVOLVED_CATALOG.find(x => x.slug === 'home-strength')
     expect(p).toBeDefined()
   })
 
-  it('contains Full Gym Strength', () => {
-    const p = INVOLVED_CATALOG.find(x => x.slug === 'full-gym-strength')
+  it('contains Gym Strength & Muscle', () => {
+    const p = INVOLVED_CATALOG.find(x => x.slug === 'gym-strength-and-muscle')
     expect(p).toBeDefined()
   })
 
-  it('Dumbbell Foundations has 3 days', () => {
-    const p = getCatalogProgram('dumbbell-foundations')!
-    expect(p.days).toHaveLength(3)
-  })
-
-  it('every day in Dumbbell Foundations has exercises', () => {
-    const p = getCatalogProgram('dumbbell-foundations')!
-    for (const day of p.days) {
-      expect(day.exercises.length).toBeGreaterThan(0)
-    }
-  })
-
-  it('every exercise has at least one set', () => {
-    for (const prog of INVOLVED_CATALOG) {
-      for (const day of prog.days) {
-        for (const ex of day.exercises) {
-          expect(ex.sets.length).toBeGreaterThan(0)
-        }
-      }
-    }
+  it('has at least 4 programs', () => {
+    expect(INVOLVED_CATALOG.length).toBeGreaterThanOrEqual(4)
   })
 })
 
-describe('getCatalogProgram', () => {
+describe('getCatalogSummary', () => {
   it('returns the program for a known slug', () => {
-    const p = getCatalogProgram('dumbbell-foundations')
+    const p = getCatalogSummary('dumbbell-foundations')
     expect(p).toBeDefined()
     expect(p!.slug).toBe('dumbbell-foundations')
+    expect(p!.name).toBe('Dumbbell Foundations')
+    expect(p!.sessionsPerWeek).toBeGreaterThan(0)
   })
 
   it('returns undefined for an unknown slug', () => {
-    expect(getCatalogProgram('does-not-exist')).toBeUndefined()
+    expect(getCatalogSummary('does-not-exist')).toBeUndefined()
+  })
+
+  it('summary has all required fields', () => {
+    const p = getCatalogSummary('dumbbell-foundations')!
+    expect(typeof p.name).toBe('string')
+    expect(typeof p.summary).toBe('string')
+    expect(typeof p.category).toBe('string')
+    expect(typeof p.sessionsPerWeek).toBe('number')
+  })
+})
+
+describe('catalogToProgramCreateDays', () => {
+  it('returns null for unknown slug', () => {
+    expect(catalogToProgramCreateDays('does-not-exist')).toBeNull()
+  })
+
+  it('Dumbbell Foundations resolves to 3 days', () => {
+    const days = catalogToProgramCreateDays('dumbbell-foundations')
+    expect(days).not.toBeNull()
+    expect(days!.length).toBe(3)
+  })
+
+  it('every day has exercises with sets', () => {
+    const days = catalogToProgramCreateDays('dumbbell-foundations')!
+    for (const day of days) {
+      expect(day.exercises.create.length).toBeGreaterThan(0)
+      for (const ex of day.exercises.create) {
+        expect(ex.sets.create.length).toBeGreaterThan(0)
+      }
+    }
   })
 })
 
@@ -219,7 +236,6 @@ describe('POST /api/trainer/programs/catalog/assign', () => {
 
 describe('client plan independence (acceptance scenario)', () => {
   it('Dumbbell Foundations → clientA and clientB get independent programs', async () => {
-    // Both clients get active relationships
     mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
     vi.mocked(getUserEntitlement).mockResolvedValue({ isTrainer: true } as never)
     mockFindRelationship.mockResolvedValue({ status: 'active', revokedAt: null })
@@ -230,19 +246,17 @@ describe('client plan independence (acceptance scenario)', () => {
       return { id: `program-${callCount}`, name: 'Dumbbell Foundations' }
     })
 
-    // Assign to clientA
+    // Assign to clientA then clientB
     await POST(makeRequest({ slug: 'dumbbell-foundations', clientId: CLIENT_A }) as unknown as import('next/server').NextRequest)
-    // Assign to clientB
     await POST(makeRequest({ slug: 'dumbbell-foundations', clientId: CLIENT_B }) as unknown as import('next/server').NextRequest)
 
     expect(mockCreateProgram).toHaveBeenCalledTimes(2)
-    // Each call targets a different userId
     const calls = mockCreateProgram.mock.calls as Array<[{ data: { userId: string } }]>
     expect(calls[0]?.[0].data.userId).toBe(CLIENT_A)
     expect(calls[1]?.[0].data.userId).toBe(CLIENT_B)
   })
 
-  it('catalog source is not stored in DB (sourceTrainerProgramId is absent)', async () => {
+  it('catalog source is not stored in DB (sourceTrainerProgramId absent)', async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
     vi.mocked(getUserEntitlement).mockResolvedValue({ isTrainer: true } as never)
     mockFindRelationship.mockResolvedValue({ status: 'active', revokedAt: null })
@@ -251,7 +265,25 @@ describe('client plan independence (acceptance scenario)', () => {
     await POST(makeRequest({ slug: 'dumbbell-foundations', clientId: CLIENT_A }) as unknown as import('next/server').NextRequest)
 
     const createCall = mockCreateProgram.mock.calls[0]?.[0] as { data: { sourceTrainerProgramId?: string } }
-    // Catalog programs set no sourceTrainerProgramId — no DB template row needed
     expect(createCall.data.sourceTrainerProgramId).toBeUndefined()
+  })
+
+  it('prisma.create is called with nested days (deep copy)', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    vi.mocked(getUserEntitlement).mockResolvedValue({ isTrainer: true } as never)
+    mockFindRelationship.mockResolvedValue({ status: 'active', revokedAt: null })
+    mockCreateProgram.mockResolvedValue({ id: 'p', name: 'Dumbbell Foundations' })
+
+    await POST(makeRequest({ slug: 'dumbbell-foundations', clientId: CLIENT_A }) as unknown as import('next/server').NextRequest)
+
+    const createCall = mockCreateProgram.mock.calls[0]?.[0] as {
+      data: { days: { create: Array<{ exercises: { create: unknown[] } }> } }
+    }
+    // Dumbbell Foundations has 3 schedule days → 3 day rows
+    expect(createCall.data.days.create.length).toBe(3)
+    // Each day has exercises
+    for (const day of createCall.data.days.create) {
+      expect(day.exercises.create.length).toBeGreaterThan(0)
+    }
   })
 })
