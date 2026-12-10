@@ -36,6 +36,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       trainerNotes,
       pendingDrafts,
       complianceWorkouts,
+      unreadMessageCount,
     ] = await Promise.all([
       prisma.profile.findUnique({
         where:  { id: clientId },
@@ -101,6 +102,17 @@ export async function GET(_req: NextRequest, { params }: Params) {
         },
         select: { id: true, status: true, completedAt: true },
       }),
+
+      // Unread messages from client
+      prisma.trainerClientThread.findUnique({
+        where:  { trainerId_clientId: { trainerId: user.id, clientId } },
+        select: { id: true },
+      }).then(thread => thread
+        ? prisma.trainerClientMessage.count({
+            where: { threadId: thread.id, senderId: clientId, readAt: null },
+          })
+        : 0
+      ),
     ])
 
     const completedCount = complianceWorkouts.filter(
@@ -120,6 +132,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       trainerNotes,
       pendingDrafts,
       compliance: { total: complianceWorkouts.length, completed: completedCount },
+      unreadMessageCount,
     })
   } catch {
     return Response.json({ error: 'Failed to load client detail' }, { status: 500 })
