@@ -4,6 +4,7 @@ import { use, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, Users, Trash2, ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
+import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import { Badge } from '@/components/ui/badge'
 
 interface ProgramSet {
@@ -52,7 +53,8 @@ interface Client {
 
 export default function TrainerProgramDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id }   = use(params)
-  const router   = useRouter()
+  const router    = useRouter()
+  const { unit, toDisplay } = useWeightUnit()
   const [program, setProgram]       = useState<TrainerProgram | null>(null)
   const [clients, setClients]       = useState<Client[]>([])
   const [loading, setLoading]       = useState(true)
@@ -225,7 +227,7 @@ export default function TrainerProgramDetailPage({ params }: { params: Promise<{
                               {s.targetRepsMin ?? '?'}–{s.targetRepsMax ?? '?'} reps
                             </span>
                           )}
-                          {s.targetWeightKg && <span>{s.targetWeightKg} kg</span>}
+                          {s.targetWeightKg != null && <span>{toDisplay(s.targetWeightKg)} {unit}</span>}
                           {s.restSeconds && <span>{s.restSeconds}s rest</span>}
                         </div>
                       ))}
