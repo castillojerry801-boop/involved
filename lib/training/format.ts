@@ -12,13 +12,30 @@ export function formatTargetTime(seconds: number): string {
   if (minutes === 0) return `${remainder} sec`
   return remainder ? `${minutes} min ${remainder} sec` : `${minutes} min`
 }
-export function formatProgramTarget(target: ResolvedPrescription, distance: string | null): string {
+
+export interface WeightDisplayOpts {
+  unit?:      'kg' | 'lbs'
+  toDisplay?: (kg: number | null | undefined) => string
+}
+
+export function formatProgramTarget(
+  target:   ResolvedPrescription,
+  distance: string | null,
+  wt?:      WeightDisplayOpts,
+): string {
+  const fmtLoad = (kg: number | null): string | null => {
+    if (kg === null) return null
+    const disp = wt?.toDisplay ? wt.toDisplay(kg) : String(kg)
+    return `${disp} ${wt?.unit ?? 'kg'}`
+  }
+
   const time = target.durationSeconds === null ? null : formatTargetTime(target.durationSeconds)
   const effort = time ?? distance
   if (effort !== null) {
     const parts = [target.sets > 1 ? `${target.sets} × ${effort}` : effort]
     if (time !== null && distance !== null) parts.push(distance)
-    if (target.load !== null) parts.push(`${target.load} kg`)
+    const load = fmtLoad(target.load)
+    if (load !== null) parts.push(load)
     if (target.targetRpe !== null) parts.push(`RPE ${target.targetRpe}`)
     if (target.sets > 1 && target.restSeconds) parts.push(`${formatTargetTime(target.restSeconds)} recovery`)
     return parts.join(' · ')
@@ -30,6 +47,7 @@ export function formatProgramTarget(target: ResolvedPrescription, distance: stri
     : repsMin ?? repsMax ?? '—'
   const parts = [`${target.sets} × ${reps}`]
   if (target.targetRir !== null) parts.push(`RIR ${target.targetRir}`)
-  if (target.load !== null) parts.push(`${target.load} kg`)
+  const load = fmtLoad(target.load)
+  if (load !== null) parts.push(load)
   return parts.join(' · ')
 }

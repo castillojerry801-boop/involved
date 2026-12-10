@@ -12,6 +12,7 @@ import {
   type ResolvedPrescription,
 } from '@/lib/training/prescription'
 import { useDistanceUnit, type DistanceUnit, formatDistanceM } from '@/lib/hooks/use-distance-unit'
+import { useWeightUnit, type WeightUnit } from '@/lib/hooks/use-weight-unit'
 import { formatProgramTarget } from '@/lib/training/format'
 
 export interface ViewSet {
@@ -51,8 +52,68 @@ export interface MultiWeekProgramData {
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
-function formatPrescription(r: ResolvedPrescription, distUnit: DistanceUnit): string {
-  return formatProgramTarget(r, r.distanceM === null ? null : `${formatDistanceM(r.distanceM, distUnit)} ${distUnit}`)
+/**
+ * Format a single resolved prescription with correct weight unit.
+ * Used when all sets share the same load (or a week override applies).
+ */
+function formatPrescription(
+  r:        ResolvedPrescription,
+  distUnit: DistanceUnit,
+  wUnit:    WeightUnit,
+  toDisplay: (kg: number | null | undefined) => string,
+): string {
+  const dist = r.distanceM === null ? null : `${formatDistanceM(r.distanceM, distUnit)} ${distUnit}`
+  return formatProgramTarget(r, dist, { unit: wUnit, toDisplay })
+}
+
+/**
+ * Build the prescription label for one exercise row.
+ *
+ * Rules:
+ *  1. If a week progression overrides the load for the selected week → compact
+ *     (the override is a single uniform value for all sets).
+ *  2. If all stored set weights are identical (or absent) → compact.
+ *  3. Otherwise → show reps × [w1 / w2 / w3 unit] so each set's weight is visible.
+ */
+function formatExerciseLabel(
+  ex:        ViewExercise,
+  resolved:  ResolvedPrescription,
+  distUnit:  DistanceUnit,
+  wUnit:     WeightUnit,
+  toDisplay: (kg: number | null | undefined) => string,
+): string {
+  const dist = resolved.distanceM === null
+    ? null
+    : `${formatDistanceM(resolved.distanceM, distUnit)} ${distUnit}`
+  const wOpts = { unit: wUnit, toDisplay }
+
+  // 1. Week override for this week's load → all sets get the same resolved load
+  const weekOverridesLoad = ex.weekProgressions?.some(
+    w => w.week === resolved.week && w.load != null,
+  ) ?? false
+  if (weekOverridesLoad) {
+    return formatProgramTarget(resolved, dist, wOpts)
+  }
+
+  // 2. Check whether stored set weights are all the same
+  const setLoads = ex.sets.map(s => s.targetWeightKg)
+  const nonNull  = setLoads.filter((l): l is number => l !== null)
+  const allSame  = nonNull.length === 0 || nonNull.every(l => l === nonNull[0])
+  if (allSame) {
+    return formatProgramTarget(resolved, dist, wOpts)
+  }
+
+  // 3. Heterogeneous loads — compact reps part + slash-separated weights
+  const { repsMin, repsMax } = resolved
+  const reps = repsMin !== null && repsMax !== null && repsMin !== repsMax
+    ? `${repsMin}–${repsMax}`
+    : String(repsMin ?? repsMax ?? '—')
+
+  const weightsList = setLoads
+    .map(l => (l == null ? '—' : toDisplay(l)))
+    .join(' / ')
+
+  return `${resolved.sets} × ${reps} · ${weightsList} ${wUnit}`
 }
 
 export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {
@@ -60,11 +121,11 @@ export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {
   const totalWeeks = Math.max(1, data.durationWeeks ?? 1)
   const isMultiWeek = totalWeeks > 1
   const [week, setWeek] = useState(1)
-  const { unit: distUnit } = useDistanceUnit()
+  const { unit: distUnit }              = useDistanceUnit()
+  const { unit: wUnit, toDisplay }      = useWeightUnit()
 
   const phase = useMemo(() => phaseForWeek(data.phases, week), [data.phases, week])
 
-  // Resolve every exercise for the selected week, and detect deload/taper for the week.
   const resolvedDays = useMemo(
     () =>
       data.days.map(day => ({
@@ -188,7 +249,7 @@ export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">{ex.displayName}</p>
                     <p className="text-xs text-zinc-400">
-                      {formatPrescription(resolved, distUnit)}
+                      {formatExerciseLabel(ex, resolved, distUnit, wUnit, toDisplay)}
                       {ex.bodyPart ? ` · ${ex.bodyPart}` : ''}
                     </p>
                     {ex.notes && <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{ex.notes}</p>}
