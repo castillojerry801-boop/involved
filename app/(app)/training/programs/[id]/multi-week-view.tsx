@@ -14,6 +14,7 @@ import {
 import { useDistanceUnit, type DistanceUnit, formatDistanceM } from '@/lib/hooks/use-distance-unit'
 import { useWeightUnit, type WeightUnit } from '@/lib/hooks/use-weight-unit'
 import { formatProgramTarget } from '@/lib/training/format'
+import { ExerciseMedia } from '@/components/training/ExerciseMedia'
 
 export interface ViewSet {
   targetRepsMin: number | null
@@ -47,24 +48,9 @@ export interface MultiWeekProgramData {
   durationWeeks: number | null
   phases: PersistedPhase[] | null
   days: ViewDay[]
-  gifBase: string
 }
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-
-/**
- * Format a single resolved prescription with correct weight unit.
- * Used when all sets share the same load (or a week override applies).
- */
-function formatPrescription(
-  r:        ResolvedPrescription,
-  distUnit: DistanceUnit,
-  wUnit:    WeightUnit,
-  toDisplay: (kg: number | null | undefined) => string,
-): string {
-  const dist = r.distanceM === null ? null : `${formatDistanceM(r.distanceM, distUnit)} ${distUnit}`
-  return formatProgramTarget(r, dist, { unit: wUnit, toDisplay })
-}
 
 /**
  * Build the prescription label for one exercise row.
@@ -243,8 +229,7 @@ export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {
               {day.exercises.map(({ ex, resolved }) => (
                 <div key={ex.id} className="flex items-center gap-3 px-4 py-3">
                   <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-zinc-50 dark:bg-zinc-800">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img src={`${data.gifBase}/${ex.exerciseId}.gif`} alt={ex.displayName} className="h-full w-auto object-contain" />
+                    <ExerciseMedia exerciseId={ex.exerciseId} exerciseName={ex.displayName} className="h-full w-full" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">{ex.displayName}</p>

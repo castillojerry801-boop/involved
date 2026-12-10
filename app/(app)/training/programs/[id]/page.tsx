@@ -57,7 +57,6 @@ export default async function ProgramDetailPage({ params }: { params: Promise<{ 
   const viewData: MultiWeekProgramData = {
     durationWeeks: (program as unknown as { durationWeeks: number | null }).durationWeeks ?? null,
     phases: ((program as unknown as { phases: PersistedPhase[] | null }).phases) ?? null,
-    gifBase: process.env.NEXT_PUBLIC_EXERCISE_GIF_BASE_URL ?? '',
     days: program.days.map(day => ({
       id: day.id,
       name: day.name,
