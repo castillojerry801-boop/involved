@@ -47,3 +47,23 @@ ALTER TABLE "trainer_client_messages" ADD CONSTRAINT "trainer_client_messages_th
 
 -- AddForeignKey
 ALTER TABLE "trainer_client_messages" ADD CONSTRAINT "trainer_client_messages_sender_id_fkey" FOREIGN KEY ("sender_id") REFERENCES "profiles"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- RLS: server-only tables — no client role may read or write rows directly.
+--
+-- Role summary:
+--   postgres / service_role  rolbypassrls = t → bypasses RLS; Prisma connects
+--                            via DATABASE_URL as this role and is unaffected.
+--   authenticated            subject to policies below (none defined = default-deny)
+--   anon                     REVOKE removes the auto-granted table privileges so
+--                            PostgREST returns "permission denied", not an empty set
+--
+-- All access control for these tables is enforced at the API layer:
+--   - Trainer reads/writes: assertTrainerClientAccess() (active relationship check)
+--   - Client reads/writes: TrainerClientRelationship.status = 'active' AND revokedAt IS NULL
+-- Direct reads or writes by any Supabase client role are therefore unconditionally denied.
+
+ALTER TABLE "trainer_client_threads"  ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "trainer_client_messages" ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE "trainer_client_threads"  FROM anon, authenticated;
+REVOKE ALL ON TABLE "trainer_client_messages" FROM anon, authenticated;

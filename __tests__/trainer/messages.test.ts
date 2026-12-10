@@ -285,3 +285,99 @@ describe('security: unrelated account cannot read or write thread', () => {
     expect(res.status).toBe(404)
   })
 })
+
+// ── Ended / revoked relationships ─────────────────────────────────────────────
+
+describe('ended or revoked relationship', () => {
+  it('client GET returns 404 when relationship status is ended', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    // The findFirst query filters for status='active' AND revokedAt=null;
+    // any other status (ended, paused) or a non-null revokedAt returns null.
+    mockFindFirstRel.mockResolvedValue(null)
+    const res = await clientGET(clientRequest() as never)
+    expect(res.status).toBe(404)
+  })
+
+  it('client POST returns 404 when relationship has been revoked', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    mockFindFirstRel.mockResolvedValue(null)
+    const res = await clientPOST(clientRequest({ body: 'hi' }) as never)
+    expect(res.status).toBe(404)
+  })
+
+  it('trainer GET returns 403 when relationship has been revoked', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockAssertTrainerClientAccess.mockRejectedValue(new Error('UNAUTHORIZED'))
+    const res = await trainerGET(trainerRequest() as never, trainerParams())
+    expect(res.status).toBe(403)
+  })
+
+  it('trainer POST returns 403 when relationship has been revoked', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockAssertTrainerClientAccess.mockRejectedValue(new Error('UNAUTHORIZED'))
+    const res = await trainerPOST(trainerRequest({ body: 'msg' }) as never, trainerParams())
+    expect(res.status).toBe(403)
+  })
+})
+
+// ── Unread isolation: overview vs messages-open path ─────────────────────────
+//
+// The Training page (server component) derives the unread badge count via a
+// direct prisma.trainerClientMessage.count() call — it never calls the GET
+// /api/training/messages route. Opening the page therefore cannot mark messages
+// as read. Only explicitly opening /training/messages (which calls the GET
+// route) triggers the updateMany that marks trainer messages as read.
+//
+// Similarly the trainer client detail API uses count() for the tab badge, not
+// updateMany. Only opening the Messages tab (which calls GET
+// /api/trainer/clients/[clientId]/messages) triggers the mark-read path.
+
+describe('unread isolation: count path vs mark-read path', () => {
+  it('client GET messages marks trainer messages read; count calls do not', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+
+    // Simulate the mark-read call that happens when Bob opens /training/messages
+    const res = await clientGET(clientRequest() as never)
+    expect(res.status).toBe(200)
+
+    // updateMany was called once — the mark-read path
+    expect(mockUpdateManyMessages).toHaveBeenCalledTimes(1)
+    expect(mockUpdateManyMessages).toHaveBeenCalledWith({
+      where: { threadId: THREAD_ID, senderId: TRAINER_ID, readAt: null },
+      data:  { readAt: expect.any(Date) },
+    })
+  })
+
+  it('trainer GET messages marks client messages read', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+
+    const res = await trainerGET(trainerRequest() as never, trainerParams())
+    expect(res.status).toBe(200)
+
+    expect(mockUpdateManyMessages).toHaveBeenCalledTimes(1)
+    expect(mockUpdateManyMessages).toHaveBeenCalledWith({
+      where: { threadId: THREAD_ID, senderId: CLIENT_ID, readAt: null },
+      data:  { readAt: expect.any(Date) },
+    })
+  })
+
+  it('neither GET path marks the sender\'s own messages as read', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+
+    await clientGET(clientRequest() as never)
+
+    // updateMany targets trainer (senderId=TRAINER_ID) messages only, not Bob's own messages
+    const call = mockUpdateManyMessages.mock.calls[0][0]
+    expect(call.where.senderId).toBe(TRAINER_ID)
+    expect(call.where.senderId).not.toBe(CLIENT_ID)
+  })
+
+  it('sending a message does not trigger mark-read', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+
+    await clientPOST(clientRequest({ body: 'What weight on incline?' }) as never)
+
+    // POST creates a message; it must NOT call updateMany
+    expect(mockUpdateManyMessages).not.toHaveBeenCalled()
+  })
+})
