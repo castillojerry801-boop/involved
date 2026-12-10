@@ -33,7 +33,7 @@ interface ExerciseDraft {
   exerciseId:   string
   exerciseName: string
   sortOrder:    number
-  trackingType: 'reps' | 'time' | 'distance'
+  trackingType: string
   restSeconds?: number
   notes?:       string
   sets:         SetDraft[]
@@ -83,13 +83,19 @@ function buildSets(
   })
 }
 
+function inferTrackingType(ex: ExerciseResult): string {
+  if (ex.bodyPart?.toLowerCase() === 'cardio') return 'cardio'
+  if (ex.equipment?.toLowerCase().includes('body weight')) return 'bodyweight'
+  return 'strength'
+}
+
 function defaultExercise(result: ExerciseResult, sortOrder: number): ExerciseDraft {
   return {
     id:           uid(),
     exerciseId:   result.id,
     exerciseName: result.name,
     sortOrder,
-    trackingType: 'reps',
+    trackingType: inferTrackingType(result),
     sets:         buildSets(3, 8, 12, undefined, 90, false, undefined),
     expanded:     true,
   }
