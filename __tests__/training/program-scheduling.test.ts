@@ -1,18 +1,58 @@
 import { describe, it, expect } from 'vitest'
 import {
   jsToWeekday,
-  todayWeekday,
   resolveScheduledDay,
   upcomingSchedule,
   quickEntryToSets,
   defaultPrescription,
   prescriptionFromSets,
+  setsForExerciseSwap,
   WEEKDAY_SHORT,
   WEEKDAY_FULL,
   type Weekday,
   type SchedulableProgramDay,
   type ProgramSetInput,
 } from '@/lib/training/program-scheduling'
+
+describe('setsForExerciseSwap', () => {
+  const original = quickEntryToSets({
+    ...defaultPrescription('strength'),
+    sets: 2,
+    repsMin: 6,
+    repsMax: 10,
+    baseWeightKg: 14,
+    rest: 75,
+  })
+
+  it('keeps the set count, reps and rest for a strength swap while clearing the load', () => {
+    expect(setsForExerciseSwap(original, 'strength', 'strength')).toEqual(
+      original.map(set => ({ ...set, targetWeightKg: null })),
+    )
+    expect(original[0].targetWeightKg).toBe(14)
+  })
+
+  it('uses duration targets when swapping from reps to time', () => {
+    const sets = setsForExerciseSwap(original, 'strength', 'isometric')
+    expect(sets).toHaveLength(2)
+    expect(sets[0]).toMatchObject({
+      targetWeightKg: null,
+      targetRepsMin: null,
+      targetRepsMax: null,
+      targetDurationSeconds: 30,
+      restSeconds: 75,
+    })
+  })
+
+  it('uses rep targets when swapping from time to reps', () => {
+    const timed = quickEntryToSets(defaultPrescription('cardio'))
+    expect(setsForExerciseSwap(timed, 'cardio', 'bodyweight')[0]).toMatchObject({
+      targetRepsMin: 8,
+      targetRepsMax: 12,
+      targetDurationSeconds: null,
+      targetDistanceM: null,
+    })
+  })
+})
 
 // ─── Scenario A: Weekday assignment and conversion ────────────────────────────
 

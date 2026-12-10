@@ -12,6 +12,7 @@ import {
   type ResolvedPrescription,
 } from '@/lib/training/prescription'
 import { useDistanceUnit, type DistanceUnit, formatDistanceM } from '@/lib/hooks/use-distance-unit'
+import { formatProgramTarget } from '@/lib/training/format'
 
 export interface ViewSet {
   targetRepsMin: number | null
@@ -31,6 +32,7 @@ export interface ViewExercise {
   secondaryMuscles: string[]
   restSeconds: number | null
   startingLoad: number | null
+  notes?: string | null
   weekProgressions: PersistedWeekProgression[] | null
   sets: ViewSet[]
 }
@@ -50,22 +52,7 @@ export interface MultiWeekProgramData {
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 
 function formatPrescription(r: ResolvedPrescription, distUnit: DistanceUnit): string {
-  // Cardio/endurance
-  if (r.durationSeconds != null) {
-    const mins = Math.round(r.durationSeconds / 60)
-    const dist = r.distanceM != null ? ` · ${formatDistanceM(r.distanceM, distUnit)} ${distUnit}` : ''
-    const rpe = r.targetRpe != null ? ` · RPE ${r.targetRpe}` : ''
-    return `${mins} min${dist}${rpe}`
-  }
-  // Strength
-  const reps =
-    r.repsMin != null && r.repsMax != null
-      ? r.repsMin === r.repsMax ? `${r.repsMin}` : `${r.repsMin}–${r.repsMax}`
-      : r.repsMin != null ? `${r.repsMin}` : '—'
-  const parts = [`${r.sets} × ${reps}`]
-  if (r.targetRir != null) parts.push(`RIR ${r.targetRir}`)
-  if (r.load != null) parts.push(`${r.load} kg`)
-  return parts.join(' · ')
+  return formatProgramTarget(r, r.distanceM === null ? null : `${formatDistanceM(r.distanceM, distUnit)} ${distUnit}`)
 }
 
 export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {
@@ -204,6 +191,7 @@ export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {
                       {formatPrescription(resolved, distUnit)}
                       {ex.bodyPart ? ` · ${ex.bodyPart}` : ''}
                     </p>
+                    {ex.notes && <p className="mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{ex.notes}</p>}
                   </div>
                   {(resolved.deload || resolved.taper) && (
                     <span className="shrink-0 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">

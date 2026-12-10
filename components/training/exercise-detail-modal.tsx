@@ -15,9 +15,10 @@ interface Props {
   onClose: () => void
   /** When provided, renders an "Add to Workout" button at the bottom of the modal. */
   onAdd?: () => void
+  addLabel?: string
 }
 
-export function ExerciseDetailModal({ exercise, preference = 'normal', onToggleFav, onClose, onAdd }: Props) {
+export function ExerciseDetailModal({ exercise, preference = 'normal', onToggleFav, onClose, onAdd, addLabel = 'Add to Workout' }: Props) {
   const isFav = preference === 'favorite'
 
   return (
@@ -165,7 +166,7 @@ export function ExerciseDetailModal({ exercise, preference = 'normal', onToggleF
               onClick={onAdd}
               className="w-full min-h-[48px] rounded-2xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 text-sm font-bold transition-colors hover:bg-zinc-700 dark:hover:bg-zinc-200 active:scale-[0.98]"
             >
-              Add to Workout
+              {addLabel}
             </button>
           </div>
         )}

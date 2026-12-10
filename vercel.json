@@ -4,5 +4,11 @@
       "path": "/api/cron/cleanup-meal-refs",
       "schedule": "0 0 * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "coach-v/monthly-message-caps": false,
+      "release/involved-programs-rest-timer": false
+    }
+  }
 }

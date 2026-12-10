@@ -6,6 +6,8 @@ import { getExerciseById, isCustomExerciseId } from '@/lib/exercises'
 import { isYmvId } from '@/lib/exercises/identity'
 import { verifyCustomExerciseIds } from '@/lib/training/custom-exercises'
 import { resolveExerciseMeta, verifyYmvIds } from '@/lib/ymove/resolver'
+import { validProgramWeeks } from '@/lib/training/program-week-schema'
+import type { PersistedWeekProgression } from '@/lib/training/prescription'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -115,6 +117,7 @@ interface PutExerciseInput {
   trackingType?: string
   notes?: string
   restSeconds?: number
+  weekProgressions?: PersistedWeekProgression[]
   sets?: PutSetInput[]
 }
 
@@ -157,6 +160,10 @@ export async function PUT(req: NextRequest, { params }: Params) {
     const existing = await prisma.program.findFirst({ where: { id, userId: user.id } })
     if (!existing) return Response.json({ error: 'Not found' }, { status: 404 })
 
+    if (!validProgramWeeks(existing.durationWeeks, body.days.flatMap(day => day.exercises ?? []))) {
+      return Response.json({ error: 'Invalid weekly targets' }, { status: 400 })
+    }
+
     await prisma.$transaction(async tx => {
       if (body.name !== undefined || body.description !== undefined) {
         await tx.program.update({
@@ -189,6 +196,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
               trackingType: (ex.trackingType as 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals') ?? 'strength',
               notes: ex.notes ?? null,
               restSeconds: ex.restSeconds ?? null,
+              weekProgressions: ex.weekProgressions?.map(target => ({ ...target })),
               sets: {
                 create: (ex.sets ?? []).map(s => ({
                   setNumber: s.setNumber,
