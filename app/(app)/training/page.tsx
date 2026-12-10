@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Dumbbell, Plus, ChevronRight, BookOpen, ClipboardList, Calendar, PlayCircle, CheckCircle2, Zap, LayoutTemplate, BarChart2, Calculator, Target } from 'lucide-react'
+import { Dumbbell, Plus, ChevronRight, BookOpen, ClipboardList, Calendar, PlayCircle, CheckCircle2, Zap, LayoutTemplate, BarChart2, Calculator, Target, MessageCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -28,10 +28,27 @@ export default async function TrainingPage() {
   const user = await getUser()
   if (!user) redirect('/login')
 
-  const [{ recent, planned, activeProgram, allPrograms, templateCount, inProgressWorkout }, ent] = await Promise.all([
+  const [{ recent, planned, activeProgram, allPrograms, templateCount, inProgressWorkout }, ent, activeTrainerRel] = await Promise.all([
     getTrainingData(user.id),
     getUserEntitlement(user.id),
+    prisma.trainerClientRelationship.findFirst({
+      where:  { clientId: user.id, status: 'active', revokedAt: null },
+      select: { trainerId: true },
+    }).catch(() => null),
   ])
+
+  // Unread trainer message count — only when there's an active trainer
+  const trainerUnread = activeTrainerRel
+    ? await prisma.trainerClientThread.findUnique({
+        where:  { trainerId_clientId: { trainerId: activeTrainerRel.trainerId, clientId: user.id } },
+        select: { id: true },
+      }).then(thread => thread
+        ? prisma.trainerClientMessage.count({
+            where: { threadId: thread.id, senderId: activeTrainerRel.trainerId, readAt: null },
+          })
+        : 0
+      ).catch(() => 0)
+    : 0
 
   const todayWd = jsToWeekday(new Date().getDay())
   const schedulableDays = activeProgram
@@ -266,14 +283,8 @@ export default async function TrainingPage() {
         </div>
 
         {recent.length === 0 ? (
-          <Card className="flex flex-col items-center py-10 text-center">
-            <div className="mb-3 flex size-12 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-800">
-              <Dumbbell className="size-6 text-zinc-400" />
-            </div>
-            <p className="font-semibold text-zinc-900 dark:text-white mb-1">No workouts logged yet</p>
-            <p className="text-sm text-zinc-400 max-w-xs mb-4">
-              Tap &quot;Log workout&quot; to record your first session.
-            </p>
+          <Card className="flex items-center justify-between gap-3 px-4 py-3">
+            <p className="text-sm text-zinc-500">No workouts yet</p>
             <Link href="/training/log">
               <Button size="sm">
                 <Plus className="size-4" />
@@ -309,6 +320,29 @@ export default async function TrainingPage() {
           </div>
         )}
       </section>
+
+      {/* Message trainer — full-width, below Recent workouts, only when active trainer exists */}
+      {activeTrainerRel && (
+        <section className="mb-5">
+          <Link href="/training/messages">
+            <div className="flex items-center gap-3 rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-4 hover:border-zinc-200 dark:hover:border-zinc-700 transition-colors">
+              <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-zinc-900 dark:bg-white">
+                <MessageCircle className="size-5 text-white dark:text-zinc-900" />
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-bold text-zinc-900 dark:text-white">Message trainer</p>
+                <p className="text-xs text-zinc-400">Private conversation</p>
+              </div>
+              {trainerUnread > 0 && (
+                <span className="flex size-5 items-center justify-center rounded-full bg-red-500 text-[11px] font-bold text-white shrink-0">
+                  {trainerUnread > 9 ? '9+' : trainerUnread}
+                </span>
+              )}
+              <ChevronRight className="size-5 text-zinc-300 dark:text-zinc-600 shrink-0" />
+            </div>
+          </Link>
+        </section>
+      )}
 
       {/* Programs — non-active only (active program shown prominently above) */}
       {nonActivePrograms.length > 0 && (

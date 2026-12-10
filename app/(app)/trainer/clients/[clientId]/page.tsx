@@ -1,18 +1,18 @@
 'use client'
 
-import { use, useEffect, useState, useCallback } from 'react'
+import { use, useEffect, useState, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
   ArrowLeft, Plus, Trash2, Loader2, Trophy, Dumbbell,
-  FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2, Sparkles,
+  FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2, Sparkles, MessageCircle,
 } from 'lucide-react'
 import { getCatalogSummaries } from '@/lib/trainer/involved-catalog'
 
 const CATALOG_SUMMARIES = getCatalogSummaries()
 import { cn } from '@/lib/utils'
 
-type Tab = 'overview' | 'workouts' | 'programs' | 'notes'
+type Tab = 'overview' | 'workouts' | 'programs' | 'notes' | 'messages'
 
 interface TrainerNote { id: string; content: string; createdAt: string; isPrivate: boolean }
 interface TrainerTarget { id: string; targetType: string; targetValue: number; unit: string; effectiveDate: string }
@@ -35,6 +35,7 @@ interface ClientDetail {
   trainerNotes:     TrainerNote[]
   pendingDrafts:    number
   compliance:       Compliance
+  unreadMessageCount: number
 }
 
 const TARGET_OPTIONS: { type: string; label: string; unit: string; placeholder: string }[] = [
@@ -470,6 +471,121 @@ function AssignProgramPanel({ clientId, onAssigned }: {
   )
 }
 
+// ─── TrainerClientChat ───────────────────────────────────────────────────────
+
+interface TCMessage {
+  id: string
+  senderId: string
+  body: string
+  readAt: string | null
+  createdAt: string
+}
+
+function TrainerClientChat({ clientId }: { clientId: string }) {
+  const [messages, setMessages]  = useState<TCMessage[]>([])
+  const [myId, setMyId]          = useState<string | null>(null)
+  const [input, setInput]        = useState('')
+  const [sending, setSending]    = useState(false)
+  const [loaded, setLoaded]      = useState(false)
+  const bottomRef                = useRef<HTMLDivElement>(null)
+  const inputRef                 = useRef<HTMLTextAreaElement>(null)
+
+  const fetchMessages = useCallback(async () => {
+    const r = await fetch(`/api/trainer/clients/${clientId}/messages`)
+    if (!r.ok) { setLoaded(true); return }
+    const d = await r.json() as { messages: TCMessage[]; myId: string }
+    setMessages(d.messages)
+    setMyId(d.myId)
+    setLoaded(true)
+  }, [clientId])
+
+  useEffect(() => {
+    void fetchMessages()
+    const timer = setInterval(() => void fetchMessages(), 10_000)
+    return () => clearInterval(timer)
+  }, [fetchMessages])
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
+
+  const handleSend = async () => {
+    const text = input.trim()
+    if (!text || sending) return
+    setSending(true)
+    setInput('')
+    const r = await fetch(`/api/trainer/clients/${clientId}/messages`, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ body: text }),
+    })
+    if (r.ok) await fetchMessages()
+    setSending(false)
+    inputRef.current?.focus()
+  }
+
+  if (!loaded) return (
+    <div className="flex justify-center py-10">
+      <Loader2 className="size-5 animate-spin text-zinc-400" />
+    </div>
+  )
+
+  return (
+    <div className="flex flex-col" style={{ height: 'calc(100dvh - 280px)', minHeight: '300px' }}>
+      <div className="flex-1 overflow-y-auto space-y-3 pb-2">
+        {messages.length === 0 && (
+          <p className="text-center text-sm text-zinc-400 py-8">No messages yet.</p>
+        )}
+        {messages.map(msg => {
+          const isMe = msg.senderId === myId
+          const time = new Date(msg.createdAt).toLocaleTimeString('en-US', {
+            hour: 'numeric', minute: '2-digit',
+          })
+          return (
+            <div key={msg.id} className={cn('flex', isMe ? 'justify-end' : 'justify-start')}>
+              <div className={cn(
+                'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',
+                isMe
+                  ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-br-sm'
+                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-bl-sm',
+              )}>
+                <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
+                <p className="text-[10px] mt-1 text-zinc-400">{time}</p>
+              </div>
+            </div>
+          )
+        })}
+        <div ref={bottomRef} />
+      </div>
+
+      <div className="shrink-0 border-t border-zinc-100 dark:border-zinc-800 pt-3">
+        <div className="flex items-end gap-2">
+          <textarea
+            ref={inputRef}
+            value={input}
+            onChange={e => setInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void handleSend() }
+            }}
+            placeholder="Message client…"
+            rows={1}
+            className="flex-1 resize-none rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-4 py-3 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-zinc-400 max-h-28 overflow-y-auto"
+          />
+          <button
+            onClick={() => void handleSend()}
+            disabled={!input.trim() || sending}
+            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 hover:opacity-90 disabled:opacity-30 transition-opacity"
+          >
+            {sending
+              ? <Loader2 className="size-4 animate-spin" />
+              : <Send className="size-4" />}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ClientDetailPage({ params }: { params: Promise<{ clientId: string }> }) {
@@ -528,7 +644,7 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
     </div>
   )
 
-  const { profile, goals, recentWorkouts, personalRecords, assignedPrograms, trainerTargets, trainerNotes, pendingDrafts, compliance } = detail
+  const { profile, goals, recentWorkouts, personalRecords, assignedPrograms, trainerTargets, trainerNotes, pendingDrafts, compliance, unreadMessageCount } = detail
 
   const compliancePct = compliance.total > 0 ? Math.round((compliance.completed / compliance.total) * 100) : null
 
@@ -571,7 +687,7 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
 
       {/* Tabs */}
       <div className="flex border-b border-zinc-100 dark:border-zinc-800 mb-5">
-        {(['overview', 'workouts', 'programs', 'notes'] as const).map(t => (
+        {(['overview', 'workouts', 'programs', 'notes', 'messages'] as const).map(t => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -585,6 +701,9 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
             {t}
             {t === 'notes' && trainerNotes.length > 0 && (
               <span className="ml-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-500">{trainerNotes.length}</span>
+            )}
+            {t === 'messages' && unreadMessageCount > 0 && (
+              <span className="ml-1 inline-flex size-2 rounded-full bg-red-500" />
             )}
           </button>
         ))}
@@ -748,6 +867,11 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
             </>
           )}
         </div>
+      )}
+
+      {/* Messages tab */}
+      {tab === 'messages' && (
+        <TrainerClientChat clientId={clientId} />
       )}
 
       {/* Notes tab */}

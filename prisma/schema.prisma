@@ -60,6 +60,8 @@ model Profile {
   trainerNotes        TrainerNote[]               @relation("ClientNotes")
   clientTargets       TrainerClientTarget[]       @relation("ClientTargets")
   clientDrafts        VTrainerDraft[]             @relation("ClientDrafts")
+  clientThreads       TrainerClientThread[]       @relation("ClientThreads")
+  sentTrainerMessages TrainerClientMessage[]      @relation("SentTrainerMessages")
 
   // Nutrition
   createdFoods      FoodItem[]        @relation("FoodItemsCreated")
@@ -891,6 +893,7 @@ model TrainerProfile {
   notes       TrainerNote[]               @relation("TrainerNotes")
   targets     TrainerClientTarget[]       @relation("TrainerTargets")
   drafts      VTrainerDraft[]             @relation("TrainerDrafts")
+  threads     TrainerClientThread[]       @relation("TrainerThreads")
 
   @@map("trainer_profiles")
 }
@@ -916,6 +919,40 @@ model TrainerClientRelationship {
   @@index([clientId])
   @@index([status])
   @@map("trainer_client_relationships")
+}
+
+// One thread per trainer–client pair. Created lazily on first message.
+model TrainerClientThread {
+  id        String   @id @default(uuid()) @db.Uuid
+  trainerId String   @map("trainer_id") @db.Uuid
+  clientId  String   @map("client_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  trainer  TrainerProfile       @relation("TrainerThreads", fields: [trainerId], references: [userId], onDelete: Cascade)
+  client   Profile              @relation("ClientThreads", fields: [clientId], references: [id], onDelete: Cascade)
+  messages TrainerClientMessage[]
+
+  @@unique([trainerId, clientId])
+  @@index([trainerId])
+  @@index([clientId])
+  @@map("trainer_client_threads")
+}
+
+model TrainerClientMessage {
+  id        String    @id @default(uuid()) @db.Uuid
+  threadId  String    @map("thread_id") @db.Uuid
+  senderId  String    @map("sender_id") @db.Uuid
+  body      String    @db.Text
+  readAt    DateTime? @map("read_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  thread TrainerClientThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  sender Profile             @relation("SentTrainerMessages", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([threadId, createdAt])
+  @@index([threadId, readAt])
+  @@map("trainer_client_messages")
 }
 
 // Pending invitations sent by email — no data access granted until accepted
