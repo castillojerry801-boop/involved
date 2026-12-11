@@ -30,3 +30,7 @@ CREATE INDEX "trainer_client_intakes_client_id_idx" ON "trainer_client_intakes"(
 
 -- AddForeignKey
 ALTER TABLE "trainer_client_intakes" ADD CONSTRAINT "trainer_client_intakes_relationship_id_fkey" FOREIGN KEY ("relationship_id") REFERENCES "trainer_client_relationships"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- Revoke direct table access; server-side service role bypasses RLS
+REVOKE ALL ON TABLE "public"."trainer_client_intakes" FROM anon, authenticated;
+ALTER TABLE "public"."trainer_client_intakes" ENABLE ROW LEVEL SECURITY;
