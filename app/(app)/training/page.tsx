@@ -17,6 +17,7 @@ export const metadata: Metadata = { title: 'Training' }
 
 const TOOLS = [
   { href: '/training/programs/new',     icon: ClipboardList, label: 'Build program'  },
+  { href: '/training/schedule',         icon: Calendar,      label: 'Schedule'       },
   { href: '/training/programs#starter-programs', icon: BookOpen, label: 'Involved Programs' },
   { href: '/training/weekly-targets',   icon: Target,        label: 'Weekly targets' },
   { href: '/training/equipment',        icon: Zap,           label: 'Equipment'      },
