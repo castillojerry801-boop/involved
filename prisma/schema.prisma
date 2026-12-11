@@ -911,6 +911,8 @@ model TrainerClientRelationship {
   createdAt            DateTime            @default(now()) @map("created_at")
   updatedAt            DateTime            @updatedAt @map("updated_at")
 
+  nutritionSharing TrainerNutritionSharing?
+
   trainer TrainerProfile @relation("TrainerClients", fields: [trainerId], references: [userId], onDelete: Cascade)
   client  Profile        @relation("ClientTrainers", fields: [clientId], references: [id], onDelete: Cascade)
 
@@ -2109,4 +2111,11 @@ enum UserMealPlanStatus {
   active
   completed
   archived
+}
+
+model TrainerNutritionSharing {
+  relationshipId String @id @map("relationship_id") @db.Uuid
+  relationship TrainerClientRelationship @relation(fields: [relationshipId], references: [id], onDelete: Cascade)
+
+  @@map("trainer_nutrition_sharing")
 }

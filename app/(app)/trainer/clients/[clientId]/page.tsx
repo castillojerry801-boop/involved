@@ -4,6 +4,7 @@ import { use, useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo
 import { useRouter } from 'next/navigation'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import { describeResult, metricLabels, type ResultSet } from '@/lib/trainer/results'
+import { ClientNutrition } from '@/components/trainer/ClientNutrition'
 import Link from 'next/link'
 import {
   ArrowLeft, Plus, Trash2, Loader2, Trophy, Dumbbell,
@@ -14,7 +15,7 @@ import { getCatalogSummaries } from '@/lib/trainer/involved-catalog'
 const CATALOG_SUMMARIES = getCatalogSummaries()
 import { cn } from '@/lib/utils'
 
-type Tab = 'overview' | 'workouts' | 'programs' | 'notes' | 'messages'
+type Tab = 'overview' | 'workouts' | 'nutrition' | 'programs' | 'notes' | 'messages'
 
 interface TrainerNote { id: string; content: string; createdAt: string; isPrivate: boolean }
 interface TrainerTarget { id: string; targetType: string; targetValue: number; unit: string; effectiveDate: string }
@@ -881,8 +882,8 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
       </div>
 
       {/* Tabs */}
-      <div className="flex border-b border-zinc-100 dark:border-zinc-800 mb-5">
-        {(['overview', 'workouts', 'programs', 'notes', 'messages'] as const).map(t => (
+      <div className="flex overflow-x-auto border-b border-zinc-100 dark:border-zinc-800 mb-5">
+        {(['overview', 'workouts', 'nutrition', 'programs', 'notes', 'messages'] as const).map(t => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -966,6 +967,8 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
       )}
 
       {/* Workouts tab */}
+      {tab === 'nutrition' && <ClientNutrition clientId={clientId} />}
+
       {tab === 'workouts' && (
         <div className="space-y-2">
           {/* 30-day compliance for trainer-assigned workouts */}

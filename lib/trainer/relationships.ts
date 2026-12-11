@@ -118,6 +118,7 @@ export async function acceptInvitation(
     })
 
     if (existing) {
+      await tx.trainerNutritionSharing.deleteMany({ where: { relationshipId: existing.id } })
       // Reactivate a previously ended relationship
       await tx.trainerClientRelationship.update({
         where: { id: existing.id },

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next'
+import { NutritionSharing } from '@/components/trainer/NutritionSharing'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { Dumbbell, Plus, ChevronRight, BookOpen, ClipboardList, Calendar, PlayCircle, CheckCircle2, Zap, LayoutTemplate, BarChart2, Calculator, Target, MessageCircle } from 'lucide-react'
@@ -341,6 +342,7 @@ export default async function TrainingPage() {
               <ChevronRight className="size-5 text-zinc-300 dark:text-zinc-600 shrink-0" />
             </div>
           </Link>
+          <NutritionSharing />
         </section>
       )}
 
