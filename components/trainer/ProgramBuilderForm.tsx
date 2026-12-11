@@ -733,19 +733,31 @@ export function ProgramBuilderForm({
         {days.map(day => (
           <div key={day.id} className="rounded-2xl border border-zinc-200 dark:border-zinc-700">
             <div className="flex items-center gap-2 px-4 py-3 bg-zinc-50 dark:bg-zinc-800 rounded-t-2xl">
-              <input
-                type="text"
-                value={day.name}
-                onChange={e => patchDay(day.id, { name: e.target.value })}
-                className="flex-1 bg-transparent text-sm font-bold text-zinc-900 dark:text-white focus:outline-none"
-              />
+              <label className="min-w-0 flex-1 space-y-1">
+                <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">Workout day name</span>
+                <input
+                  type="text"
+                  value={day.name}
+                  onChange={e => patchDay(day.id, { name: e.target.value })}
+                  placeholder="e.g. Tuesday or Legs"
+                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 dark:border-zinc-600 dark:bg-zinc-900 dark:text-white"
+                />
+              </label>
               <button
+                type="button"
+                aria-label={day.expanded ? 'Collapse workout day' : 'Expand workout day'}
+                aria-expanded={day.expanded}
                 onClick={() => patchDay(day.id, { expanded: !day.expanded })}
-                className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+                className="self-end rounded-lg p-2.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
               >
                 {day.expanded ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
               </button>
-              <button onClick={() => removeDay(day.id)} className="text-zinc-300 hover:text-red-500 transition-colors">
+              <button
+                type="button"
+                aria-label="Remove workout day"
+                onClick={() => removeDay(day.id)}
+                className="self-end rounded-lg p-2.5 text-zinc-400 hover:text-red-500 transition-colors"
+              >
                 <Trash2 className="size-4" />
               </button>
             </div>
