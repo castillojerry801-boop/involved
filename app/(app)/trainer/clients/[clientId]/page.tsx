@@ -191,33 +191,35 @@ function WorkoutSender({ clientId, programs, onSent }: {
   programs: TrainerProgramBrief[]
   onSent: () => void
 }) {
-  const [programId, setProgramId] = useState('')
-  const [dayId, setDayId] = useState('')
+  const [workout, setWorkout] = useState<{ programId: string; dayId: string; label: string; isSingleDay: boolean; programName: string } | null>(null)
   const [date, setDate] = useState('')
   const [sending, setSending] = useState(false)
   const [sent, setSent] = useState(false)
   const [open, setOpen] = useState(false)
 
-  const selectedProgram = programs.find(p => p.id === programId)
-
-  const handleProgramChange = (id: string) => {
-    setProgramId(id)
-    setDayId('')
-  }
+  const workoutOptions = programs.flatMap<WorkoutOption>(p =>
+    p.days.length === 1
+      ? [{ programId: p.id, dayId: p.days[0].id, label: p.name, isSingleDay: true as boolean, programName: p.name }]
+      : p.days.map(d => ({ programId: p.id, dayId: d.id, label: `${p.name} — ${d.name}`, isSingleDay: false as boolean, programName: p.name }))
+  )
 
   const handleSend = async () => {
-    if (!programId || !dayId) return
+    if (!workout) return
     setSending(true)
     const r = await fetch(`/api/trainer/clients/${clientId}/workouts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trainerProgramId: programId, dayId, scheduledDate: date || undefined }),
+      body: JSON.stringify({
+        trainerProgramId: workout.programId,
+        dayId:            workout.dayId,
+        scheduledDate:    date || undefined,
+        title:            workout.isSingleDay ? workout.programName : undefined,
+      }),
     })
     setSending(false)
     if (r.ok) {
       setSent(true)
-      setProgramId('')
-      setDayId('')
+      setWorkout(null)
       setDate('')
       setTimeout(() => { setSent(false); setOpen(false) }, 1500)
       onSent()
@@ -237,7 +239,7 @@ function WorkoutSender({ clientId, programs, onSent }: {
     <div className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 p-4 space-y-3">
       <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">Send a workout</p>
 
-      {programs.length === 0 ? (
+      {workoutOptions.length === 0 ? (
         <p className="text-sm text-zinc-400">
           No programs in your library yet.{' '}
           <Link href="/trainer/programs/new" className="text-emerald-600 hover:underline">Build one</Link>
@@ -246,28 +248,22 @@ function WorkoutSender({ clientId, programs, onSent }: {
         <>
           <div className="space-y-2">
             <select
-              value={programId}
-              onChange={e => handleProgramChange(e.target.value)}
+              value={workout ? `${workout.programId}:${workout.dayId}` : ''}
+              onChange={e => {
+                if (!e.target.value) { setWorkout(null); return }
+                const [pId, dId] = e.target.value.split(':')
+                const opt = workoutOptions.find(w => w.programId === pId && w.dayId === dId)
+                if (opt) setWorkout(opt)
+              }}
               className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
             >
-              <option value="">Select program...</option>
-              {programs.map(p => (
-                <option key={p.id} value={p.id}>{p.name}</option>
+              <option value="">Pick a workout…</option>
+              {workoutOptions.map(w => (
+                <option key={`${w.programId}:${w.dayId}`} value={`${w.programId}:${w.dayId}`}>
+                  {w.label}
+                </option>
               ))}
             </select>
-
-            {selectedProgram && (
-              <select
-                value={dayId}
-                onChange={e => setDayId(e.target.value)}
-                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
-              >
-                <option value="">Select day...</option>
-                {selectedProgram.days.map(d => (
-                  <option key={d.id} value={d.id}>{d.name}</option>
-                ))}
-              </select>
-            )}
 
             <div>
               <label className="block text-xs text-zinc-400 mb-1">Schedule for (optional)</label>
@@ -282,14 +278,14 @@ function WorkoutSender({ clientId, programs, onSent }: {
 
           <div className="flex gap-2">
             <button
-              onClick={() => { setOpen(false); setProgramId(''); setDayId(''); setDate('') }}
+              onClick={() => { setOpen(false); setWorkout(null); setDate('') }}
               className="flex-1 rounded-xl border border-zinc-200 dark:border-zinc-700 py-2 text-xs text-zinc-500 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
             >
               Cancel
             </button>
             <button
               onClick={handleSend}
-              disabled={!programId || !dayId || sending || sent}
+              disabled={!workout || sending || sent}
               className="flex-1 flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-white py-2 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 transition-colors"
             >
               {sent ? (
@@ -783,6 +779,14 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
 
 // ─── TrainerScheduleTab ───────────────────────────────────────────────────────
 
+interface WorkoutOption {
+  programId:   string
+  dayId:       string
+  label:       string
+  isSingleDay: boolean
+  programName: string
+}
+
 interface ScheduleExerciseSet {
   setNumber: number
   setType: string
@@ -824,10 +828,18 @@ function TrainerScheduleTab({
   const [selectedDate, setSelectedDate]         = useState<string | null>(null)
   const [selectedWorkouts, setSelectedWorkouts] = useState<ScheduleWorkout[]>([])
 
-  const [assignProgramId, setAssignProgramId] = useState('')
-  const [assignDayId, setAssignDayId]         = useState('')
-  const [assigning, setAssigning]             = useState(false)
-  const [assigned, setAssigned]               = useState(false)
+  const [assignWorkout, setAssignWorkout] = useState<WorkoutOption | null>(null)
+  const [assigning, setAssigning]         = useState(false)
+  const [assigned, setAssigned]           = useState(false)
+
+  const workoutOptions = useMemo<WorkoutOption[]>(() =>
+    (programs ?? []).flatMap<WorkoutOption>(p =>
+      p.days.length === 1
+        ? [{ programId: p.id, dayId: p.days[0].id, label: p.name, isSingleDay: true as boolean, programName: p.name }]
+        : p.days.map(d => ({ programId: p.id, dayId: d.id, label: `${p.name} — ${d.name}`, isSingleDay: false as boolean, programName: p.name }))
+    ),
+    [programs],
+  )
 
   const [reschedulingId, setReschedulingId]   = useState<string | null>(null)
   const [rescheduleDate, setRescheduleDate]   = useState('')
@@ -860,27 +872,28 @@ function TrainerScheduleTab({
     setSelectedDate(dateStr)
     setSelectedWorkouts(workouts.filter(w => w.scheduledDate === dateStr))
     setReschedulingId(null)
-    if (workouts.filter(w => w.scheduledDate === dateStr).length === 0) {
-      setAssignProgramId('')
-      setAssignDayId('')
-    }
+    setAssignWorkout(null)
   }
 
   const handleAssign = async () => {
-    if (!assignProgramId || !assignDayId || !selectedDate) return
+    if (!assignWorkout || !selectedDate) return
     setAssigning(true)
     const r = await fetch(`/api/trainer/clients/${clientId}/workouts`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ trainerProgramId: assignProgramId, dayId: assignDayId, scheduledDate: selectedDate }),
+      body: JSON.stringify({
+        trainerProgramId: assignWorkout.programId,
+        dayId:            assignWorkout.dayId,
+        scheduledDate:    selectedDate,
+        title:            assignWorkout.isSingleDay ? assignWorkout.programName : undefined,
+      }),
     })
     setAssigning(false)
     if (r.ok) {
       setAssigned(true)
       setTimeout(() => {
         setAssigned(false)
-        setAssignProgramId('')
-        setAssignDayId('')
+        setAssignWorkout(null)
         void loadSchedule(year, month)
       }, 1000)
     }
@@ -906,8 +919,6 @@ function TrainerScheduleTab({
   const calendarWorkouts: CalendarWorkout[] = workouts.map(w => ({
     id: w.id, title: w.title, status: w.status, scheduledDate: w.scheduledDate,
   }))
-
-  const selectedProgram = (programs ?? []).find(p => p.id === assignProgramId)
 
   return (
     <div className="space-y-4">
@@ -1024,7 +1035,7 @@ function TrainerScheduleTab({
               <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide">
                 {selectedWorkouts.length > 0 ? 'Add another workout' : 'Assign workout'}
               </p>
-              {programs.length === 0 ? (
+              {workoutOptions.length === 0 ? (
                 <p className="text-sm text-zinc-400">
                   No programs yet.{' '}
                   <Link href="/trainer/programs/new" className="text-emerald-600 hover:underline">Build one</Link>
@@ -1032,26 +1043,25 @@ function TrainerScheduleTab({
               ) : (
                 <>
                   <select
-                    value={assignProgramId}
-                    onChange={e => { setAssignProgramId(e.target.value); setAssignDayId('') }}
+                    value={assignWorkout ? `${assignWorkout.programId}:${assignWorkout.dayId}` : ''}
+                    onChange={e => {
+                      if (!e.target.value) { setAssignWorkout(null); return }
+                      const [pId, dId] = e.target.value.split(':')
+                      const opt = workoutOptions.find(w => w.programId === pId && w.dayId === dId)
+                      if (opt) setAssignWorkout(opt)
+                    }}
                     className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
                   >
-                    <option value="">Select program...</option>
-                    {programs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    <option value="">Pick a workout…</option>
+                    {workoutOptions.map(w => (
+                      <option key={`${w.programId}:${w.dayId}`} value={`${w.programId}:${w.dayId}`}>
+                        {w.label}
+                      </option>
+                    ))}
                   </select>
-                  {selectedProgram && (
-                    <select
-                      value={assignDayId}
-                      onChange={e => setAssignDayId(e.target.value)}
-                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
-                    >
-                      <option value="">Select day...</option>
-                      {selectedProgram.days.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-                    </select>
-                  )}
                   <button
                     onClick={() => void handleAssign()}
-                    disabled={!assignProgramId || !assignDayId || assigning || assigned}
+                    disabled={!assignWorkout || assigning || assigned}
                     className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-white py-2 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 transition-colors"
                   >
                     {assigned
