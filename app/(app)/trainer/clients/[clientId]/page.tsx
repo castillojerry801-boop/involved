@@ -1,11 +1,11 @@
 'use client'
 
-import { use, useEffect, useState, useCallback, useRef } from 'react'
+import { use, useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
   ArrowLeft, Plus, Trash2, Loader2, Trophy, Dumbbell,
-  FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2, Sparkles, MessageCircle,
+  FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2, Sparkles, MessageCircle, ChevronUp,
 } from 'lucide-react'
 import { getCatalogSummaries } from '@/lib/trainer/involved-catalog'
 
@@ -482,32 +482,79 @@ interface TCMessage {
 }
 
 function TrainerClientChat({ clientId }: { clientId: string }) {
-  const [messages, setMessages]  = useState<TCMessage[]>([])
-  const [myId, setMyId]          = useState<string | null>(null)
-  const [input, setInput]        = useState('')
-  const [sending, setSending]    = useState(false)
-  const [loaded, setLoaded]      = useState(false)
-  const bottomRef                = useRef<HTMLDivElement>(null)
-  const inputRef                 = useRef<HTMLTextAreaElement>(null)
+  const [recentMsgs, setRecentMsgs]   = useState<TCMessage[]>([])
+  const [olderMsgs, setOlderMsgs]     = useState<TCMessage[]>([])
+  const [hasMore, setHasMore]         = useState(false)
+  const [allLoaded, setAllLoaded]     = useState(false)
+  const [myId, setMyId]               = useState<string | null>(null)
+  const [input, setInput]             = useState('')
+  const [sending, setSending]         = useState(false)
+  const [loaded, setLoaded]           = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const bottomRef                     = useRef<HTMLDivElement>(null)
+  const listRef                       = useRef<HTMLDivElement>(null)
+  const inputRef                      = useRef<HTMLTextAreaElement>(null)
+  const prevScrollHeightRef           = useRef(0)
 
-  const fetchMessages = useCallback(async () => {
+  const allMessages = useMemo(() => {
+    const recentIds = new Set(recentMsgs.map(m => m.id))
+    return [...olderMsgs.filter(m => !recentIds.has(m.id)), ...recentMsgs]
+  }, [olderMsgs, recentMsgs])
+
+  const fetchLatest = useCallback(async () => {
+    if (document.visibilityState === 'hidden') return
     const r = await fetch(`/api/trainer/clients/${clientId}/messages`)
     if (!r.ok) { setLoaded(true); return }
-    const d = await r.json() as { messages: TCMessage[]; myId: string }
-    setMessages(d.messages)
+    const d = await r.json() as { messages: TCMessage[]; myId: string; hasMore: boolean }
+    setRecentMsgs(d.messages)
+    setHasMore(d.hasMore)
     setMyId(d.myId)
     setLoaded(true)
   }, [clientId])
 
   useEffect(() => {
-    void fetchMessages()
-    const timer = setInterval(() => void fetchMessages(), 10_000)
-    return () => clearInterval(timer)
-  }, [fetchMessages])
+    void fetchLatest()
+    const timer = setInterval(() => void fetchLatest(), 10_000)
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') void fetchLatest()
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [fetchLatest])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+  }, [recentMsgs])
+
+  useLayoutEffect(() => {
+    if (prevScrollHeightRef.current > 0 && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight - prevScrollHeightRef.current
+      prevScrollHeightRef.current = 0
+    }
+  }, [olderMsgs])
+
+  const loadOlder = async () => {
+    const oldest = allMessages[0]
+    if (!oldest || loadingMore) return
+    setLoadingMore(true)
+    prevScrollHeightRef.current = listRef.current?.scrollHeight ?? 0
+    const r = await fetch(
+      `/api/trainer/clients/${clientId}/messages?before=${encodeURIComponent(oldest.createdAt)}`,
+    )
+    if (r.ok) {
+      const d = await r.json() as { messages: TCMessage[]; myId: string; hasMore: boolean }
+      if (d.messages.length > 0) {
+        setOlderMsgs(prev => [...d.messages, ...prev])
+      } else {
+        setAllLoaded(true)
+      }
+      setHasMore(d.hasMore)
+    }
+    setLoadingMore(false)
+  }
 
   const handleSend = async () => {
     const text = input.trim()
@@ -519,7 +566,7 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({ body: text }),
     })
-    if (r.ok) await fetchMessages()
+    if (r.ok) await fetchLatest()
     setSending(false)
     inputRef.current?.focus()
   }
@@ -530,28 +577,58 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     </div>
   )
 
+  const lastOutgoingIdx = allMessages.reduce(
+    (last, msg, idx) => (myId !== null && msg.senderId === myId ? idx : last),
+    -1,
+  )
+
   return (
     <div className="flex flex-col" style={{ height: 'calc(100dvh - 280px)', minHeight: '300px' }}>
-      <div className="flex-1 overflow-y-auto space-y-3 pb-2">
-        {messages.length === 0 && (
+      <div ref={listRef} className="flex-1 overflow-y-auto space-y-3 pb-2">
+        {hasMore && !allLoaded && (
+          <div className="flex justify-center">
+            <button
+              onClick={() => void loadOlder()}
+              disabled={loadingMore}
+              className="flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors disabled:opacity-50"
+            >
+              {loadingMore
+                ? <Loader2 className="size-3 animate-spin" />
+                : <ChevronUp className="size-3" />}
+              Load older messages
+            </button>
+          </div>
+        )}
+
+        {allMessages.length === 0 && (
           <p className="text-center text-sm text-zinc-400 py-8">No messages yet.</p>
         )}
-        {messages.map(msg => {
+
+        {allMessages.map((msg, idx) => {
           const isMe = msg.senderId === myId
           const time = new Date(msg.createdAt).toLocaleTimeString('en-US', {
             hour: 'numeric', minute: '2-digit',
           })
           return (
-            <div key={msg.id} className={cn('flex', isMe ? 'justify-end' : 'justify-start')}>
-              <div className={cn(
-                'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',
-                isMe
-                  ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-br-sm'
-                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-bl-sm',
-              )}>
-                <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
-                <p className="text-[10px] mt-1 text-zinc-400">{time}</p>
+            <div key={msg.id}>
+              <div className={cn('flex', isMe ? 'justify-end' : 'justify-start')}>
+                <div className={cn(
+                  'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',
+                  isMe
+                    ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-br-sm'
+                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-bl-sm',
+                )}>
+                  <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
+                  <p className="text-[10px] mt-1 text-zinc-400">{time}</p>
+                </div>
               </div>
+              {isMe && idx === lastOutgoingIdx && (
+                <p className="text-right text-[10px] text-zinc-400 mt-0.5 pr-1">
+                  {msg.readAt
+                    ? `Seen ${new Date(msg.readAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
+                    : 'Delivered'}
+                </p>
+              )}
             </div>
           )
         })}

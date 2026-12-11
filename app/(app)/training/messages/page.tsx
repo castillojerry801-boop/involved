@@ -1,8 +1,8 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, Send, Loader2, MessageCircle } from 'lucide-react'
+import { ArrowLeft, Send, Loader2, MessageCircle, ChevronUp } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface TrainerMessage {
@@ -14,35 +14,88 @@ interface TrainerMessage {
 }
 
 export default function TrainerMessagesPage() {
-  const [messages, setMessages]   = useState<TrainerMessage[]>([])
-  const [myId, setMyId]           = useState<string | null>(null)
-  const [input, setInput]         = useState('')
-  const [sending, setSending]     = useState(false)
-  const [loading, setLoading]     = useState(true)
-  const [noTrainer, setNoTrainer] = useState(false)
-  const bottomRef                 = useRef<HTMLDivElement>(null)
-  const inputRef                  = useRef<HTMLTextAreaElement>(null)
+  const [recentMsgs, setRecentMsgs]   = useState<TrainerMessage[]>([])
+  const [olderMsgs, setOlderMsgs]     = useState<TrainerMessage[]>([])
+  const [hasMore, setHasMore]         = useState(false)
+  const [allLoaded, setAllLoaded]     = useState(false)
+  const [myId, setMyId]               = useState<string | null>(null)
+  const [input, setInput]             = useState('')
+  const [sending, setSending]         = useState(false)
+  const [loading, setLoading]         = useState(true)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [noTrainer, setNoTrainer]     = useState(false)
+  const bottomRef                     = useRef<HTMLDivElement>(null)
+  const listRef                       = useRef<HTMLDivElement>(null)
+  const inputRef                      = useRef<HTMLTextAreaElement>(null)
+  const prevScrollHeightRef           = useRef(0)
 
-  const fetchMessages = useCallback(async () => {
+  // Deduplicated view: older batches prepended, recent batch replaces the tail.
+  const allMessages = useMemo(() => {
+    const recentIds = new Set(recentMsgs.map(m => m.id))
+    return [...olderMsgs.filter(m => !recentIds.has(m.id)), ...recentMsgs]
+  }, [olderMsgs, recentMsgs])
+
+  const fetchLatest = useCallback(async () => {
+    // Never mark messages as read while the tab is hidden — that would trigger
+    // "Seen" without the user actually viewing the conversation.
+    if (document.visibilityState === 'hidden') return
     const r = await fetch('/api/training/messages')
     if (r.status === 404) { setNoTrainer(true); setLoading(false); return }
     if (!r.ok) { setLoading(false); return }
-    const d = await r.json() as { messages: TrainerMessage[]; myId: string }
-    setMessages(d.messages)
+    const d = await r.json() as { messages: TrainerMessage[]; myId: string; hasMore: boolean }
+    setRecentMsgs(d.messages)
+    setHasMore(d.hasMore)
     setMyId(d.myId)
     setLoading(false)
   }, [])
 
   useEffect(() => {
-    void fetchMessages()
-    // Poll every 10 s to show new replies without page refresh
-    const timer = setInterval(() => void fetchMessages(), 10_000)
-    return () => clearInterval(timer)
-  }, [fetchMessages])
+    void fetchLatest()
+    const timer = setInterval(() => void fetchLatest(), 10_000)
+    // Fetch immediately when the user returns to the tab so Seen updates promptly.
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') void fetchLatest()
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
+  }, [fetchLatest])
 
+  // Auto-scroll to bottom when new messages arrive via poll.
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+  }, [recentMsgs])
+
+  // Restore scroll position after prepending older messages so the viewport
+  // stays anchored to the same content, not the new top.
+  useLayoutEffect(() => {
+    if (prevScrollHeightRef.current > 0 && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight - prevScrollHeightRef.current
+      prevScrollHeightRef.current = 0
+    }
+  }, [olderMsgs])
+
+  const loadOlder = async () => {
+    const oldest = allMessages[0]
+    if (!oldest || loadingMore) return
+    setLoadingMore(true)
+    prevScrollHeightRef.current = listRef.current?.scrollHeight ?? 0
+    const r = await fetch(
+      `/api/training/messages?before=${encodeURIComponent(oldest.createdAt)}`,
+    )
+    if (r.ok) {
+      const d = await r.json() as { messages: TrainerMessage[]; myId: string; hasMore: boolean }
+      if (d.messages.length > 0) {
+        setOlderMsgs(prev => [...d.messages, ...prev])
+      } else {
+        setAllLoaded(true)
+      }
+      setHasMore(d.hasMore)
+    }
+    setLoadingMore(false)
+  }
 
   const handleSend = async () => {
     const text = input.trim()
@@ -54,7 +107,7 @@ export default function TrainerMessagesPage() {
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({ body: text }),
     })
-    if (r.ok) await fetchMessages()
+    if (r.ok) await fetchLatest()
     setSending(false)
     inputRef.current?.focus()
   }
@@ -78,6 +131,11 @@ export default function TrainerMessagesPage() {
     </div>
   )
 
+  const lastOutgoingIdx = allMessages.reduce(
+    (last, msg, idx) => (myId !== null && msg.senderId === myId ? idx : last),
+    -1,
+  )
+
   return (
     <div className="mx-auto max-w-2xl flex flex-col" style={{ height: 'calc(100dvh - 64px)' }}>
       {/* Header */}
@@ -95,28 +153,53 @@ export default function TrainerMessagesPage() {
       </div>
 
       {/* Message list */}
-      <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
-        {messages.length === 0 && (
+      <div ref={listRef} className="flex-1 overflow-y-auto px-4 py-4 space-y-3">
+        {hasMore && !allLoaded && (
+          <div className="flex justify-center">
+            <button
+              onClick={() => void loadOlder()}
+              disabled={loadingMore}
+              className="flex items-center gap-1.5 rounded-full border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors disabled:opacity-50"
+            >
+              {loadingMore
+                ? <Loader2 className="size-3 animate-spin" />
+                : <ChevronUp className="size-3" />}
+              Load older messages
+            </button>
+          </div>
+        )}
+
+        {allMessages.length === 0 && (
           <p className="text-center text-sm text-zinc-400 py-8">
             No messages yet — say hi!
           </p>
         )}
-        {messages.map(msg => {
+
+        {allMessages.map((msg, idx) => {
           const isMe = msg.senderId === myId
           const time = new Date(msg.createdAt).toLocaleTimeString('en-US', {
             hour: 'numeric', minute: '2-digit',
           })
           return (
-            <div key={msg.id} className={cn('flex', isMe ? 'justify-end' : 'justify-start')}>
-              <div className={cn(
-                'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',
-                isMe
-                  ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-br-sm'
-                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-bl-sm',
-              )}>
-                <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
-                <p className="text-[10px] mt-1 text-zinc-400">{time}</p>
+            <div key={msg.id}>
+              <div className={cn('flex', isMe ? 'justify-end' : 'justify-start')}>
+                <div className={cn(
+                  'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',
+                  isMe
+                    ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-br-sm'
+                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-bl-sm',
+                )}>
+                  <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
+                  <p className="text-[10px] mt-1 text-zinc-400">{time}</p>
+                </div>
               </div>
+              {isMe && idx === lastOutgoingIdx && (
+                <p className="text-right text-[10px] text-zinc-400 mt-0.5 pr-1">
+                  {msg.readAt
+                    ? `Seen ${new Date(msg.readAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
+                    : 'Delivered'}
+                </p>
+              )}
             </div>
           )
         })}

@@ -14,7 +14,7 @@ async function upsertThread(trainerId: string, clientId: string) {
   })
 }
 
-export async function GET(_req: NextRequest, { params }: Params) {
+export async function GET(req: NextRequest, { params }: Params) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -27,21 +27,36 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return Response.json({ error: 'Forbidden' }, { status: 403 })
   }
 
+  const before = new URL(req.url).searchParams.get('before')
+
   const thread = await upsertThread(user.id, clientId)
 
-  const messages = await prisma.trainerClientMessage.findMany({
-    where:   { threadId: thread.id },
-    orderBy: { createdAt: 'asc' },
-    take:    100,
+  const raw = await prisma.trainerClientMessage.findMany({
+    where: {
+      threadId: thread.id,
+      ...(before ? { createdAt: { lt: new Date(before) } } : {}),
+    },
+    orderBy: { createdAt: 'desc' },
+    take:    101,
   })
 
-  // Mark all messages sent by the client as read now that the trainer has opened the thread
-  await prisma.trainerClientMessage.updateMany({
-    where: { threadId: thread.id, senderId: clientId, readAt: null },
-    data:  { readAt: new Date() },
-  })
+  const hasMore = raw.length > 100
+  const page = raw.slice(0, 100).reverse()
 
-  return Response.json({ messages, threadId: thread.id, myId: user.id })
+  // Mark only the returned unread messages from the client as read.
+  // Using explicit IDs prevents marking messages the recipient never saw
+  // (e.g. messages older than the fetch window).
+  const unreadIds = page
+    .filter(m => m.senderId === clientId && m.readAt === null)
+    .map(m => m.id)
+  if (unreadIds.length > 0) {
+    await prisma.trainerClientMessage.updateMany({
+      where: { id: { in: unreadIds }, readAt: null },
+      data:  { readAt: new Date() },
+    })
+  }
+
+  return Response.json({ messages: page, threadId: thread.id, myId: user.id, hasMore })
 }
 
 export async function POST(req: NextRequest, { params }: Params) {

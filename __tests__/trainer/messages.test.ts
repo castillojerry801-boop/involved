@@ -150,11 +150,12 @@ describe('trainer GET /api/trainer/clients/[clientId]/messages', () => {
     )
   })
 
-  it('marks client messages as read on trainer open', async () => {
+  it('marks only the returned client messages as read by their IDs', async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
     await trainerGET(trainerRequest() as never, trainerParams())
+    // updateMany targets the specific returned message ID, not all unread in the thread
     expect(mockUpdateManyMessages).toHaveBeenCalledWith({
-      where: { threadId: THREAD_ID, senderId: CLIENT_ID, readAt: null },
+      where: { id: { in: ['msg-1'] }, readAt: null },
       data:  { readAt: expect.any(Date) },
     })
   })
@@ -217,11 +218,11 @@ describe('client GET /api/training/messages', () => {
     expect(body.myId).toBe(CLIENT_ID)
   })
 
-  it('marks trainer messages as read on client open', async () => {
+  it('marks only the returned trainer messages as read by their IDs', async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
     await clientGET(clientRequest() as never)
     expect(mockUpdateManyMessages).toHaveBeenCalledWith({
-      where: { threadId: THREAD_ID, senderId: TRAINER_ID, readAt: null },
+      where: { id: { in: ['msg-2'] }, readAt: null },
       data:  { readAt: expect.any(Date) },
     })
   })
@@ -340,10 +341,10 @@ describe('unread isolation: count path vs mark-read path', () => {
     const res = await clientGET(clientRequest() as never)
     expect(res.status).toBe(200)
 
-    // updateMany was called once — the mark-read path
+    // updateMany was called once — the mark-read path, targeting the specific returned ID
     expect(mockUpdateManyMessages).toHaveBeenCalledTimes(1)
     expect(mockUpdateManyMessages).toHaveBeenCalledWith({
-      where: { threadId: THREAD_ID, senderId: TRAINER_ID, readAt: null },
+      where: { id: { in: ['msg-2'] }, readAt: null },
       data:  { readAt: expect.any(Date) },
     })
   })
@@ -356,7 +357,7 @@ describe('unread isolation: count path vs mark-read path', () => {
 
     expect(mockUpdateManyMessages).toHaveBeenCalledTimes(1)
     expect(mockUpdateManyMessages).toHaveBeenCalledWith({
-      where: { threadId: THREAD_ID, senderId: CLIENT_ID, readAt: null },
+      where: { id: { in: ['msg-1'] }, readAt: null },
       data:  { readAt: expect.any(Date) },
     })
   })
@@ -366,10 +367,10 @@ describe('unread isolation: count path vs mark-read path', () => {
 
     await clientGET(clientRequest() as never)
 
-    // updateMany targets trainer (senderId=TRAINER_ID) messages only, not Bob's own messages
+    // updateMany targets msg-2 (trainer-sent, unread) only — not msg-1 (client's own)
     const call = mockUpdateManyMessages.mock.calls[0][0]
-    expect(call.where.senderId).toBe(TRAINER_ID)
-    expect(call.where.senderId).not.toBe(CLIENT_ID)
+    expect(call.where.id.in).toContain('msg-2')
+    expect(call.where.id.in).not.toContain('msg-1')
   })
 
   it('sending a message does not trigger mark-read', async () => {
@@ -379,5 +380,195 @@ describe('unread isolation: count path vs mark-read path', () => {
 
     // POST creates a message; it must NOT call updateMany
     expect(mockUpdateManyMessages).not.toHaveBeenCalled()
+  })
+})
+
+// ── Pagination and visibility regression tests ────────────────────────────────
+//
+// Background-tab / hidden-tab behaviour is enforced in the UI layer by checking
+// document.visibilityState === 'hidden' before each fetch call, and by wiring a
+// visibilitychange listener that fires fetchLatest() immediately when the tab
+// becomes visible again. The API itself is stateless — it marks messages as read
+// whenever called — so the correctness guarantee lives in the client not calling
+// the GET route while hidden.
+//
+// The API-level tests below cover:
+//   - 101 messages → hasMore: true, 100 returned (newest 100, ordered asc)
+//   - before-cursor pagination query uses createdAt: { lt: cursor }
+//   - when all returned messages are already read, updateMany is not called
+//   - messages arriving while the tab is inactive are picked up on next visible fetch
+
+describe('pagination: 100-message window', () => {
+  function makeMessages(n: number, senderId = CLIENT_ID) {
+    return Array.from({ length: n }, (_, i) => ({
+      id:        `msg-${i + 1}`,
+      threadId:  THREAD_ID,
+      senderId,
+      body:      `Message ${i + 1}`,
+      readAt:    null,
+      createdAt: new Date(Date.now() - (n - i) * 1000).toISOString(),
+    }))
+  }
+
+  it('returns hasMore: true and exactly 100 messages when 101 exist', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    // The route fetches 101 (desc), slices to 100, reverses → returns newest 100
+    mockFindManyMessages.mockResolvedValue(makeMessages(101))
+    const res = await trainerGET(trainerRequest() as never, trainerParams())
+    const body = await res.json() as { messages: unknown[]; hasMore: boolean }
+    expect(body.hasMore).toBe(true)
+    expect(body.messages).toHaveLength(100)
+  })
+
+  it('returns hasMore: false when 100 or fewer messages exist', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockFindManyMessages.mockResolvedValue(makeMessages(50))
+    const res = await trainerGET(trainerRequest() as never, trainerParams())
+    const body = await res.json() as { messages: unknown[]; hasMore: boolean }
+    expect(body.hasMore).toBe(false)
+    expect(body.messages).toHaveLength(50)
+  })
+
+  it('client route: hasMore: true when 101 messages exist', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    mockFindManyMessages.mockResolvedValue(makeMessages(101, TRAINER_ID))
+    const res = await clientGET(clientRequest() as never)
+    const body = await res.json() as { messages: unknown[]; hasMore: boolean }
+    expect(body.hasMore).toBe(true)
+    expect(body.messages).toHaveLength(100)
+  })
+
+  it('before-cursor is forwarded to findMany as createdAt: { lt: cursor }', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    const cursor = '2026-10-01T12:00:00.000Z'
+    const req = new Request(
+      `http://localhost/api/trainer/clients/${CLIENT_ID}/messages?before=${encodeURIComponent(cursor)}`,
+    )
+    await trainerGET(req as never, trainerParams())
+    const call = mockFindManyMessages.mock.calls[0][0]
+    expect(call.where).toMatchObject({ createdAt: { lt: new Date(cursor) } })
+  })
+
+  it('client before-cursor is forwarded to findMany', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    const cursor = '2026-10-01T12:00:00.000Z'
+    const req = new Request(
+      `http://localhost/api/training/messages?before=${encodeURIComponent(cursor)}`,
+    )
+    await clientGET(req as never)
+    const call = mockFindManyMessages.mock.calls[0][0]
+    expect(call.where).toMatchObject({ createdAt: { lt: new Date(cursor) } })
+  })
+})
+
+describe('mark-read: only returned messages are acknowledged', () => {
+  it('does not call updateMany when all returned messages are already read', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    // Both messages already have readAt set — no unread client messages in the page
+    mockFindManyMessages.mockResolvedValue([
+      { ...MESSAGE1, readAt: new Date().toISOString() },
+      { ...MESSAGE2, readAt: new Date().toISOString() },
+    ])
+    await trainerGET(trainerRequest() as never, trainerParams())
+    expect(mockUpdateManyMessages).not.toHaveBeenCalled()
+  })
+
+  it('does not call updateMany when all returned messages are already read (client route)', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    mockFindManyMessages.mockResolvedValue([
+      { ...MESSAGE1, readAt: new Date().toISOString() },
+      { ...MESSAGE2, readAt: new Date().toISOString() },
+    ])
+    await clientGET(clientRequest() as never)
+    expect(mockUpdateManyMessages).not.toHaveBeenCalled()
+  })
+
+  it('marks only the specific IDs returned in this page — not all unread in the thread', async () => {
+    // Simulate: 5 unread messages from client, but only the last 2 are in the returned page.
+    // updateMany should target only those 2 IDs.
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    const page = [
+      { id: 'msg-99', threadId: THREAD_ID, senderId: CLIENT_ID, body: 'a', readAt: null, createdAt: new Date().toISOString() },
+      { id: 'msg-100', threadId: THREAD_ID, senderId: CLIENT_ID, body: 'b', readAt: null, createdAt: new Date().toISOString() },
+    ]
+    mockFindManyMessages.mockResolvedValue(page)
+    await trainerGET(trainerRequest() as never, trainerParams())
+    // Order within `in` is irrelevant; both IDs must be present
+    const call = mockUpdateManyMessages.mock.calls[0][0]
+    expect(call.where.id.in).toEqual(expect.arrayContaining(['msg-99', 'msg-100']))
+    expect(call.where.id.in).toHaveLength(2)
+    expect(call.where.readAt).toBeNull()
+    // Crucially, there is no { threadId, senderId } scan — only the returned IDs
+    expect(call.where).not.toHaveProperty('threadId')
+    expect(call.where).not.toHaveProperty('senderId')
+  })
+
+  it('messages arriving while conversation is inactive are picked up on next visible fetch', async () => {
+    // Verifies that the API does not distinguish between "first open" and "re-open":
+    // any call to GET marks the returned unread messages as read, so a background
+    // message that arrived while the tab was hidden is acknowledged on the next
+    // GET call that the UI issues when the tab becomes visible again.
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    const newMsg = {
+      id: 'msg-new', threadId: THREAD_ID, senderId: TRAINER_ID,
+      body: 'Arrived while you were away', readAt: null,
+      createdAt: new Date().toISOString(),
+    }
+    mockFindManyMessages.mockResolvedValue([MESSAGE1, MESSAGE2, newMsg])
+    await clientGET(clientRequest() as never)
+    // All three trainer-sent unread messages in this page get marked
+    const call = mockUpdateManyMessages.mock.calls[0][0]
+    expect(call.where.id.in).toContain('msg-2')
+    expect(call.where.id.in).toContain('msg-new')
+  })
+})
+
+// ── Delivered / Seen receipt data contract ────────────────────────────────────
+//
+// The Delivered → Seen receipt is derived entirely in the UI from the readAt
+// field returned on each message in GET responses. These tests assert that the
+// field is always present so the UI can render receipts without additional
+// API surface.
+
+describe('receipt data contract: readAt included in GET responses', () => {
+  it('trainer GET includes readAt on every message', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    const res = await trainerGET(trainerRequest() as never, trainerParams())
+    expect(res.status).toBe(200)
+    const { messages } = await res.json() as { messages: Array<{ readAt: unknown }> }
+    messages.forEach(m => expect(m).toHaveProperty('readAt'))
+  })
+
+  it('client GET includes readAt on every message', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    const res = await clientGET(clientRequest() as never)
+    expect(res.status).toBe(200)
+    const { messages } = await res.json() as { messages: Array<{ readAt: unknown }> }
+    messages.forEach(m => expect(m).toHaveProperty('readAt'))
+  })
+
+  it('readAt is null before recipient opens (Delivered state)', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    // MESSAGE1 is from CLIENT, MESSAGE2 is from TRAINER — both start with readAt: null
+    const res = await trainerGET(trainerRequest() as never, trainerParams())
+    const { messages } = await res.json() as { messages: Array<{ id: string; readAt: string | null }> }
+    const myMsg = messages.find(m => m.id === MESSAGE2.id)
+    expect(myMsg?.readAt).toBeNull()
+  })
+
+  it('readAt is set on subsequent fetch after recipient opens (Seen state)', async () => {
+    const READ_TIME = new Date().toISOString()
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    // Second call returns MESSAGE2 (trainer-sent) with readAt set — simulates client having opened
+    mockFindManyMessages
+      .mockResolvedValueOnce([MESSAGE1, MESSAGE2])
+      .mockResolvedValueOnce([MESSAGE1, { ...MESSAGE2, readAt: READ_TIME }])
+
+    await trainerGET(trainerRequest() as never, trainerParams())
+
+    const res2 = await trainerGET(trainerRequest() as never, trainerParams())
+    const { messages } = await res2.json() as { messages: Array<{ id: string; readAt: string | null }> }
+    const myMsg = messages.find(m => m.id === MESSAGE2.id)
+    expect(myMsg?.readAt).toBe(READ_TIME)
   })
 })
