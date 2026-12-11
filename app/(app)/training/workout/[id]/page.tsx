@@ -10,6 +10,7 @@ import {
 import { isCustomExerciseId, getExerciseById } from '@/lib/exercises'
 import { ExerciseMedia } from '@/components/training/ExerciseMedia'
 import { cn } from '@/lib/utils'
+import { initialDraft, fillFollowing, type Draft, type Field } from '@/lib/training/set-drafts'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import { VoiceMic } from '@/components/v/VoiceMic'
 import { ShortenModal } from '@/components/v/ShortenModal'
@@ -111,10 +112,10 @@ function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase()
 }
 
-function formatSetSummary(s: PreviousSetSummary, tracking: TrackingType) {
+function formatSetSummary(s: PreviousSetSummary, tracking: TrackingType, display: (kg: number) => string) {
   const parts: string[] = []
   if ((tracking === 'strength' || tracking === 'assisted' || tracking === 'carry') && s.actualWeightKg != null)
-    parts.push(`${s.actualWeightKg}kg`)
+    parts.push(display(s.actualWeightKg))
   if ((tracking === 'strength' || tracking === 'bodyweight' || tracking === 'assisted') && s.actualReps != null)
     parts.push(`× ${s.actualReps}`)
   if ((tracking === 'cardio' || tracking === 'isometric' || tracking === 'intervals') && s.actualDurationSeconds != null)
@@ -141,9 +142,11 @@ function PRBadges({ prs }: { prs: Record<string, boolean> }) {
 // ─── Set row ──────────────────────────────────────────────────────────────────
 
 function SetRow({
-  set, exerciseId, workoutId, onComplete, trackingType, exerciseName,
+  set, exerciseId, workoutId, onComplete, trackingType, exerciseName, draft, edit,
 }: {
   set: SetData
+  draft: Draft
+  edit: (field: Field, value: string) => void
   exerciseId: string
   workoutId: string
   onComplete: (setId: string, updates: Partial<SetData> & { completed: boolean }) => void
@@ -159,9 +162,9 @@ function SetRow({
     : set.targetReps ? String(set.targetReps) : ''
 
   const { unit, toDisplay, fromInput } = useWeightUnit()
-  const [reps, setReps] = useState(String(set.actualReps ?? ''))
-  const [weight, setWeight] = useState(() => toDisplay(set.actualWeightKg) || '')
-  const [duration, setDuration] = useState(String(set.actualDurationSeconds ?? ''))
+  const { reps, weight } = draft
+  const [duration, setDuration] = useState(String(set.actualDurationSeconds ?? (set.completed ? null : set.targetDurationSeconds) ?? ''))
+  const [failed, setFailed] = useState(false)
   const [rpe, setRpe] = useState(String(set.rpe ?? ''))
   const [rir, setRir] = useState(String(set.rir ?? ''))
   const [showEffort, setShowEffort] = useState(false)
@@ -170,13 +173,15 @@ function SetRow({
   const [done, setDone] = useState(set.completed)
 
   const handleComplete = async () => {
-    if (done) return
-    const parsedReps = parseInt(reps)
+    if (done || saving) return
+    const parsedReps = Number(reps)
+    if (showReps && !Number.isInteger(parsedReps)) return
     const parsedWeight = parseFloat(weight)
     const parsedDuration = parseInt(duration)
     const hasValue = (showReps && parsedReps > 0) || (showDuration && parsedDuration > 0)
     if (!hasValue) return
 
+    setFailed(false)
     setSaving(true)
     try {
       const bodyData: Record<string, unknown> = {
@@ -197,6 +202,7 @@ function SetRow({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ workoutExerciseId: exerciseId, setNumber: set.setNumber, ...bodyData }),
         })
+        if (!res.ok) throw new Error('Save failed')
         data = await res.json()
       } else {
         const res = await fetch(`/api/workouts/${workoutId}/sets/${set.id}`, {
@@ -204,6 +210,7 @@ function SetRow({
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(bodyData),
         })
+        if (!res.ok) throw new Error('Save failed')
         data = await res.json()
       }
 
@@ -213,12 +220,12 @@ function SetRow({
       setDone(true)
       onComplete(set.id, {
         actualReps: (showReps && parsedReps > 0) ? parsedReps : undefined,
-        actualWeightKg: (showWeight && parsedWeight > 0) ? parsedWeight : undefined,
+        actualWeightKg: (showWeight && parsedWeight > 0) ? fromInput(weight) : undefined,
         actualDurationSeconds: (showDuration && parsedDuration > 0) ? parsedDuration : undefined,
         completed: true,
       })
     } catch {
-      // swallow
+      setFailed(true)
     } finally {
       setSaving(false)
     }
@@ -233,8 +240,8 @@ function SetRow({
           <input
             type="number"
             value={weight}
-            onChange={e => setWeight(e.target.value)}
-            disabled={done}
+            onChange={e => edit('weight', e.target.value)}
+            disabled={done || saving}
             placeholder={set.targetWeightKg ? toDisplay(set.targetWeightKg) : unit}
             className="w-14 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50"
           />
@@ -244,8 +251,8 @@ function SetRow({
           <input
             type="number"
             value={reps}
-            onChange={e => setReps(e.target.value)}
-            disabled={done}
+            onChange={e => edit('reps', e.target.value)}
+            disabled={done || saving}
             placeholder={targetRepsDisplay || 'reps'}
             className="w-14 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50"
           />
@@ -256,7 +263,7 @@ function SetRow({
             type="number"
             value={duration}
             onChange={e => setDuration(e.target.value)}
-            disabled={done}
+            disabled={done || saving}
             placeholder={set.targetDurationSeconds ? `${set.targetDurationSeconds}s` : 'sec'}
             className="w-14 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50"
           />
@@ -296,6 +303,7 @@ function SetRow({
         )}
 
         <button
+          aria-label={`Complete set ${set.setNumber}`}
           onClick={handleComplete}
           disabled={done || saving}
           className="group flex size-[44px] shrink-0 items-center justify-center transition-all active:scale-95 mr-2"
@@ -310,6 +318,9 @@ function SetRow({
           </div>
         </button>
       </div>
+      {failed && <p role="alert" className="text-xs text-red-500">Set wasn’t saved. Tap again to retry.</p>}
+      {!done && set.targetRepsMax && set.targetRepsMin !== set.targetRepsMax &&
+        <p className="ml-7 text-xs text-zinc-500">Target {targetRepsDisplay} reps</p>}
 
       {/* PR badges rendered below the input row to avoid overflowing the card */}
       {Object.keys(prs).length > 0 && (
@@ -378,7 +389,8 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
   const addCounterRef = useRef(0)
 
   const [sets, setSets] = useState<SetData[]>(() =>
-    ex.sets.length > 0 ? ex.sets : [makeBlankSet(1, 'pending-0')]
+    ex.sets.length > 0 ? ex.sets : Array.from({ length: Math.max(1, ex.targetSets ?? 1) },
+      (_, i) => makeBlankSet(i + 1, `pending-${i}`))
   )
 
   const trackingType: TrackingType = ex.trackingType ?? (
@@ -388,14 +400,52 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
   const showWeight = trackingType === 'strength' || trackingType === 'assisted' || trackingType === 'carry'
   const showReps = trackingType === 'strength' || trackingType === 'bodyweight' || trackingType === 'assisted'
   const showDuration = trackingType === 'cardio' || trackingType === 'carry' || trackingType === 'isometric' || trackingType === 'intervals'
-  const { unit } = useWeightUnit()
+  const { unit, toDisplay } = useWeightUnit()
+  const [changes, setChanges] = useState<Record<string, Draft>>({})
+  const [undo, setUndo] = useState<{ source: string; before: Record<string, Draft> } | null>(null)
+  const [progressive, setProgressive] = useState(false)
+  const [step, setStep] = useState('5')
+  const increment = progressive && Number.isFinite(Number(step)) ? Math.max(0, Number(step)) : 0
+  const drafts = sets.map(row => changes[row.id] ?? initialDraft(row, toDisplay,
+    ex.previousSession?.sets.find(old => old.setNumber === row.setNumber && old.setType === row.setType)))
+  function edit(index: number, field: Field, value: string) {
+    const source = sets[index].id
+    const current = drafts[index]
+    const edited = { ...current, [field]: value, manual: { ...current.manual, [field]: true } }
+    const updated = drafts.slice()
+    updated[index] = edited
+    const following = fillFollowing(sets, updated, index, field, increment)
+    const before = undo?.source === source ? undo.before : changes
+    if (Object.keys(following).length || undo?.source === source) {
+      setUndo({ source, before: { ...before, [source]: edited } })
+    } else setUndo(null)
+    setChanges({ ...changes, [source]: edited, ...following })
+  }
+
+  function changeProgression(enabled: boolean, amount: string) {
+    setProgressive(enabled)
+    setStep(amount)
+    const index = sets.findIndex(s => !s.completed && s.setType === 'working')
+    if (index < 0 || (enabled && !(Number(amount) > 0))) return
+    const following = fillFollowing(sets, drafts, index, 'weight', enabled ? Number(amount) : 0)
+    if (!Object.keys(following).length) return
+    setUndo({ source: 'progression', before: undo?.source === 'progression' ? undo.before : changes })
+    setChanges({ ...changes, ...following })
+  }
 
   const addSet = () => {
-    addCounterRef.current += 1
-    setSets(prev => [...prev, makeBlankSet(prev.length + 1, `pending-add-${addCounterRef.current}`)])
+    const row = makeBlankSet(sets.length + 1, `pending-add-${++addCounterRef.current}`)
+    const last = drafts[drafts.length - 1]
+    if (last && row.setType === sets[sets.length - 1].setType) {
+      const weight = last.weight && increment ? String(Math.round((Number(last.weight) + increment) * 100) / 100) : last.weight
+      setChanges({ ...changes, [row.id]: { weight, reps: last.reps } })
+    }
+    setUndo(null)
+    setSets([...sets, row])
   }
 
   const handleComplete = (setId: string, updates: Partial<SetData> & { completed: boolean }) => {
+    setUndo(null)
     setSets(prev => {
       const next = prev.map(s => s.id === setId ? { ...s, ...updates } : s)
       const allDone = next.every(s => s.completed)
@@ -628,7 +678,7 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
                 {prev.sets.map(s => (
                   <div key={s.setNumber} className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                     <span className="w-4 text-center text-zinc-300 shrink-0">{s.setNumber}</span>
-                    <span>{formatSetSummary(s, trackingType)}</span>
+                    <span>{formatSetSummary(s, trackingType, kg => `${toDisplay(kg)} ${unit}`)}</span>
                     {s.rpe != null && <span className="text-zinc-300">RPE {s.rpe}</span>}
                   </div>
                 ))}
@@ -636,6 +686,12 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
             </div>
           )}
 
+          {showWeight && showReps && sets.every(s => s.targetWeightKg == null) && (
+            <div className="flex items-center gap-2 text-xs py-1">
+              <label><input type="checkbox" checked={progressive} onChange={e => changeProgression(e.target.checked, step)} /> Progressive</label>
+              {progressive && <label>+ <input aria-label="Weight increment" className="w-14 rounded border bg-transparent p-1" type="number" min="0" step="any" value={step} onChange={e => changeProgression(true, e.target.value)} /> {unit} per set</label>}
+            </div>
+          )}
           {/* Today's sets headers */}
           <div className="flex items-center gap-1.5 py-2 border-b border-zinc-50 dark:border-zinc-800/50 mb-0.5">
             <span className="w-5 text-[10px] font-bold text-zinc-400 text-center tracking-wider">SET</span>
@@ -644,8 +700,10 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
             {showDuration && <span className="w-14 text-[10px] font-bold text-zinc-400 text-center tracking-wider">SEC</span>}
           </div>
 
-          {sets.map(s => (
+          {sets.map((s, i) => (
             <SetRow
+              draft={drafts[i]}
+              edit={(field, value) => edit(i, field, value)}
               key={s.id}
               set={s}
               exerciseId={ex.id}
@@ -656,6 +714,10 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
             />
           ))}
 
+          {undo && <button className="py-2 text-xs text-emerald-600 dark:text-emerald-400" onClick={() => {
+            setChanges(undo.before)
+            setUndo(null)
+          }}>Undo autofill</button>}
           <button
             onClick={addSet}
             className="mt-2 flex items-center gap-1.5 text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"

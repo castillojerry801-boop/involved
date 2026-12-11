@@ -1,4 +1,7 @@
 import 'server-only'
+import { bestRecords } from '@/lib/trainer/results'
+import { getExerciseById, isCustomExerciseId } from '@/lib/exercises'
+import { prefetchYmvMeta } from '@/lib/ymove/resolver'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
@@ -58,9 +61,20 @@ export async function GET(_req: NextRequest, { params }: Params) {
         orderBy: { scheduledDate: 'desc' },
         take:    20,
         include: {
+          programDay: { select: { program: { select: { name: true, userId: true } } } },
           exercises: {
-            include: {
-              sets: { where: { completed: true }, select: { id: true } },
+            orderBy: { order: 'asc' },
+            select: {
+              id: true, exerciseId: true,
+              sets: {
+                orderBy: { setNumber: 'asc' },
+                select: {
+                  setNumber: true, completed: true,
+                  targetReps: true, targetRepsMin: true, targetRepsMax: true, targetWeightKg: true,
+                  targetDurationSeconds: true, targetDistanceM: true,
+                  actualReps: true, actualWeightKg: true, actualDurationSeconds: true, actualDistanceM: true,
+                },
+              },
             },
           },
         },
@@ -69,7 +83,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       prisma.personalRecord.findMany({
         where:   { userId: clientId },
         orderBy: { achievedAt: 'desc' },
-        take:    10,
+        take:    100,
       }),
 
       prisma.program.findMany({
@@ -115,6 +129,20 @@ export async function GET(_req: NextRequest, { params }: Params) {
       ),
     ])
 
+    const records = bestRecords(personalRecords).slice(0, 10)
+    const ids = [...new Set([...records.map(r => r.exerciseId),
+      ...recentWorkouts.flatMap(w => w.exercises.map(e => e.exerciseId))])]
+    const customIds = ids.filter(isCustomExerciseId)
+    const [catalog, custom] = await Promise.all([
+      prefetchYmvMeta(ids, prisma),
+      customIds.length ? prisma.customExercise.findMany({
+        where: { userId: clientId, id: { in: customIds } }, select: { id: true, name: true },
+      }) : [],
+    ])
+    const names = new Map(custom.map(e => [e.id, e.name]))
+    const exerciseName = (id: string) => names.get(id) ?? catalog.get(id)?.name
+      ?? getExerciseById(id)?.name ?? 'Unknown exercise'
+
     const completedCount = complianceWorkouts.filter(
       w => w.status === 'completed' || w.completedAt != null
     ).length
@@ -122,11 +150,13 @@ export async function GET(_req: NextRequest, { params }: Params) {
     return Response.json({
       profile,
       goals,
-      recentWorkouts: recentWorkouts.map(w => ({
+      recentWorkouts: recentWorkouts.map(({ programDay, exercises, ...w }) => ({
         ...w,
-        totalSets: w.exercises.reduce((n, ex) => n + ex.sets.length, 0),
+        programName: programDay?.program.userId === clientId ? programDay.program.name : null,
+        exercises: exercises.map(ex => ({ ...ex, name: exerciseName(ex.exerciseId) })),
+        totalSets: exercises.reduce((n, ex) => n + ex.sets.filter(s => s.completed).length, 0),
       })),
-      personalRecords,
+      personalRecords: records.map(pr => ({ ...pr, name: exerciseName(pr.exerciseId) })),
       assignedPrograms,
       trainerTargets,
       trainerNotes,

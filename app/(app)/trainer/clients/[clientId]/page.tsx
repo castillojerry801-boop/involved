@@ -2,6 +2,8 @@
 
 import { use, useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
+import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
+import { describeResult, metricLabels, type ResultSet } from '@/lib/trainer/results'
 import Link from 'next/link'
 import {
   ArrowLeft, Plus, Trash2, Loader2, Trophy, Dumbbell,
@@ -17,8 +19,8 @@ type Tab = 'overview' | 'workouts' | 'programs' | 'notes' | 'messages'
 interface TrainerNote { id: string; content: string; createdAt: string; isPrivate: boolean }
 interface TrainerTarget { id: string; targetType: string; targetValue: number; unit: string; effectiveDate: string }
 interface Goal { type: string; title: string; targetDate: string | null }
-interface Workout { id: string; title: string; status: string; scheduledDate: string | null; completedAt: string | null; totalSets: number; assignedById: string | null; source: string }
-interface PR { exerciseId: string; metric: string; value: number; unit: string; achievedAt: string }
+interface Workout { programName: string | null; exercises: { id: string; name: string; sets: ResultSet[] }[]; id: string; title: string; status: string; scheduledDate: string | null; completedAt: string | null; totalSets: number; assignedById: string | null; source: string }
+interface PR { name: string; metric: keyof typeof metricLabels; value: number; unit: string; achievedAt: string }
 interface AssignedProgram { id: string; name: string; isActive: boolean }
 interface Compliance { total: number; completed: number }
 
@@ -780,6 +782,8 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ClientDetailPage({ params }: { params: Promise<{ clientId: string }> }) {
+  const { unit, toDisplay } = useWeightUnit()
+  const weight = (kg: number) => toDisplay(kg) + ' ' + unit
   const { clientId } = use(params)
   const router = useRouter()
   const [detail, setDetail] = useState<ClientDetail | null>(null)
@@ -951,8 +955,8 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
               <div className="space-y-1.5">
                 {personalRecords.map((pr, i) => (
                   <div key={i} className="flex items-center justify-between text-sm">
-                    <span className="text-zinc-600 dark:text-zinc-400">{pr.exerciseId} · {pr.metric}</span>
-                    <span className="font-semibold text-zinc-900 dark:text-white">{pr.value} {pr.unit}</span>
+                    <span className="text-zinc-600 dark:text-zinc-400">{pr.name} · {metricLabels[pr.metric]}</span>
+                    <span className="shrink-0 ml-2 font-semibold text-zinc-900 dark:text-white">{pr.unit === 'kg' ? weight(Number(pr.value)) : [pr.value, pr.unit].join(' ')}</span>
                   </div>
                 ))}
               </div>
@@ -996,24 +1000,31 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
           {recentWorkouts.length === 0 ? (
             <p className="text-sm text-zinc-400 py-6 text-center">No workouts recorded yet.</p>
           ) : recentWorkouts.map(w => (
-            <div
-              key={w.id}
-              className={cn(
-                'flex items-center justify-between rounded-2xl border px-4 py-3 bg-white dark:bg-zinc-900',
-                w.assignedById ? 'border-emerald-100 dark:border-emerald-900/30' : 'border-zinc-100 dark:border-zinc-800'
-              )}
-            >
-              <div>
-                <div className="flex items-center gap-1.5">
-                  {w.assignedById && <Send className="size-3 text-emerald-500 shrink-0" />}
-                  <p className="text-sm font-medium text-zinc-900 dark:text-white">{w.title}</p>
-                </div>
-                <p className="text-xs text-zinc-400">
+            <details key={w.id} className="rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3">
+              <summary className="cursor-pointer text-sm font-medium">
+                {w.assignedById && <Send className="inline size-3 text-emerald-500 mr-1" />}
+                {w.programName && w.programName !== w.title ? w.programName + ' — ' : ''}{w.title}
+                <div className="mt-1 flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400">
                   {(w.completedAt ?? w.scheduledDate ?? '').slice(0, 10)} · {w.totalSets} sets
-                </p>
-              </div>
-              <StatusBadge status={w.status} />
-            </div>
+                  <StatusBadge status={w.status} />
+                </div>
+              </summary>
+              {w.exercises.map(ex => (
+                <table key={ex.id} className="mt-4 w-full table-fixed text-left text-xs">
+                  <caption className="text-left text-sm font-semibold mb-2">{ex.name}</caption>
+                  <thead className="text-zinc-500 dark:text-zinc-400">
+                    <tr><th className="w-8">Set</th><th>Prescribed</th><th>Actual</th></tr>
+                  </thead>
+                  <tbody>{ex.sets.map(row => (
+                    <tr key={row.setNumber} className="border-t dark:border-zinc-800">
+                      <td>{row.setNumber}</td>
+                      <td className="py-2 pr-2">{describeResult(row, true, weight)}</td>
+                      <td>{describeResult(row, false, weight)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              ))}
+            </details>
           ))}
         </div>
       )}
