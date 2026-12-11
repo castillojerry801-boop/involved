@@ -39,6 +39,15 @@ export default async function TrainingPage() {
     }).catch(() => null),
   ])
 
+  // Intake prompt — show when active trainer but no submission yet
+  const intakeStatus = activeTrainerRel
+    ? await prisma.trainerClientRelationship.findFirst({
+        where:  { clientId: user.id, trainerId: activeTrainerRel.trainerId, status: 'active', revokedAt: null },
+        select: { intake: { select: { submittedAt: true } } },
+      }).catch(() => null)
+    : null
+  const showIntakePrompt = !!activeTrainerRel && !intakeStatus?.intake?.submittedAt
+
   // Unread trainer message count — only when there's an active trainer
   const trainerUnread = activeTrainerRel
     ? await prisma.trainerClientThread.findUnique({
@@ -129,6 +138,22 @@ export default async function TrainingPage() {
           </Link>
         </div>
       </div>
+
+      {/* Intake prompt — when active trainer and no intake submitted */}
+      {showIntakePrompt && (
+        <div className="mb-5 rounded-2xl border border-emerald-200 dark:border-emerald-800/40 bg-emerald-50 dark:bg-emerald-900/10 p-4 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-sm font-bold text-emerald-800 dark:text-emerald-300">Complete your intake</p>
+            <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-0.5">Share your goals and preferences with your trainer.</p>
+          </div>
+          <Link
+            href="/training/intake"
+            className="shrink-0 flex items-center gap-1 rounded-xl bg-emerald-600 text-white px-3 py-2 text-xs font-bold hover:bg-emerald-700 transition-colors"
+          >
+            Start <ChevronRight className="size-3.5" />
+          </Link>
+        </div>
+      )}
 
       {/* Resume — pinned at top when a workout is in progress */}
       {inProgressWorkout && (

@@ -8,7 +8,7 @@ import { ClientNutrition } from '@/components/trainer/ClientNutrition'
 import Link from 'next/link'
 import {
   ArrowLeft, Plus, Trash2, Loader2, Trophy, Dumbbell,
-  FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2, Sparkles, MessageCircle,
+  FileText, Target, Lock, Unlock, ChevronRight, ChevronDown, ChevronUp, Send, CheckCircle2, Sparkles, MessageCircle,
 } from 'lucide-react'
 import { getCatalogSummaries } from '@/lib/trainer/involved-catalog'
 import { WorkoutCalendar, type CalendarWorkout } from '@/components/calendar/WorkoutCalendar'
@@ -21,6 +21,17 @@ type Tab = 'overview' | 'workouts' | 'nutrition' | 'programs' | 'notes' | 'messa
 interface TrainerNote { id: string; content: string; createdAt: string; isPrivate: boolean }
 interface TrainerTarget { id: string; targetType: string; targetValue: number; unit: string; effectiveDate: string }
 interface Goal { type: string; title: string; targetDate: string | null }
+interface TrainerClientIntake {
+  intro:              string | null
+  goals:              string[]
+  trainingExperience: string | null
+  equipment:          string[]
+  availableDays:      number[]
+  movementsToAvoid:   string | null
+  startingWeightKg:   string | number | null
+  measurements:       Record<string, number> | null
+  submittedAt:        string | null
+}
 interface Workout { programName: string | null; exercises: { id: string; name: string; sets: ResultSet[] }[]; id: string; title: string; status: string; scheduledDate: string | null; completedAt: string | null; totalSets: number; assignedById: string | null; source: string }
 interface PR { name: string; metric: keyof typeof metricLabels; value: number; unit: string; achievedAt: string }
 interface AssignedProgram { id: string; name: string; isActive: boolean }
@@ -1093,6 +1104,8 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [deletingNote, setDeletingNote] = useState<string | null>(null)
   const [trainerPrograms, setTrainerPrograms] = useState<TrainerProgramBrief[] | null>(null)
+  const [intake, setIntake] = useState<TrainerClientIntake | null | 'loading'>('loading')
+  const [goalsExpanded, setGoalsExpanded] = useState(true)
 
   const fetchDetail = useCallback(async () => {
     const r = await fetch(`/api/trainer/clients/${clientId}`)
@@ -1101,6 +1114,15 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   }, [clientId])
 
   useEffect(() => { void fetchDetail() }, [fetchDetail])
+
+  // Load intake lazily when overview tab is opened
+  useEffect(() => {
+    if (tab !== 'overview') return
+    fetch(`/api/trainer/clients/${clientId}/intake`)
+      .then(r => r.json())
+      .then((d: { intake: TrainerClientIntake | null }) => setIntake(d.intake))
+      .catch(() => setIntake(null))
+  }, [clientId, tab])
 
   // Load trainer programs lazily when programs or schedule tab is first opened
   useEffect(() => {
@@ -1209,21 +1231,104 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
       {tab === 'overview' && (
         <div className="space-y-4">
 
-          {/* Goals */}
-          {goals.length > 0 && (
-            <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
-              <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide mb-3">Goals</p>
-              <div className="space-y-2">
-                {goals.map((g, i) => (
-                  <div key={i} className="flex items-center gap-2">
-                    <span className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-semibold text-zinc-500 capitalize">{g.type.replace('_', ' ')}</span>
-                    <span className="text-sm text-zinc-700 dark:text-zinc-300 flex-1">{g.title}</span>
-                    {g.targetDate && <span className="text-xs text-zinc-400">{g.targetDate.slice(0, 10)}</span>}
+          {/* Progress & Goals — intake + existing goals combined */}
+          <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+            <button
+              onClick={() => setGoalsExpanded(e => !e)}
+              className="flex w-full items-center justify-between px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors"
+            >
+              <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wide">Progress &amp; Goals</span>
+              {goalsExpanded ? <ChevronUp className="size-4 text-zinc-400" /> : <ChevronDown className="size-4 text-zinc-400" />}
+            </button>
+
+            {goalsExpanded && (
+              <div className="border-t border-zinc-100 dark:border-zinc-800 divide-y divide-zinc-100 dark:divide-zinc-800">
+                {intake === 'loading' ? (
+                  <div className="px-4 py-3 flex items-center gap-2 text-xs text-zinc-400">
+                    <Loader2 className="size-3.5 animate-spin" /> Loading intake…
                   </div>
-                ))}
+                ) : intake === null ? (
+                  <div className="px-4 py-3">
+                    <p className="text-xs text-zinc-400">No intake submitted yet.</p>
+                  </div>
+                ) : (
+                  <div className="px-4 py-3 space-y-3">
+                    {intake.submittedAt && (
+                      <p className="text-[11px] text-zinc-400">Submitted {intake.submittedAt.slice(0, 10)}</p>
+                    )}
+                    {intake.intro && (
+                      <div>
+                        <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">About</p>
+                        <p className="text-sm text-zinc-700 dark:text-zinc-300">{intake.intro}</p>
+                      </div>
+                    )}
+                    {intake.goals?.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">Goals</p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {intake.goals.map(g => (
+                            <span key={g} className="rounded-full bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 px-2 py-0.5 text-[11px] font-medium">{g}</span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {intake.trainingExperience && (
+                      <div>
+                        <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">Experience</p>
+                        <p className="text-sm text-zinc-700 dark:text-zinc-300 capitalize">{intake.trainingExperience}</p>
+                      </div>
+                    )}
+                    {intake.equipment?.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">Equipment</p>
+                        <p className="text-sm text-zinc-700 dark:text-zinc-300">{intake.equipment.join(', ')}</p>
+                      </div>
+                    )}
+                    {intake.availableDays?.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">Training days</p>
+                        <p className="text-sm text-zinc-700 dark:text-zinc-300">
+                          {intake.availableDays.map(d => ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d]).join(', ')}
+                        </p>
+                      </div>
+                    )}
+                    {intake.movementsToAvoid && (
+                      <div>
+                        <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">Avoid</p>
+                        <p className="text-sm text-zinc-700 dark:text-zinc-300">{intake.movementsToAvoid}</p>
+                      </div>
+                    )}
+                    {(intake.startingWeightKg || intake.measurements) && (
+                      <div>
+                        <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">Starting measurements</p>
+                        <div className="flex flex-wrap gap-3 text-sm text-zinc-700 dark:text-zinc-300">
+                          {intake.startingWeightKg && <span>Weight: {intake.startingWeightKg} kg</span>}
+                          {intake.measurements?.['chest'] && <span>Chest: {intake.measurements['chest']} cm</span>}
+                          {intake.measurements?.['waist'] && <span>Waist: {intake.measurements['waist']} cm</span>}
+                          {intake.measurements?.['hips']  && <span>Hips: {intake.measurements['hips']} cm</span>}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {goals.length > 0 && (
+                  <div className="px-4 py-3">
+                    <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-2">Training goals</p>
+                    <div className="space-y-1.5">
+                      {goals.map((g, i) => (
+                        <div key={i} className="flex items-center gap-2">
+                          <span className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-2 py-0.5 text-[11px] font-semibold text-zinc-500 capitalize">{g.type.replace('_', ' ')}</span>
+                          <span className="text-sm text-zinc-700 dark:text-zinc-300 flex-1">{g.title}</span>
+                          {g.targetDate && <span className="text-xs text-zinc-400">{g.targetDate.slice(0, 10)}</span>}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            )}
+          </div>
 
           {/* Trainer targets */}
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">

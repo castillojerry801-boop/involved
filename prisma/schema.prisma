@@ -912,6 +912,7 @@ model TrainerClientRelationship {
   updatedAt            DateTime            @updatedAt @map("updated_at")
 
   nutritionSharing TrainerNutritionSharing?
+  intake           TrainerClientIntake?
 
   trainer TrainerProfile @relation("TrainerClients", fields: [trainerId], references: [userId], onDelete: Cascade)
   client  Profile        @relation("ClientTrainers", fields: [clientId], references: [id], onDelete: Cascade)
@@ -955,6 +956,32 @@ model TrainerClientMessage {
   @@index([threadId, createdAt])
   @@index([threadId, readAt])
   @@map("trainer_client_messages")
+}
+
+model TrainerClientIntake {
+  id                  String    @id @default(uuid()) @db.Uuid
+  relationshipId      String    @unique @map("relationship_id") @db.Uuid
+  trainerId           String    @map("trainer_id") @db.Uuid
+  clientId            String    @map("client_id") @db.Uuid
+
+  intro               String?   @db.Text
+  goals               String[]  @db.Text
+  trainingExperience  String?   @map("training_experience") @db.VarChar(30)
+  equipment           String[]  @db.Text
+  availableDays       Int[]     @map("available_days")
+  movementsToAvoid    String?   @map("movements_to_avoid") @db.Text
+  startingWeightKg    Decimal?  @map("starting_weight_kg") @db.Decimal(6, 2)
+  measurements        Json?     @db.JsonB
+
+  submittedAt         DateTime? @map("submitted_at") @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @map("created_at")
+  updatedAt           DateTime  @updatedAt @map("updated_at")
+
+  relationship TrainerClientRelationship @relation(fields: [relationshipId], references: [id], onDelete: Cascade)
+
+  @@index([trainerId])
+  @@index([clientId])
+  @@map("trainer_client_intakes")
 }
 
 // Pending invitations sent by email — no data access granted until accepted
