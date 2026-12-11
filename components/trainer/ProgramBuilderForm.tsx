@@ -585,17 +585,18 @@ export function ProgramBuilderForm({
   )
   const [durationWeeks, setDurationWeeks]     = useState(initialDurationWeeks)
   const [sessionsPerWeek, setSessionsPerWeek] = useState(initialSessionsPerWeek)
-  const [days, setDays]                       = useState<DayDraft[]>(initialDays)
+  const [days, setDays]                       = useState<DayDraft[]>(() => {
+    if (initialDays.length > 0) return initialDays
+    return [{ id: uid(), name: '', exercises: [], expanded: true }]
+  })
   const { unit }                              = useWeightUnit()
   const [saving, setSaving]                   = useState(false)
   const [error, setError]                     = useState<string | null>(null)
 
-  const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
-
   function addDay() {
     setDays(prev => [...prev, {
       id:        uid(),
-      name:      WEEKDAYS[prev.length % 7],
+      name:      '',
       exercises: [],
       expanded:  true,
     }])
@@ -632,6 +633,10 @@ export function ProgramBuilderForm({
 
   async function handleSave() {
     if (!name.trim()) { setError('Program name is required.'); return }
+    if (days.length > 1 && days.some(d => !d.name.trim())) {
+      setError('All sessions need a name.')
+      return
+    }
     setSaving(true)
     setError(null)
 
@@ -642,7 +647,7 @@ export function ProgramBuilderForm({
       durationWeeks:   durationWeeks ? Number(durationWeeks) : undefined,
       sessionsPerWeek: sessionsPerWeek ? Number(sessionsPerWeek) : undefined,
       days: days.map((day, di) => ({
-        name:      day.name,
+        name:      days.length === 1 ? name.trim() : day.name,
         sortOrder: di,
         exercises: day.exercises.map((ex, ei) => ({
           exerciseId:   ex.exerciseId,
@@ -733,16 +738,22 @@ export function ProgramBuilderForm({
         {days.map(day => (
           <div key={day.id} className="rounded-2xl border border-zinc-200 dark:border-zinc-700">
             <div className="flex items-center gap-2 px-4 py-3 bg-zinc-50 dark:bg-zinc-800 rounded-t-2xl">
-              <label className="min-w-0 flex-1 space-y-1">
-                <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">Workout day name</span>
-                <input
-                  type="text"
-                  value={day.name}
-                  onChange={e => patchDay(day.id, { name: e.target.value })}
-                  placeholder="e.g. Tuesday or Legs"
-                  className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 dark:border-zinc-600 dark:bg-zinc-900 dark:text-white"
-                />
-              </label>
+              {days.length === 1 ? (
+                <span className="flex-1 text-sm font-semibold text-zinc-700 dark:text-zinc-300 truncate">
+                  {name.trim() || 'Workout'}
+                </span>
+              ) : (
+                <label className="min-w-0 flex-1 space-y-1">
+                  <span className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">Session name</span>
+                  <input
+                    type="text"
+                    value={day.name}
+                    onChange={e => patchDay(day.id, { name: e.target.value })}
+                    placeholder="e.g. Legs 1, Push Day, Cardio"
+                    className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm font-semibold text-zinc-900 focus:border-emerald-500 focus:outline-none focus:ring-1 focus:ring-emerald-500 dark:border-zinc-600 dark:bg-zinc-900 dark:text-white"
+                  />
+                </label>
+              )}
               <button
                 type="button"
                 aria-label={day.expanded ? 'Collapse workout day' : 'Expand workout day'}
@@ -785,7 +796,7 @@ export function ProgramBuilderForm({
         className="flex items-center gap-2 rounded-2xl border-2 border-dashed border-zinc-200 dark:border-zinc-700 w-full py-3 text-sm font-medium text-zinc-400 hover:border-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors justify-center mb-8"
       >
         <Plus className="size-4" />
-        Add Day
+        Add session
       </button>
 
       {error && <p className="text-sm text-red-600 dark:text-red-400 mb-3">{error}</p>}

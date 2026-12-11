@@ -16,6 +16,8 @@ const {
   mockFindManyWorkouts,
   mockFindFirstWorkout,
   mockUpdateWorkout,
+  mockCreateWorkout,
+  mockFindFirstDay,
   mockPrefetchYmvMeta,
   mockAssertTrainerClientAccess,
 } = vi.hoisted(() => ({
@@ -23,6 +25,8 @@ const {
   mockFindManyWorkouts:          vi.fn(),
   mockFindFirstWorkout:          vi.fn(),
   mockUpdateWorkout:             vi.fn(),
+  mockCreateWorkout:             vi.fn(),
+  mockFindFirstDay:              vi.fn(),
   mockPrefetchYmvMeta:           vi.fn(),
   mockAssertTrainerClientAccess: vi.fn(),
 }))
@@ -37,6 +41,10 @@ vi.mock('@/lib/prisma', () => ({
       findMany:  mockFindManyWorkouts,
       findFirst: mockFindFirstWorkout,
       update:    mockUpdateWorkout,
+      create:    mockCreateWorkout,
+    },
+    trainerProgramDay: {
+      findFirst: mockFindFirstDay,
     },
   },
 }))
@@ -55,6 +63,7 @@ vi.mock('@/lib/exercises', () => ({
 
 import { GET as trainerScheduleGET } from '@/app/api/trainer/clients/[clientId]/schedule/route'
 import { PATCH as trainerWorkoutPATCH } from '@/app/api/trainer/clients/[clientId]/workouts/[id]/route'
+import { POST as trainerWorkoutPOST } from '@/app/api/trainer/clients/[clientId]/workouts/route'
 import { GET as clientScheduleGET } from '@/app/api/training/schedule/route'
 
 // ── Fixtures ──────────────────────────────────────────────────────────────────
@@ -361,5 +370,85 @@ describe('client GET /api/training/schedule', () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
     const res = await clientScheduleGET(new Request('http://localhost/api/training/schedule?month=2026-13') as never)
     expect(res.status).toBe(400)
+  })
+})
+
+// ── Workout assignment title override ─────────────────────────────────────────
+
+const DAY_FIXTURE = {
+  id:        'day-uuid',
+  name:      'Monday',
+  exercises: [],
+}
+
+function trainerWorkoutPostRequest(clientId = CLIENT_ID, body: unknown) {
+  return new Request(`http://localhost/api/trainer/clients/${clientId}/workouts`, {
+    method:  'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body:    JSON.stringify(body),
+  })
+}
+
+describe('POST /api/trainer/clients/[clientId]/workouts — title override', () => {
+  beforeEach(() => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockFindFirstDay.mockResolvedValue(DAY_FIXTURE)
+    mockCreateWorkout.mockResolvedValue({
+      id:            'new-workout-uuid',
+      title:         'Legs 1',
+      scheduledDate: new Date('2026-12-15T00:00:00Z'),
+    })
+  })
+
+  it('uses provided title instead of day name when title is given', async () => {
+    const res = await trainerWorkoutPOST(
+      trainerWorkoutPostRequest(CLIENT_ID, {
+        trainerProgramId: 'prog-uuid',
+        dayId:            'day-uuid',
+        scheduledDate:    '2026-12-15',
+        title:            'Legs 1',
+      }) as never,
+      { params: Promise.resolve({ clientId: CLIENT_ID }) },
+    )
+    expect(res.status).toBe(201)
+    expect(mockCreateWorkout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ title: 'Legs 1' }),
+      }),
+    )
+  })
+
+  it('falls back to day name when no title is provided', async () => {
+    const res = await trainerWorkoutPOST(
+      trainerWorkoutPostRequest(CLIENT_ID, {
+        trainerProgramId: 'prog-uuid',
+        dayId:            'day-uuid',
+        scheduledDate:    '2026-12-15',
+        // no title
+      }) as never,
+      { params: Promise.resolve({ clientId: CLIENT_ID }) },
+    )
+    expect(res.status).toBe(201)
+    expect(mockCreateWorkout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ title: 'Monday' }),
+      }),
+    )
+  })
+
+  it('trims whitespace from provided title', async () => {
+    await trainerWorkoutPOST(
+      trainerWorkoutPostRequest(CLIENT_ID, {
+        trainerProgramId: 'prog-uuid',
+        dayId:            'day-uuid',
+        title:            '  Legs 1  ',
+      }) as never,
+      { params: Promise.resolve({ clientId: CLIENT_ID }) },
+    )
+    expect(mockCreateWorkout).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ title: 'Legs 1' }),
+      }),
+    )
   })
 })
