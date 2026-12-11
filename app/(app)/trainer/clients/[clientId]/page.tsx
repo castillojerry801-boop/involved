@@ -503,6 +503,7 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
   const seenMsgIdsRef       = useRef<Set<string>>(new Set())
   const observerRef         = useRef<IntersectionObserver | null>(null)
   const ackTimerRef         = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const ackRetryTimerRef    = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const allMessages = useMemo(() => {
     const recentIds = new Set(recentMsgs.map(m => m.id))
@@ -534,13 +535,18 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({ messageIds: unread.map(m => m.id) }),
     })
-    if (r.ok) {
-      const readAt = new Date().toISOString()
-      const ackedIds = new Set(unread.map(m => m.id))
-      for (const id of ackedIds) seenMsgIdsRef.current.delete(id)
-      setRecentMsgs(prev => prev.map(m => ackedIds.has(m.id) ? { ...m, readAt } : m))
-      setOlderMsgs(prev => prev.map(m => ackedIds.has(m.id) ? { ...m, readAt } : m))
+    if (!r.ok) {
+      // IDs remain in seenMsgIdsRef; retry once after 5s
+      if (ackRetryTimerRef.current) clearTimeout(ackRetryTimerRef.current)
+      ackRetryTimerRef.current = setTimeout(() => void ack(), 5_000)
+      return
     }
+    if (ackRetryTimerRef.current) { clearTimeout(ackRetryTimerRef.current); ackRetryTimerRef.current = null }
+    const readAt = new Date().toISOString()
+    const ackedIds = new Set(unread.map(m => m.id))
+    for (const id of ackedIds) seenMsgIdsRef.current.delete(id)
+    setRecentMsgs(prev => prev.map(m => ackedIds.has(m.id) ? { ...m, readAt } : m))
+    setOlderMsgs(prev => prev.map(m => ackedIds.has(m.id) ? { ...m, readAt } : m))
   }, [clientId])
 
   // Debounced wrapper — batches multiple bubbles entering the viewport at once
@@ -596,7 +602,9 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
         }
         if (changed) triggerAck()
       },
-      { threshold: 0.5, root: el },
+      // threshold: 0 so messages taller than the scroll container still ack
+      // when any part enters the visible area
+      { threshold: 0, root: el },
     )
     observerRef.current = observer
     return () => { observer.disconnect(); observerRef.current = null }
@@ -630,9 +638,12 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     }
   }, [olderMsgs])
 
-  // Cancel pending ack timer on unmount
+  // Cancel pending ack timers on unmount
   useEffect(() => {
-    return () => { if (ackTimerRef.current) clearTimeout(ackTimerRef.current) }
+    return () => {
+      if (ackTimerRef.current) clearTimeout(ackTimerRef.current)
+      if (ackRetryTimerRef.current) clearTimeout(ackRetryTimerRef.current)
+    }
   }, [])
 
   const loadOlder = async () => {

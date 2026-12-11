@@ -693,4 +693,20 @@ describe('viewport-scoped ack: server marks only the IDs provided', () => {
     expect(res.status).toBe(400)
     expect(mockUpdateManyMessages).not.toHaveBeenCalled()
   })
+
+  it('repeated ack calls for the same IDs are idempotent (retry-safe)', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    // Simulate the client retrying after a network failure: the same IDs are
+    // sent again; the DB-level readAt:null guard means only the first call
+    // actually updates — subsequent calls match 0 rows and return acknowledged: 0
+    mockUpdateManyMessages.mockResolvedValueOnce({ count: 1 })
+    mockUpdateManyMessages.mockResolvedValueOnce({ count: 0 })
+
+    const first  = await clientACK(clientAckRequest(['msg-2']) as never)
+    const second = await clientACK(clientAckRequest(['msg-2']) as never)
+
+    expect((await first.json() as { acknowledged: number }).acknowledged).toBe(1)
+    expect((await second.json() as { acknowledged: number }).acknowledged).toBe(0)
+    expect(mockUpdateManyMessages).toHaveBeenCalledTimes(2)
+  })
 })
