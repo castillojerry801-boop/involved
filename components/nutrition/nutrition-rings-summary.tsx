@@ -94,7 +94,8 @@ export function NutritionRingsSummary({
       <div className="flex flex-col gap-2 min-w-0">
         {MACRO_DEFS.map(({ key, label, color }) => {
           const data   = macroMap[key]
-          const isOver = !loading && data.target > 0 && data.consumed > data.target
+          const consumed = Math.round(data.consumed * 10) / 10
+          const isOver = !loading && data.target > 0 && consumed > data.target
           const excess = isOver ? Math.round((data.consumed - data.target) * 10) / 10 : 0
           return (
             <div key={key} className="flex flex-col gap-0.5">
@@ -105,8 +106,8 @@ export function NutritionRingsSummary({
                 {loading
                   ? '—'
                   : isOver
-                    ? <>{data.consumed}g <span className="text-red-400">{excess}g over</span></>
-                    : `${data.consumed}g / ${data.target}g`}
+                    ? <>{consumed}g <span className="text-red-400">{excess}g over</span></>
+                    : `${consumed}g / ${data.target}g`}
               </span>
             </div>
           )
