@@ -499,13 +499,16 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
   const hasLoadedRef        = useRef(false)
   const allMessagesRef      = useRef<TCMessage[]>([])
   const myIdRef             = useRef<string | null>(null)
+  // IDs of incoming messages that have entered the scroll container's visible area
+  const seenMsgIdsRef       = useRef<Set<string>>(new Set())
+  const observerRef         = useRef<IntersectionObserver | null>(null)
+  const ackTimerRef         = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const allMessages = useMemo(() => {
     const recentIds = new Set(recentMsgs.map(m => m.id))
     return [...olderMsgs.filter(m => !recentIds.has(m.id)), ...recentMsgs]
   }, [olderMsgs, recentMsgs])
 
-  // Keep refs in sync so the stable `ack` callback always reads current values
   allMessagesRef.current = allMessages
   myIdRef.current = myId
 
@@ -515,11 +518,16 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     return list.scrollHeight - list.scrollTop - list.clientHeight < 150
   }, [])
 
+  // Only marks messages that have actually entered the visible scroll area
   const ack = useCallback(async () => {
     const all = allMessagesRef.current
     const me = myIdRef.current
     if (!me || document.visibilityState === 'hidden') return
-    const unread = all.filter(m => m.senderId !== me && m.readAt === null)
+    const unread = all.filter(m =>
+      m.senderId !== me &&
+      m.readAt === null &&
+      seenMsgIdsRef.current.has(m.id),
+    )
     if (unread.length === 0) return
     const r = await fetch(`/api/trainer/clients/${clientId}/messages/ack`, {
       method:  'POST',
@@ -529,10 +537,17 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     if (r.ok) {
       const readAt = new Date().toISOString()
       const ackedIds = new Set(unread.map(m => m.id))
+      for (const id of ackedIds) seenMsgIdsRef.current.delete(id)
       setRecentMsgs(prev => prev.map(m => ackedIds.has(m.id) ? { ...m, readAt } : m))
       setOlderMsgs(prev => prev.map(m => ackedIds.has(m.id) ? { ...m, readAt } : m))
     }
   }, [clientId])
+
+  // Debounced wrapper — batches multiple bubbles entering the viewport at once
+  const triggerAck = useCallback(() => {
+    if (ackTimerRef.current) clearTimeout(ackTimerRef.current)
+    ackTimerRef.current = setTimeout(() => void ack(), 300)
+  }, [ack])
 
   const fetchLatest = useCallback(async () => {
     if (document.visibilityState === 'hidden') return
@@ -555,14 +570,47 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         void fetchLatest()
-        if (isNearBottom()) void ack()
+        triggerAck()  // flush messages already seen before the tab went hidden
       }
     }
     document.addEventListener('visibilitychange', handleVisibility)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', handleVisibility) }
-  }, [fetchLatest, isNearBottom, ack])
+  }, [fetchLatest, triggerAck])
 
-  // Smart scroll: only auto-scroll when near bottom or after send; ack when at bottom
+  // Set up IntersectionObserver with the scroll container as root so only
+  // messages visible inside the list panel count — not the full viewport.
+  // Declared before the observe-elements effect so it always runs first.
+  useEffect(() => {
+    if (!loaded || !listRef.current) return
+    const el = listRef.current
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (document.visibilityState === 'hidden') return
+        let changed = false
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            const id = (entry.target as HTMLElement).dataset.msgId
+            if (id) { seenMsgIdsRef.current.add(id); changed = true }
+            observer.unobserve(entry.target)
+          }
+        }
+        if (changed) triggerAck()
+      },
+      { threshold: 0.5, root: el },
+    )
+    observerRef.current = observer
+    return () => { observer.disconnect(); observerRef.current = null }
+  }, [loaded, triggerAck])
+
+  // After every allMessages update, queue unread incoming bubbles for observation.
+  useEffect(() => {
+    if (!observerRef.current || !listRef.current) return
+    listRef.current.querySelectorAll<HTMLElement>('[data-msg-id]').forEach(el => {
+      observerRef.current!.observe(el)
+    })
+  }, [allMessages])
+
+  // Smart scroll: only auto-scroll when near bottom or after send
   useEffect(() => {
     if (loaded) {
       const nearBottom = isNearBottom()
@@ -570,10 +618,9 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
       if (forced || nearBottom) {
         bottomRef.current?.scrollIntoView({ behavior: forced ? 'instant' : 'smooth' })
         shouldScrollRef.current = false
-        void ack()
       }
     }
-  }, [recentMsgs, loaded, isNearBottom, ack])
+  }, [recentMsgs, loaded, isNearBottom])
 
   // Restore scroll position when older messages are prepended
   useLayoutEffect(() => {
@@ -583,9 +630,10 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     }
   }, [olderMsgs])
 
-  const handleScroll = useCallback(() => {
-    if (isNearBottom()) void ack()
-  }, [isNearBottom, ack])
+  // Cancel pending ack timer on unmount
+  useEffect(() => {
+    return () => { if (ackTimerRef.current) clearTimeout(ackTimerRef.current) }
+  }, [])
 
   const loadOlder = async () => {
     const oldest = allMessages[0]
@@ -614,7 +662,7 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     if (r.ok) {
       shouldScrollRef.current = true
       await fetchLatest()
-      await ack()
+      triggerAck()  // flush any already-seen unacked messages
     }
     setSending(false)
     inputRef.current?.focus()
@@ -635,7 +683,6 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     <div className="flex flex-col" style={{ height: 'calc(100dvh - 280px)', minHeight: '300px' }}>
       <div
         ref={listRef}
-        onScroll={handleScroll}
         className="flex-1 overflow-y-auto space-y-1 pb-2"
       >
         {/* Load older button */}
@@ -662,7 +709,11 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
             hour: 'numeric', minute: '2-digit',
           })
           return (
-            <div key={msg.id}>
+            <div
+              key={msg.id}
+              // data-msg-id marks unread incoming bubbles for IntersectionObserver
+              {...(!isMe && msg.readAt === null ? { 'data-msg-id': msg.id } : {})}
+            >
               <div className={cn('flex', isMe ? 'justify-end' : 'justify-start')}>
                 <div className={cn(
                   'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',

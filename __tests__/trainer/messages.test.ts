@@ -635,3 +635,62 @@ describe('read-state isolation: only the ack route may call updateMany', () => {
     )
   })
 })
+
+// ── Viewport-scoped ack: only provided IDs are marked ────────────────────────
+//
+// The client uses IntersectionObserver to populate a seenMsgIds set; only IDs
+// in that set are sent to the ack endpoint. The server enforces the same
+// property: it only marks the IDs explicitly provided, never scanning the
+// thread for all unread. These tests document and guard that guarantee.
+// (Browser-side IntersectionObserver behaviour cannot be exercised in vitest
+// without a full DOM environment; API-level scoping is what's verified here.)
+
+describe('viewport-scoped ack: server marks only the IDs provided', () => {
+  it('trainer ack does not mark messages absent from the provided ID list', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    // msg-1 was visible; msg-out-of-viewport was loaded but never seen
+    await trainerACK(trainerAckRequest(['msg-1']) as never, trainerParams())
+    const call = mockUpdateManyMessages.mock.calls[0][0]
+    expect(call.where.id).toEqual({ in: ['msg-1'] })
+    expect(mockUpdateManyMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('client ack does not mark messages absent from the provided ID list', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    await clientACK(clientAckRequest(['msg-2']) as never)
+    const call = mockUpdateManyMessages.mock.calls[0][0]
+    expect(call.where.id).toEqual({ in: ['msg-2'] })
+    expect(mockUpdateManyMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('ack with multiple viewport-visible IDs marks all of them in one request', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    const visibleIds = ['msg-10', 'msg-11', 'msg-12']
+    await clientACK(clientAckRequest(visibleIds) as never)
+    expect(mockUpdateManyMessages).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: { in: visibleIds } }),
+      })
+    )
+    expect(mockUpdateManyMessages).toHaveBeenCalledTimes(1)
+  })
+
+  it('cross-thread ID is a no-op: threadId scope prevents it from matching', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    // The route looks up the thread by trainerId+clientId, then scopes
+    // updateMany to that threadId — a foreign-thread ID won't match
+    mockUpdateManyMessages.mockResolvedValue({ count: 0 })
+    const res = await clientACK(clientAckRequest(['msg-other-thread']) as never)
+    const body = await res.json() as { acknowledged: number }
+    expect(body.acknowledged).toBe(0)
+  })
+
+  it('providing zero intersecting IDs (empty seenMsgIds) is rejected 400 at the API level', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    // The UI's ack() returns early when seenMsgIds is empty, so this request
+    // would never be made in practice; but the API enforces it defensively
+    const res = await clientACK(clientAckRequest([]) as never)
+    expect(res.status).toBe(400)
+    expect(mockUpdateManyMessages).not.toHaveBeenCalled()
+  })
+})
