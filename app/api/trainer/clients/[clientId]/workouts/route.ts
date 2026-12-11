@@ -30,6 +30,16 @@ export async function POST(req: NextRequest, { params }: Params) {
     return Response.json({ error: 'trainerProgramId and dayId are required' }, { status: 400 })
   }
 
+  if (body.scheduledDate) {
+    const [dy, dm, dd] = body.scheduledDate.split('-').map(Number)
+    const utcDate = new Date(Date.UTC(dy, dm - 1, dd))
+    if (
+      utcDate.getUTCFullYear() !== dy ||
+      utcDate.getUTCMonth() + 1 !== dm ||
+      utcDate.getUTCDate() !== dd
+    ) return Response.json({ error: 'Invalid scheduled date' }, { status: 400 })
+  }
+
   // Verify trainer owns the program and day exists
   const day = await prisma.trainerProgramDay.findFirst({
     where: {

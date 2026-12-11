@@ -202,7 +202,7 @@ export default async function TodayPage() {
     'America/New_York'
   const { dateStr, start: todayStart, end: todayEnd, greeting, displayDate } = getLocalDayInfo(tz)
 
-  const [nutrition, profile, nextWorkout, health, waterAgg] = await Promise.all([
+  const [nutrition, profile, nextWorkout, health, waterAgg, todayWorkouts] = await Promise.all([
     getTodayNutrition(user.id, dateStr),
     prisma.profile.findUnique({ where: { id: user.id }, select: { displayName: true, fitnessLevel: true, biologicalSex: true, waterTargetOz: true } }).catch(() => null),
     getNextWorkout(user.id, dateStr).catch(() => null),
@@ -211,6 +211,15 @@ export default async function TodayPage() {
       where: { userId: user.id, metricType: 'water_ml', recordedAt: { gte: todayStart, lte: todayEnd } },
       _sum: { value: true },
     }),
+    prisma.workout.findMany({
+      where: {
+        userId: user.id,
+        scheduledDate: new Date(dateStr + 'T00:00:00Z'),
+        status: { in: ['planned', 'in_progress'] },
+      },
+      orderBy: { status: 'asc' },
+      select: { id: true, title: true, status: true },
+    }).catch(() => [] as { id: string; title: string; status: string }[]),
   ])
 
   if (!profile?.fitnessLevel) redirect('/onboarding')
@@ -268,6 +277,37 @@ export default async function TodayPage() {
           </Link>
         )}
       </div>
+
+      {/* ── TODAY'S TRAINING ──────────────────────────────────────────── */}
+      {todayWorkouts.length > 0 && (
+        <Card className="mb-3 p-4">
+          <p className="text-xs font-bold uppercase tracking-widest text-zinc-400 mb-3">Today&apos;s Training</p>
+          <div className="space-y-2">
+            {todayWorkouts.map(w => (
+              <Link
+                key={w.id}
+                href={`/training/workout/${w.id}`}
+                className="flex items-center justify-between rounded-xl border border-zinc-100 dark:border-zinc-800 px-3 py-2.5 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  {w.status === 'in_progress'
+                    ? <PlayCircle className="size-4 shrink-0 text-emerald-500" />
+                    : <Dumbbell className="size-4 shrink-0 text-sky-500" />}
+                  <p className="text-sm font-medium text-zinc-900 dark:text-white truncate">{w.title}</p>
+                </div>
+                <span className={cn(
+                  'ml-2 shrink-0 rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                  w.status === 'in_progress'
+                    ? 'bg-emerald-100 dark:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400'
+                    : 'bg-sky-100 dark:bg-sky-900/30 text-sky-700 dark:text-sky-400',
+                )}>
+                  {w.status === 'in_progress' ? 'Resume' : 'Start'}
+                </span>
+              </Link>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* ── NUTRITION ─────────────────────────────────────────────────── */}
       <Card className="mb-3 p-4 md:p-6">

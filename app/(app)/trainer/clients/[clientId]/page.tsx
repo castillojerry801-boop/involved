@@ -11,11 +11,12 @@ import {
   FileText, Target, Lock, Unlock, ChevronRight, Send, CheckCircle2, Sparkles, MessageCircle,
 } from 'lucide-react'
 import { getCatalogSummaries } from '@/lib/trainer/involved-catalog'
+import { WorkoutCalendar, type CalendarWorkout } from '@/components/calendar/WorkoutCalendar'
 
 const CATALOG_SUMMARIES = getCatalogSummaries()
 import { cn } from '@/lib/utils'
 
-type Tab = 'overview' | 'workouts' | 'nutrition' | 'programs' | 'notes' | 'messages'
+type Tab = 'overview' | 'workouts' | 'nutrition' | 'programs' | 'notes' | 'messages' | 'schedule'
 
 interface TrainerNote { id: string; content: string; createdAt: string; isPrivate: boolean }
 interface TrainerTarget { id: string; targetType: string; targetValue: number; unit: string; effectiveDate: string }
@@ -780,6 +781,295 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
   )
 }
 
+// ─── TrainerScheduleTab ───────────────────────────────────────────────────────
+
+interface ScheduleExerciseSet {
+  setNumber: number
+  setType: string
+  targetRepsMin: number | null
+  targetRepsMax: number | null
+  targetWeightKg: string | null
+  targetDurationSeconds: number | null
+}
+
+interface ScheduleExercise {
+  id: string
+  name: string
+  targetSets: number | null
+  sets: ScheduleExerciseSet[]
+}
+
+interface ScheduleWorkout {
+  id: string
+  title: string
+  status: string
+  scheduledDate: string
+  completedAt: string | null
+  assignedById: string | null
+  exercises: ScheduleExercise[]
+}
+
+function TrainerScheduleTab({
+  clientId,
+  programs,
+}: {
+  clientId: string
+  programs: TrainerProgramBrief[] | null
+}) {
+  const today = new Date().toISOString().slice(0, 10)
+  const [year, setYear]           = useState(() => parseInt(today.slice(0, 4)))
+  const [month, setMonth]         = useState(() => parseInt(today.slice(5, 7)))
+  const [workouts, setWorkouts]   = useState<ScheduleWorkout[]>([])
+  const [loadingCal, setLoadingCal] = useState(true)
+  const [selectedDate, setSelectedDate]         = useState<string | null>(null)
+  const [selectedWorkouts, setSelectedWorkouts] = useState<ScheduleWorkout[]>([])
+
+  const [assignProgramId, setAssignProgramId] = useState('')
+  const [assignDayId, setAssignDayId]         = useState('')
+  const [assigning, setAssigning]             = useState(false)
+  const [assigned, setAssigned]               = useState(false)
+
+  const [reschedulingId, setReschedulingId]   = useState<string | null>(null)
+  const [rescheduleDate, setRescheduleDate]   = useState('')
+  const [rescheduling, setRescheduling]       = useState(false)
+
+  const loadSchedule = useCallback(async (y: number, m: number) => {
+    setLoadingCal(true)
+    const r = await fetch(`/api/trainer/clients/${clientId}/schedule?month=${y}-${String(m).padStart(2, '0')}`)
+    if (r.ok) {
+      const d = await r.json() as { workouts: ScheduleWorkout[] }
+      setWorkouts(d.workouts)
+    }
+    setLoadingCal(false)
+  }, [clientId])
+
+  useEffect(() => { void loadSchedule(year, month) }, [year, month, loadSchedule])
+
+  const prevMonth = () => {
+    if (month === 1) { setYear(y => y - 1); setMonth(12) }
+    else setMonth(m => m - 1)
+    setSelectedDate(null)
+  }
+  const nextMonth = () => {
+    if (month === 12) { setYear(y => y + 1); setMonth(1) }
+    else setMonth(m => m + 1)
+    setSelectedDate(null)
+  }
+
+  const handleDayClick = (dateStr: string, _dayWorkouts: CalendarWorkout[]) => {
+    setSelectedDate(dateStr)
+    setSelectedWorkouts(workouts.filter(w => w.scheduledDate === dateStr))
+    setReschedulingId(null)
+    if (workouts.filter(w => w.scheduledDate === dateStr).length === 0) {
+      setAssignProgramId('')
+      setAssignDayId('')
+    }
+  }
+
+  const handleAssign = async () => {
+    if (!assignProgramId || !assignDayId || !selectedDate) return
+    setAssigning(true)
+    const r = await fetch(`/api/trainer/clients/${clientId}/workouts`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ trainerProgramId: assignProgramId, dayId: assignDayId, scheduledDate: selectedDate }),
+    })
+    setAssigning(false)
+    if (r.ok) {
+      setAssigned(true)
+      setTimeout(() => {
+        setAssigned(false)
+        setAssignProgramId('')
+        setAssignDayId('')
+        void loadSchedule(year, month)
+      }, 1000)
+    }
+  }
+
+  const handleReschedule = async (workoutId: string) => {
+    if (!rescheduleDate) return
+    setRescheduling(true)
+    const r = await fetch(`/api/trainer/clients/${clientId}/workouts/${workoutId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scheduledDate: rescheduleDate }),
+    })
+    setRescheduling(false)
+    if (r.ok) {
+      setReschedulingId(null)
+      setRescheduleDate('')
+      setSelectedDate(null)
+      void loadSchedule(year, month)
+    }
+  }
+
+  const calendarWorkouts: CalendarWorkout[] = workouts.map(w => ({
+    id: w.id, title: w.title, status: w.status, scheduledDate: w.scheduledDate,
+  }))
+
+  const selectedProgram = (programs ?? []).find(p => p.id === assignProgramId)
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+        {loadingCal ? (
+          <div className="flex justify-center py-8">
+            <Loader2 className="size-5 animate-spin text-zinc-400" />
+          </div>
+        ) : (
+          <WorkoutCalendar
+            year={year}
+            month={month}
+            workouts={calendarWorkouts}
+            today={today}
+            selectedDate={selectedDate ?? undefined}
+            onPrevMonth={prevMonth}
+            onNextMonth={nextMonth}
+            onDayClick={handleDayClick}
+          />
+        )}
+      </div>
+
+      {selectedDate && (
+        <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+          <p className="text-xs font-semibold text-zinc-500 uppercase tracking-wide">
+            {new Date(selectedDate + 'T12:00:00Z').toLocaleDateString('en-US', {
+              timeZone: 'UTC', weekday: 'long', month: 'long', day: 'numeric',
+            })}
+          </p>
+
+          {selectedWorkouts.map(w => (
+            <div key={w.id} className="space-y-2">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 min-w-0">
+                  <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">{w.title}</p>
+                  <StatusBadge status={w.status} />
+                </div>
+                {w.assignedById && w.status !== 'completed' && (
+                  <button
+                    onClick={() => {
+                      setReschedulingId(reschedulingId === w.id ? null : w.id)
+                      setRescheduleDate(w.scheduledDate)
+                    }}
+                    className="shrink-0 text-xs text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300 transition-colors"
+                  >
+                    Move
+                  </button>
+                )}
+              </div>
+
+              {reschedulingId === w.id && (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="date"
+                    value={rescheduleDate}
+                    onChange={e => setRescheduleDate(e.target.value)}
+                    className="flex-1 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-1.5 text-sm text-zinc-900 dark:text-white focus:outline-none"
+                  />
+                  <button
+                    onClick={() => void handleReschedule(w.id)}
+                    disabled={!rescheduleDate || rescheduling}
+                    className="flex items-center gap-1 rounded-xl bg-emerald-600 text-white px-3 py-1.5 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 transition-colors"
+                  >
+                    {rescheduling ? <Loader2 className="size-3 animate-spin" /> : null}
+                    Confirm
+                  </button>
+                  <button
+                    onClick={() => { setReschedulingId(null); setRescheduleDate('') }}
+                    className="rounded-xl border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 text-xs text-zinc-500 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+
+              {w.exercises.length > 0 && (
+                <div className="space-y-2 pt-1">
+                  {w.exercises.map(ex => (
+                    <div key={ex.id}>
+                      <p className="text-xs font-semibold text-zinc-700 dark:text-zinc-300 mb-1">{ex.name}</p>
+                      <table className="w-full table-fixed text-left text-xs">
+                        <thead className="text-zinc-400">
+                          <tr><th className="w-8">Set</th><th>Reps</th><th>Weight</th></tr>
+                        </thead>
+                        <tbody>
+                          {ex.sets.map(s => (
+                            <tr key={s.setNumber} className="border-t dark:border-zinc-800">
+                              <td className="py-1">{s.setNumber}</td>
+                              <td className="py-1 pr-2">
+                                {s.targetDurationSeconds
+                                  ? `${s.targetDurationSeconds}s`
+                                  : s.targetRepsMin != null
+                                  ? s.targetRepsMin === s.targetRepsMax
+                                    ? `${s.targetRepsMin}`
+                                    : `${s.targetRepsMin}–${s.targetRepsMax ?? '?'}`
+                                  : '—'}
+                              </td>
+                              <td className="py-1">
+                                {s.targetWeightKg ? `${s.targetWeightKg} kg` : '—'}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+
+          {programs !== null && (
+            <div className="space-y-2 pt-1 border-t border-zinc-100 dark:border-zinc-800">
+              <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide">
+                {selectedWorkouts.length > 0 ? 'Add another workout' : 'Assign workout'}
+              </p>
+              {programs.length === 0 ? (
+                <p className="text-sm text-zinc-400">
+                  No programs yet.{' '}
+                  <Link href="/trainer/programs/new" className="text-emerald-600 hover:underline">Build one</Link>
+                </p>
+              ) : (
+                <>
+                  <select
+                    value={assignProgramId}
+                    onChange={e => { setAssignProgramId(e.target.value); setAssignDayId('') }}
+                    className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
+                  >
+                    <option value="">Select program...</option>
+                    {programs.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+                  </select>
+                  {selectedProgram && (
+                    <select
+                      value={assignDayId}
+                      onChange={e => setAssignDayId(e.target.value)}
+                      className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
+                    >
+                      <option value="">Select day...</option>
+                      {selectedProgram.days.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </select>
+                  )}
+                  <button
+                    onClick={() => void handleAssign()}
+                    disabled={!assignProgramId || !assignDayId || assigning || assigned}
+                    className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-600 text-white py-2 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40 transition-colors"
+                  >
+                    {assigned
+                      ? <><CheckCircle2 className="size-3.5" /> Assigned!</>
+                      : assigning
+                      ? <><Loader2 className="size-3.5 animate-spin" /> Assigning...</>
+                      : <><Send className="size-3.5" /> Assign to {selectedDate}</>}
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function ClientDetailPage({ params }: { params: Promise<{ clientId: string }> }) {
@@ -802,9 +1092,9 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
 
   useEffect(() => { void fetchDetail() }, [fetchDetail])
 
-  // Load trainer programs lazily when programs tab is first opened
+  // Load trainer programs lazily when programs or schedule tab is first opened
   useEffect(() => {
-    if (tab === 'programs' && trainerPrograms === null) {
+    if ((tab === 'programs' || tab === 'schedule') && trainerPrograms === null) {
       fetch('/api/trainer/programs')
         .then(r => r.json())
         .then((d: { programs: TrainerProgramBrief[] }) => setTrainerPrograms(d.programs ?? []))
@@ -883,7 +1173,7 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
 
       {/* Tabs */}
       <div className="flex overflow-x-auto border-b border-zinc-100 dark:border-zinc-800 mb-5">
-        {(['overview', 'workouts', 'nutrition', 'programs', 'notes', 'messages'] as const).map(t => (
+        {(['overview', 'workouts', 'nutrition', 'programs', 'notes', 'messages', 'schedule'] as const).map(t => (
           <button
             key={t}
             onClick={() => setTab(t)}
@@ -1108,6 +1398,11 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
             </div>
           ))}
         </div>
+      )}
+
+      {/* Schedule tab */}
+      {tab === 'schedule' && (
+        <TrainerScheduleTab clientId={clientId} programs={trainerPrograms} />
       )}
     </div>
   )
