@@ -19,7 +19,7 @@ async function upsertThread(trainerId: string, clientId: string) {
   })
 }
 
-export async function GET(_req: NextRequest) {
+export async function GET(req: NextRequest) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
@@ -27,21 +27,24 @@ export async function GET(_req: NextRequest) {
   const trainerId = await getActiveTrainerId(user.id)
   if (!trainerId) return Response.json({ error: 'No active trainer' }, { status: 404 })
 
+  const before = new URL(req.url).searchParams.get('before')
   const thread = await upsertThread(trainerId, user.id)
 
-  const messages = await prisma.trainerClientMessage.findMany({
-    where:   { threadId: thread.id },
-    orderBy: { createdAt: 'asc' },
-    take:    100,
+  // Fetch newest 100 (desc then reverse) so the latest messages are always visible.
+  // Read acknowledgement is handled separately via POST .../ack.
+  const raw = await prisma.trainerClientMessage.findMany({
+    where: {
+      threadId: thread.id,
+      ...(before ? { createdAt: { lt: new Date(before) } } : {}),
+    },
+    orderBy: { createdAt: 'desc' },
+    take:    101,
   })
 
-  // Mark all messages sent by the trainer as read now that the client has opened the thread
-  await prisma.trainerClientMessage.updateMany({
-    where: { threadId: thread.id, senderId: trainerId, readAt: null },
-    data:  { readAt: new Date() },
-  })
+  const hasMore = raw.length > 100
+  const page = raw.slice(0, 100).reverse()
 
-  return Response.json({ messages, threadId: thread.id, myId: user.id })
+  return Response.json({ messages: page, threadId: thread.id, myId: user.id, hasMore })
 }
 
 export async function POST(req: NextRequest) {

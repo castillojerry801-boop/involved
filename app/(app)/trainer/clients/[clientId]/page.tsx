@@ -1,6 +1,6 @@
 'use client'
 
-import { use, useEffect, useState, useCallback, useRef } from 'react'
+import { use, useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import {
@@ -482,32 +482,124 @@ interface TCMessage {
 }
 
 function TrainerClientChat({ clientId }: { clientId: string }) {
-  const [messages, setMessages]  = useState<TCMessage[]>([])
-  const [myId, setMyId]          = useState<string | null>(null)
-  const [input, setInput]        = useState('')
-  const [sending, setSending]    = useState(false)
-  const [loaded, setLoaded]      = useState(false)
-  const bottomRef                = useRef<HTMLDivElement>(null)
-  const inputRef                 = useRef<HTMLTextAreaElement>(null)
+  const [recentMsgs, setRecentMsgs]   = useState<TCMessage[]>([])
+  const [olderMsgs, setOlderMsgs]     = useState<TCMessage[]>([])
+  const [hasMore, setHasMore]         = useState(false)
+  const [myId, setMyId]               = useState<string | null>(null)
+  const [input, setInput]             = useState('')
+  const [sending, setSending]         = useState(false)
+  const [loaded, setLoaded]           = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
 
-  const fetchMessages = useCallback(async () => {
+  const bottomRef           = useRef<HTMLDivElement>(null)
+  const listRef             = useRef<HTMLDivElement>(null)
+  const inputRef            = useRef<HTMLTextAreaElement>(null)
+  const prevScrollHeightRef = useRef(0)
+  const shouldScrollRef     = useRef(false)
+  const hasLoadedRef        = useRef(false)
+  const allMessagesRef      = useRef<TCMessage[]>([])
+  const myIdRef             = useRef<string | null>(null)
+
+  const allMessages = useMemo(() => {
+    const recentIds = new Set(recentMsgs.map(m => m.id))
+    return [...olderMsgs.filter(m => !recentIds.has(m.id)), ...recentMsgs]
+  }, [olderMsgs, recentMsgs])
+
+  // Keep refs in sync so the stable `ack` callback always reads current values
+  allMessagesRef.current = allMessages
+  myIdRef.current = myId
+
+  const isNearBottom = useCallback(() => {
+    const list = listRef.current
+    if (!list) return true
+    return list.scrollHeight - list.scrollTop - list.clientHeight < 150
+  }, [])
+
+  const ack = useCallback(async () => {
+    const all = allMessagesRef.current
+    const me = myIdRef.current
+    if (!me || document.visibilityState === 'hidden') return
+    const unread = all.filter(m => m.senderId !== me && m.readAt === null)
+    if (unread.length === 0) return
+    const r = await fetch(`/api/trainer/clients/${clientId}/messages/ack`, {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ messageIds: unread.map(m => m.id) }),
+    })
+    if (r.ok) {
+      const readAt = new Date().toISOString()
+      const ackedIds = new Set(unread.map(m => m.id))
+      setRecentMsgs(prev => prev.map(m => ackedIds.has(m.id) ? { ...m, readAt } : m))
+      setOlderMsgs(prev => prev.map(m => ackedIds.has(m.id) ? { ...m, readAt } : m))
+    }
+  }, [clientId])
+
+  const fetchLatest = useCallback(async () => {
+    if (document.visibilityState === 'hidden') return
     const r = await fetch(`/api/trainer/clients/${clientId}/messages`)
     if (!r.ok) { setLoaded(true); return }
-    const d = await r.json() as { messages: TCMessage[]; myId: string }
-    setMessages(d.messages)
+    const d = await r.json() as { messages: TCMessage[]; myId: string; hasMore: boolean }
+    setRecentMsgs(d.messages)
+    setHasMore(d.hasMore)
     setMyId(d.myId)
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true
+      shouldScrollRef.current = true
+    }
     setLoaded(true)
   }, [clientId])
 
   useEffect(() => {
-    void fetchMessages()
-    const timer = setInterval(() => void fetchMessages(), 10_000)
-    return () => clearInterval(timer)
-  }, [fetchMessages])
+    void fetchLatest()
+    const timer = setInterval(() => void fetchLatest(), 10_000)
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchLatest()
+        if (isNearBottom()) void ack()
+      }
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', handleVisibility) }
+  }, [fetchLatest, isNearBottom, ack])
 
+  // Smart scroll: only auto-scroll when near bottom or after send; ack when at bottom
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages])
+    if (loaded) {
+      const nearBottom = isNearBottom()
+      const forced = shouldScrollRef.current
+      if (forced || nearBottom) {
+        bottomRef.current?.scrollIntoView({ behavior: forced ? 'instant' : 'smooth' })
+        shouldScrollRef.current = false
+        void ack()
+      }
+    }
+  }, [recentMsgs, loaded, isNearBottom, ack])
+
+  // Restore scroll position when older messages are prepended
+  useLayoutEffect(() => {
+    if (prevScrollHeightRef.current > 0 && listRef.current) {
+      listRef.current.scrollTop = listRef.current.scrollHeight - prevScrollHeightRef.current
+      prevScrollHeightRef.current = 0
+    }
+  }, [olderMsgs])
+
+  const handleScroll = useCallback(() => {
+    if (isNearBottom()) void ack()
+  }, [isNearBottom, ack])
+
+  const loadOlder = async () => {
+    const oldest = allMessages[0]
+    if (!oldest || loadingMore) return
+    setLoadingMore(true)
+    prevScrollHeightRef.current = listRef.current?.scrollHeight ?? 0
+    const r = await fetch(`/api/trainer/clients/${clientId}/messages?before=${encodeURIComponent(oldest.createdAt)}`)
+    if (r.ok) {
+      const d = await r.json() as { messages: TCMessage[]; myId: string; hasMore: boolean }
+      if (d.messages.length > 0) setOlderMsgs(prev => [...d.messages, ...prev])
+      setHasMore(d.hasMore)
+    }
+    setLoadingMore(false)
+  }
 
   const handleSend = async () => {
     const text = input.trim()
@@ -519,7 +611,11 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({ body: text }),
     })
-    if (r.ok) await fetchMessages()
+    if (r.ok) {
+      shouldScrollRef.current = true
+      await fetchLatest()
+      await ack()
+    }
     setSending(false)
     inputRef.current?.focus()
   }
@@ -530,28 +626,61 @@ function TrainerClientChat({ clientId }: { clientId: string }) {
     </div>
   )
 
+  const lastOutgoingIdx = allMessages.reduce(
+    (last, msg, idx) => (myId !== null && msg.senderId === myId ? idx : last),
+    -1,
+  )
+
   return (
     <div className="flex flex-col" style={{ height: 'calc(100dvh - 280px)', minHeight: '300px' }}>
-      <div className="flex-1 overflow-y-auto space-y-3 pb-2">
-        {messages.length === 0 && (
+      <div
+        ref={listRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-y-auto space-y-1 pb-2"
+      >
+        {/* Load older button */}
+        {hasMore && (
+          <div className="flex justify-center pb-3">
+            <button
+              onClick={() => void loadOlder()}
+              disabled={loadingMore}
+              className="flex items-center gap-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 px-4 py-1.5 text-xs font-medium text-zinc-500 hover:bg-zinc-200 dark:hover:bg-zinc-700 disabled:opacity-50 transition-colors"
+            >
+              {loadingMore ? <Loader2 className="size-3 animate-spin" /> : null}
+              {loadingMore ? 'Loading…' : 'Load earlier messages'}
+            </button>
+          </div>
+        )}
+
+        {allMessages.length === 0 && (
           <p className="text-center text-sm text-zinc-400 py-8">No messages yet.</p>
         )}
-        {messages.map(msg => {
+
+        {allMessages.map((msg, idx) => {
           const isMe = msg.senderId === myId
           const time = new Date(msg.createdAt).toLocaleTimeString('en-US', {
             hour: 'numeric', minute: '2-digit',
           })
           return (
-            <div key={msg.id} className={cn('flex', isMe ? 'justify-end' : 'justify-start')}>
-              <div className={cn(
-                'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',
-                isMe
-                  ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-br-sm'
-                  : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-bl-sm',
-              )}>
-                <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
-                <p className="text-[10px] mt-1 text-zinc-400">{time}</p>
+            <div key={msg.id}>
+              <div className={cn('flex', isMe ? 'justify-end' : 'justify-start')}>
+                <div className={cn(
+                  'max-w-[75%] rounded-2xl px-4 py-2.5 text-sm',
+                  isMe
+                    ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 rounded-br-sm'
+                    : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-900 dark:text-white rounded-bl-sm',
+                )}>
+                  <p className="leading-relaxed whitespace-pre-wrap break-words">{msg.body}</p>
+                  <p className="text-[10px] mt-1 text-zinc-400">{time}</p>
+                </div>
               </div>
+              {isMe && idx === lastOutgoingIdx && (
+                <p className="text-right text-[10px] text-zinc-400 mt-0.5 pr-1">
+                  {msg.readAt
+                    ? `Seen ${new Date(msg.readAt).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}`
+                    : 'Delivered'}
+                </p>
+              )}
             </div>
           )
         })}
