@@ -179,7 +179,7 @@ export async function buildVTrainingContext(userId: string): Promise<VTrainingCo
   weekEnd.setDate(weekStart.getDate() + 6)
   weekEnd.setHours(23, 59, 59, 999)
 
-  const [profile, goals, activeEquipment, preferences, prs, weeklyTarget, recentWorkouts, plannedWorkouts, activeProgram] = await Promise.all([
+  const [profile, goals, activeEquipment, preferences, prs, weeklyTarget, recentWorkouts, plannedWorkouts, rawHealthActivities, activeProgram] = await Promise.all([
     prisma.profile.findUnique({
       where: { id: userId },
       select: { fitnessLevel: true, dateOfBirth: true, weightKg: true, coachingPresence: true },
@@ -257,6 +257,18 @@ export async function buildVTrainingContext(userId: string): Promise<VTrainingCo
         programDay:   { select: { name: true, focus: true } },
       },
       orderBy: { scheduledDate: 'asc' },
+    }).catch(() => []),
+
+    // Health activities from Apple Health / Google Fit — used to enrich readiness state
+    // by counting recent resistance-type sessions the user logged outside Involved.
+    prisma.healthActivity.findMany({
+      where: {
+        userId,
+        startedAt: { gte: new Date(Date.now() - 90 * 24 * 60 * 60 * 1000) },
+      },
+      select: { activityType: true, startedAt: true },
+      orderBy: { startedAt: 'desc' },
+      take: 90,
     }).catch(() => []),
 
     prisma.program.findFirst({
@@ -436,10 +448,17 @@ export async function buildVTrainingContext(userId: string): Promise<VTrainingCo
     coachingPresence: (profile?.coachingPresence as CoachingPresence | undefined) ?? 'weekly_checkin',
   }
 
+  // Map Prisma DateTime objects to the string-date format expected by deriveReadinessState
+  const activitiesForReadiness: ActivityForReadiness[] = rawHealthActivities.map(a => ({
+    activityType: a.activityType as string,
+    date: a.startedAt.toISOString().slice(0, 10),
+  }))
+
   ctx.readinessState = deriveReadinessState(
     ctx.profile.fitnessLevel,
     ctx.recentTraining,
     ctx.personalRecords,
+    activitiesForReadiness,
   )
 
   return ctx as VTrainingContext

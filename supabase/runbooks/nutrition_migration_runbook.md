@@ -6,6 +6,50 @@ Pending migrations: `20261110010000_billing_source_rc_test` and
 
 ---
 
+## Release gates
+
+| Gate | Description | Status |
+|---|---|---|
+| Gate 1 | End-to-end auth in Vercel Preview (GET/PATCH /api/nutrition/preferences, two accounts, isolation, signed-out 401) | **PASS** — 2026-11-25 |
+| Gate 2 | RLS owner-write + template child protection, 13 sections | PASS — `b44318d` |
+| Gate 3 | Migration failure rehearsal on `involved_shadow_runbook` | PASS — `b44318d` |
+| Gate 4 | Restore rehearsal — `involved-restore-rehearsal` tkkujphqlohlfxolzzho, all 19 checks PASS | PASS — `792a86b` |
+
+### Gate 1 detail — 2026-11-25 PASS
+
+**Tested commit:** `48e9a90`  
+**Preview deployment:** `dpl_HJbMjpoqkdc2eXMh69gji6M6UAQQ`  
+**Supabase project:** `pxoynxerqcxahbjqgydr` (13 migrations applied, confirmed from build log)  
+**Test accounts:** `gate1-user-a@involved-preview.test`, `gate1-user-b@involved-preview.test`
+
+| Check | Tests | Result |
+|---|---|---|
+| Each account reads own preferences (200) | T01–T02 | PASS |
+| Each account updates own preferences (200) | T03–T04 | PASS |
+| Each reads back its own written values | T05–T08 | PASS |
+| Update A — B's values unchanged | T09–T13 | PASS |
+| Update B — A's values unchanged | T14–T18 | PASS |
+| Signed-out GET → 401 JSON | T19 | PASS |
+| Signed-out PATCH → 401 JSON | T20 | PASS |
+
+**20/20 checks passed.**
+
+#### Preview setup note — test users must have matching profiles
+
+The two Gate 1 accounts were created in the Supabase dashboard before migrations ran.  
+The `handle_new_user` trigger fired but `public.profiles` did not yet exist, so no profile row was inserted. After migrations ran, the rows had to be inserted manually:
+
+```sql
+INSERT INTO public.profiles (id, display_name, updated_at) VALUES
+  ('<user-a-uuid>', 'gate1-user-a', CURRENT_TIMESTAMP),
+  ('<user-b-uuid>', 'gate1-user-b', CURRENT_TIMESTAMP)
+ON CONFLICT (id) DO NOTHING;
+```
+
+Confirm both rows exist before running Gate 1. The trigger firing sequence was not independently verified — this note documents the observed symptom (P2003 FK violation on upsert) and the fix applied. On production, `public.profiles` exists before any user account is ever created, so this scenario cannot occur in the live deploy.
+
+---
+
 ## Pre-flight checklist
 
 Before running `prisma migrate deploy` on production:

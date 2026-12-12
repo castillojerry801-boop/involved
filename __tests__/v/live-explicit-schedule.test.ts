@@ -441,9 +441,10 @@ describe.skipIf(!LIVE)('Live E2E — production explicit-schedule request (gpt-4
     expect(daysWithWalk.length).toBe(7)
   })
 
-  it('REQ-5: Wednesday is rest or active_recovery (user said "Rest")', () => {
+  it('REQ-5: Wednesday (weekday 2) is rest or active_recovery (user said "Rest")', () => {
+    // weekday is numeric: Mon=0, Tue=1, Wed=2, Thu=3, Fri=4, Sat=5, Sun=6
     // Wednesday = "Rest" in the production message; Thursday = "Shoulders and Core" (training).
-    const wed = result.program?.days.find(d => String(d.weekday) === 'wednesday')
+    const wed = result.program?.days.find(d => Number(d.weekday) === 2)
     expect(wed).toBeDefined()
     const sessionType = String(wed!.session_type ?? '')
     const isRestDay = sessionType === 'active_recovery' || sessionType === 'rest'
@@ -451,8 +452,9 @@ describe.skipIf(!LIVE)('Live E2E — production explicit-schedule request (gpt-4
     expect(isRestDay || onlyWalking).toBe(true)
   })
 
-  it('REQ-6: Sunday is rest or active_recovery (user said "rest from lifting")', () => {
-    const sun = result.program?.days.find(d => String(d.weekday) === 'sunday')
+  it('REQ-6: Sunday (weekday 6) is rest or active_recovery (user said "Rest")', () => {
+    // weekday is numeric: Sun=6
+    const sun = result.program?.days.find(d => Number(d.weekday) === 6)
     expect(sun).toBeDefined()
     const sessionType = String(sun!.session_type ?? '')
     const isRestDay = sessionType === 'active_recovery' || sessionType === 'rest'
