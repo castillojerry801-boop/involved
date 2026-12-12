@@ -122,6 +122,12 @@ describe('Pre-checks (before transaction)', () => {
     await expect(acceptInvitation(TOKEN, CLIENT_ID)).rejects.toThrow('Invitation has expired')
   })
 
+  it('rejects accepting your own trainer invitation before opening a transaction', async () => {
+    mockFindUniqueInvitation.mockResolvedValue(makeInvitation())
+    await expect(acceptInvitation(TOKEN, TRAINER_ID)).rejects.toThrow('your own trainer invitation')
+    expect(mockTransaction).not.toHaveBeenCalled()
+  })
+
   it('rejects duplicate active relationship', async () => {
     mockFindUniqueInvitation.mockResolvedValue(makeInvitation())
     mockFindUniqueRel.mockResolvedValue({ status: 'active', revokedAt: null })

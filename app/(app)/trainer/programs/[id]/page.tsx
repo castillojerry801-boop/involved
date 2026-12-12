@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { ArrowLeft, Users, Trash2, ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import { Badge } from '@/components/ui/badge'
+import { WorkoutReuseButton } from '@/components/training/WorkoutReuseButton'
 
 interface ProgramSet {
   setNumber:      number
@@ -201,6 +202,12 @@ export default function TrainerProgramDetailPage({ params }: { params: Promise<{
                 {expanded[day.id] ? <ChevronUp className="size-4" /> : <ChevronDown className="size-4" />}
               </div>
             </button>
+
+            {!program.isArchived && day.exercises.length > 0 && (
+              <div className="px-4 py-2">
+                <WorkoutReuseButton source={{ kind: 'trainer', id, dayId: day.id }} label="Start for myself" />
+              </div>
+            )}
 
             {expanded[day.id] && (
               <div className="divide-y divide-zinc-50 dark:divide-zinc-800">

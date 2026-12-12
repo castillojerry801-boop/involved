@@ -25,6 +25,7 @@ export async function POST(req: NextRequest) {
     const status = msg === 'Invitation not found' ? 404
                  : msg === 'Invitation has expired' ? 410
                  : msg === 'Invitation is no longer valid' ? 409
+                 : msg === 'You can’t accept your own trainer invitation' ? 400
                  : 500
     return Response.json({ error: msg }, { status })
   }

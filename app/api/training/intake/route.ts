@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma'
 
 async function getActiveRelationship(clientId: string) {
   return prisma.trainerClientRelationship.findFirst({
-    where: { clientId, status: 'active', revokedAt: null },
+    where: { clientId, trainerId: { not: clientId }, status: 'active', revokedAt: null },
     select: { id: true, trainerId: true },
   })
 }

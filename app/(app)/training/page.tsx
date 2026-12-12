@@ -12,6 +12,7 @@ import { getUserEntitlement } from '@/lib/subscription/entitlements'
 import { jsToWeekday, resolveScheduledDay, upcomingSchedule } from '@/lib/training/program-scheduling'
 import { formatDuration } from '@/lib/training/format'
 import { getTrainingData } from '@/lib/training/training-data'
+import { WorkoutReuseButton } from '@/components/training/WorkoutReuseButton'
 
 export const metadata: Metadata = { title: 'Training' }
 
@@ -34,20 +35,18 @@ export default async function TrainingPage() {
     getTrainingData(user.id),
     getUserEntitlement(user.id),
     prisma.trainerClientRelationship.findFirst({
-      where:  { clientId: user.id, status: 'active', revokedAt: null },
-      select: { trainerId: true },
+      where: { clientId: user.id, trainerId: { not: user.id }, status: 'active', revokedAt: null },
+      select: {
+        trainerId: true,
+        intake: { select: { submittedAt: true } },
+        trainer: { select: { profile: { select: { displayName: true } } } },
+      },
     }).catch(() => null),
   ])
 
-  // Intake card — always visible when active trainer; style varies by submission state
-  const intakeStatus = activeTrainerRel
-    ? await prisma.trainerClientRelationship.findFirst({
-        where:  { clientId: user.id, trainerId: activeTrainerRel.trainerId, status: 'active', revokedAt: null },
-        select: { intake: { select: { submittedAt: true } } },
-      }).catch(() => null)
-    : null
-  const showIntakeCard    = !!activeTrainerRel
-  const intakeSubmitted   = !!intakeStatus?.intake?.submittedAt
+  const showIntakeCard = !!activeTrainerRel
+  const intakeSubmitted = !!activeTrainerRel?.intake?.submittedAt
+  const trainerName = activeTrainerRel?.trainer.profile.displayName ?? 'your trainer'
 
   // Unread trainer message count — only when there's an active trainer
   const trainerUnread = activeTrainerRel
@@ -109,7 +108,7 @@ export default async function TrainingPage() {
           </div>
           {/* Desktop only — buttons sit on the right */}
           <div className="hidden md:flex items-center gap-2 shrink-0">
-            <Link href="/training/log?mode=plan">
+            <Link href="/training/choose-workout?mode=plan">
               <Button size="sm" variant="secondary">
                 <Calendar className="size-4" />
                 Plan workout
@@ -131,7 +130,7 @@ export default async function TrainingPage() {
               Log workout
             </Button>
           </Link>
-          <Link href="/training/log?mode=plan" className="w-full">
+          <Link href="/training/choose-workout?mode=plan" className="w-full">
             <Button variant="secondary" className="w-full">
               <Calendar className="size-4" />
               Plan workout
@@ -152,7 +151,7 @@ export default async function TrainingPage() {
               {intakeSubmitted ? 'View or edit intake' : 'Complete your intake'}
             </p>
             <p className={`text-xs mt-0.5 ${intakeSubmitted ? 'text-zinc-400' : 'text-emerald-700 dark:text-emerald-400'}`}>
-              {intakeSubmitted ? 'Update your goals and preferences anytime.' : 'Share your goals and preferences with your trainer.'}
+              {intakeSubmitted ? 'Update your goals and preferences anytime.' : `Share your goals and preferences with ${trainerName}.`}
             </p>
           </div>
           <Link
@@ -339,22 +338,22 @@ export default async function TrainingPage() {
                 ? new Date((w.completedAt ?? w.startedAt ?? w.scheduledDate)!).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
                 : null
               return (
-                <Link key={w.id} href={`/training/history/${w.id}`}>
-                  <div className="flex items-center gap-3 rounded-xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3 hover:border-zinc-200 dark:hover:border-zinc-700 transition-colors">
+                <div key={w.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-100 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+                  <Link href={`/training/history/${w.id}`} className="flex min-w-0 flex-1 items-center gap-3">
                     <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-50 dark:bg-zinc-800">
                       <CheckCircle2 className="size-5 text-zinc-400" />
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">{w.title}</p>
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{w.title}</p>
                       <p className="text-xs text-zinc-400">
                         {w.exercises.length} exercise{w.exercises.length !== 1 ? 's' : ''}
                         {w.durationSeconds && w.durationSeconds >= 60 ? ` · ${formatDuration(w.durationSeconds)}` : ''}
                         {date ? ` · ${date}` : ''}
                       </p>
                     </div>
-                    <ChevronRight className="size-4 text-zinc-300 dark:text-zinc-600 shrink-0" />
-                  </div>
-                </Link>
+                  </Link>
+                  {w.exercises.length > 0 && <WorkoutReuseButton source={{ kind: 'recent', id: w.id }} label="Do again" />}
+                </div>
               )
             })}
           </div>

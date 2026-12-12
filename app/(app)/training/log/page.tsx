@@ -2,6 +2,7 @@
 
 import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
+import Link from 'next/link'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Search, Plus, X, Loader2, Calendar, Dumbbell, Sparkles } from 'lucide-react'
 import { ExerciseMedia } from '@/components/training/ExerciseMedia'
@@ -128,6 +129,12 @@ function LogWorkoutForm() {
         )}
       </PageHeader>
       <GenerateWorkoutModal open={showGenerateModal} onOpenChange={setShowGenerateModal} />
+      <Link
+        href={isPlanMode ? '/training/choose-workout?mode=plan' : '/training/choose-workout'}
+        className="mb-5 inline-flex rounded-xl border border-zinc-200 px-4 py-2 text-sm font-semibold dark:border-zinc-700"
+      >
+        Use an existing workout
+      </Link>
 
       {/* Workout title */}
       <div className="mb-4">
