@@ -172,9 +172,13 @@ export default function TrainerProgramsPage() {
     <div className="mx-auto max-w-4xl px-4 py-6 md:px-8 md:py-8">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 mb-5">
-        <h1 className="text-xl font-black text-zinc-900 dark:text-white">Program Library</h1>
+        <h1 className="text-lg font-black text-zinc-900 dark:text-white md:text-xl">Program Library</h1>
         <Link href="/trainer/programs/new">
-          <Button size="sm">
+          {/* Icon-only on mobile, text on md+ */}
+          <Button size="sm" className="md:hidden size-9 p-0 flex items-center justify-center" aria-label="New Program">
+            <Plus className="size-4" />
+          </Button>
+          <Button size="sm" className="hidden md:flex">
             <Plus className="size-3.5" />
             New Program
           </Button>

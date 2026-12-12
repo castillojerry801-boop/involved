@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Users, Plus, FileText, Dumbbell, Trophy, AlertTriangle, Loader2, ChevronRight, Zap } from 'lucide-react'
+import { Users, Plus, FileText, Dumbbell, Trophy, AlertTriangle, Loader2, ChevronRight, Zap, MessageCircle, CalendarCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface ClientSummary {
@@ -15,6 +15,9 @@ interface ClientSummary {
   missedThisWeek:   number
   goals:            Array<{ type: string; title: string }>
   latestPR:         { exerciseId: string; metric: string; value: number; unit: string } | null
+  unreadMessages:   number
+  pendingCheckIn:   boolean
+  nextCheckInDate:  string | null
 }
 
 function initials(name: string | null) {
@@ -83,10 +86,41 @@ function ClientCard({ client }: { client: ClientSummary }) {
           <p className="text-xs text-zinc-300 dark:text-zinc-600">No workouts yet</p>
         )}
 
+        {client.nextCheckInDate && !client.pendingCheckIn && (
+          <p className="text-xs text-zinc-400 mt-1 truncate">
+            Next check-in: {client.nextCheckInDate}
+          </p>
+        )}
+
         {client.latestPR && (
           <div className="mt-2 flex items-center gap-1 text-xs text-amber-500">
             <Trophy className="size-3" />
             <span>PR — {client.latestPR.metric} {client.latestPR.value}{client.latestPR.unit}</span>
+          </div>
+        )}
+
+        {(client.unreadMessages > 0 || client.pendingCheckIn) && (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {client.unreadMessages > 0 && (
+              <Link
+                href={`/trainer/clients/${client.clientId}?tab=messages`}
+                onClick={e => e.stopPropagation()}
+                className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-colors"
+              >
+                <MessageCircle className="size-3" />
+                {client.unreadMessages}
+              </Link>
+            )}
+            {client.pendingCheckIn && (
+              <Link
+                href={`/trainer/clients/${client.clientId}?tab=overview`}
+                onClick={e => e.stopPropagation()}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/30 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400 hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-colors"
+              >
+                <CalendarCheck className="size-3" />
+                Check-in ready
+              </Link>
+            )}
           </div>
         )}
       </div>
