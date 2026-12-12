@@ -97,6 +97,27 @@ describe('PATCH /api/trainer/clients/[clientId]/targets/[targetId]', () => {
     expect(res.status).toBe(404)
   })
 
+  it('returns 400 when value is 0', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockFindFirst.mockResolvedValue(stubTarget)
+    const res = await PATCH(makeReq({ value: 0 }), params())
+    expect(res.status).toBe(400)
+  })
+
+  it('returns 400 when value is negative', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockFindFirst.mockResolvedValue(stubTarget)
+    const res = await PATCH(makeReq({ value: -5 }), params())
+    expect(res.status).toBe(400)
+  })
+
+  it('returns 400 when value is Infinity', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockFindFirst.mockResolvedValue(stubTarget)
+    const res = await PATCH(makeReq({ value: Infinity }), params())
+    expect(res.status).toBe(400)
+  })
+
   it('returns 200 and updated target on success', async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
     mockFindFirst.mockResolvedValue(stubTarget)
@@ -124,6 +145,13 @@ describe('DELETE /api/trainer/clients/[clientId]/targets/[targetId]', () => {
   it('returns 403 when different trainer', async () => {
     mockGetUser.mockResolvedValue({ data: { user: { id: 'other-trainer' } } })
     mockAssertTrainerClientAccess.mockRejectedValue(new Error('Forbidden'))
+    const res = await DELETE(makeReq(), params())
+    expect(res.status).toBe(403)
+  })
+
+  it('returns 403 when relationship is not active (revokedAt set)', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockAssertTrainerClientAccess.mockRejectedValue(new Error('Relationship inactive'))
     const res = await DELETE(makeReq(), params())
     expect(res.status).toBe(403)
   })

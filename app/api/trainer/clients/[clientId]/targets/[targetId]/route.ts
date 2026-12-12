@@ -24,9 +24,9 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   })
   if (!existing) return Response.json({ error: 'Not found' }, { status: 404 })
 
-  const { value } = await req.json() as { value: number }
-  if (value === undefined || typeof value !== 'number') {
-    return Response.json({ error: 'value is required' }, { status: 400 })
+  const { value } = await req.json() as { value?: unknown }
+  if (typeof value !== 'number' || !isFinite(value) || value <= 0) {
+    return Response.json({ error: 'Value must be a positive number' }, { status: 400 })
   }
 
   const updated = await prisma.trainerClientTarget.update({
