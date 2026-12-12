@@ -6,10 +6,14 @@ import { prisma } from '@/lib/prisma'
 /**
  * POST /api/auth/init
  *
- * Called by OAuthDeepLinkHandler after a successful native OAuth session exchange.
- * The web callback route (app/api/auth/callback) handles profile upsert for web flows,
- * but native flows exchange the code client-side and never hit that route.
- * This endpoint fills that gap: ensures a profile row exists for the authenticated user.
+ * Defensive guard called by OAuthDeepLinkHandler after a successful native OAuth
+ * session exchange. Production has an on_auth_user_created trigger that inserts the
+ * profile row automatically, so this call is usually a no-op. It exists as a
+ * belt-and-suspenders fallback for edge cases where the trigger may not have fired
+ * (e.g. trigger disabled during maintenance, constraint race on first insert).
+ *
+ * Client callers must not block navigation on a failed response — the trigger
+ * almost certainly already created the profile.
  */
 export async function POST() {
   const supabase = await createClient()
@@ -25,13 +29,19 @@ export async function POST() {
     user.user_metadata?.display_name ??
     undefined
 
-  await prisma.profile.upsert({
-    where:  { id: user.id },
-    create: { id: user.id, displayName: name ?? null },
-    update: {},
-  }).catch(() => {
-    // Non-fatal: profile may already exist via DB trigger or prior web login
-  })
+  try {
+    await prisma.profile.upsert({
+      where:  { id: user.id },
+      create: { id: user.id, displayName: name ?? null },
+      update: {},
+    })
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    return NextResponse.json(
+      { error: 'Profile init failed', details: message },
+      { status: 500 },
+    )
+  }
 
   return NextResponse.json({ ok: true })
 }

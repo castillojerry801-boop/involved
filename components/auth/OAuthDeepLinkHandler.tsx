@@ -136,17 +136,16 @@ export function OAuthDeepLinkHandler() {
         return
       }
 
-      // Ensure a profile row exists for this user. The web callback route handles
-      // this for browser-based OAuth, but native flows exchange the code here
-      // (client-side) and never hit that server route. Without this call, a fresh
-      // Apple ID on native gets a session but no profile row, causing /today to
-      // redirect to /onboarding with no profile data (Guideline 2.1(a) root cause).
-      try {
-        await fetch('/api/auth/init', { method: 'POST' })
-      } catch {
-        // Non-fatal — profile may already exist; app will recover on next load
-        console.log('[OAuth] Profile init request failed (non-fatal)')
-      }
+      // Defensive guard: ensure a profile row exists. Production has an
+      // on_auth_user_created trigger that handles this automatically, so this call
+      // is usually a no-op. Fire-and-forget — do not block navigation on failure.
+      void fetch('/api/auth/init', { method: 'POST' }).then(res => {
+        if (!res.ok) {
+          res.text().then(body => console.error('[OAuth] auth/init failed', res.status, body)).catch(() => {})
+        }
+      }).catch(err => {
+        console.error('[OAuth] auth/init network error (non-fatal):', err)
+      })
 
       const next = params.get('next')
       const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : '/today'
