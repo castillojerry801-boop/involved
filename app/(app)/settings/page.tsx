@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { cn } from '@/lib/utils'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
+import { useBodyUnit } from '@/lib/hooks/use-body-unit'
 import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
 import { AppleHealthCard } from '@/components/settings/AppleHealthCard'
 import { ChangePasswordCard } from '@/components/settings/ChangePasswordCard'
@@ -11,7 +12,9 @@ import { DietaryPreferencesCard } from '@/components/settings/DietaryPreferences
 
 export default function SettingsPage() {
   const { unit, setUnit } = useWeightUnit()
+  const { setUnit: setBUnit } = useBodyUnit()
   const { unit: distUnit, setUnit: setDistUnit } = useDistanceUnit()
+  const isUS = unit === 'lbs'
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => { setMounted(true) }, [])
@@ -28,23 +31,23 @@ export default function SettingsPage() {
 
           <div className="flex items-center justify-between">
             <div>
-              <p className="text-sm font-semibold text-zinc-900 dark:text-white">Weight unit</p>
-              <p className="text-xs text-zinc-400 mt-0.5">Used across workouts, programs, and templates</p>
+              <p className="text-sm font-semibold text-zinc-900 dark:text-white">Units</p>
+              <p className="text-xs text-zinc-400 mt-0.5">Weight in lb/kg and body measurements in in/cm</p>
             </div>
             {mounted && (
               <div className="flex shrink-0 rounded-xl border border-zinc-200 dark:border-zinc-700 overflow-hidden text-sm font-semibold">
-                {(['lbs', 'kg'] as const).map(u => (
+                {([['U.S.', true], ['Metric', false]] as [string, boolean][]).map(([label, us]) => (
                   <button
-                    key={u}
-                    onClick={() => setUnit(u)}
+                    key={label}
+                    onClick={() => { setUnit(us ? 'lbs' : 'kg'); setBUnit(us ? 'in' : 'cm') }}
                     className={cn(
-                      'w-14 py-2 text-center uppercase transition-colors',
-                      unit === u
+                      'w-16 py-2 text-center transition-colors',
+                      isUS === us
                         ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
                         : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300'
                     )}
                   >
-                    {u}
+                    {label}
                   </button>
                 ))}
               </div>
