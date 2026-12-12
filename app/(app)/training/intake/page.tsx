@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, ChevronRight, ChevronLeft, Loader2, CheckCircle2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import { useBodyUnit } from '@/lib/hooks/use-body-unit'
+import { resolveFieldForSave, lbToKg, inToCm, kgToLb, cmToIn } from '@/lib/units'
 
 const GOAL_OPTIONS = ['Build muscle', 'Lose fat', 'Improve endurance', 'Increase strength', 'Better mobility', 'General fitness']
 const EXPERIENCE_OPTIONS = [
@@ -25,10 +26,18 @@ interface IntakeState {
   equipment:          string[]
   availableDays:      number[]
   movementsToAvoid:   string
-  // These hold values in the user's display unit (lb or kg, in or cm)
   startingWeight:     string
   measurements:       { chest: string; waist: string; hips: string }
 }
+
+interface OriginalKgCm {
+  weight: number | null
+  chest:  number | null
+  waist:  number | null
+  hips:   number | null
+}
+
+type MeasurementField = 'chest' | 'waist' | 'hips'
 
 const EMPTY: IntakeState = {
   intro: '', goals: [], trainingExperience: '', equipment: [],
@@ -49,8 +58,8 @@ type ApiIntake = Partial<{
 
 export default function IntakePage() {
   const router = useRouter()
-  const { unit: wUnit, toDisplay: wToDisplay, fromInput: wFromInput } = useWeightUnit()
-  const { unit: bUnit, toDisplay: bToDisplay, fromInput: bFromInput } = useBodyUnit()
+  const { unit: wUnit, setUnit: setWUnit, toDisplay: wToDisplay, fromInput: wFromInput } = useWeightUnit()
+  const { unit: bUnit, setUnit: setBUnit, toDisplay: bToDisplay, fromInput: bFromInput } = useBodyUnit()
 
   const [form, setForm]               = useState<IntakeState>(EMPTY)
   const [screen, setScreen]           = useState<'edit' | 'review'>('edit')
@@ -58,6 +67,28 @@ export default function IntakePage() {
   const [loading, setLoading]         = useState(true)
   const [submitting, setSubmitting]   = useState(false)
   const [submitted, setSubmitted]     = useState(false)
+  const [saveError, setSaveError]     = useState<string | null>(null)
+  const [dirtyFields, setDirtyFields] = useState<Set<string>>(new Set())
+
+  // Original SI values from API — never mutated after load
+  const originalKgCm = useRef<OriginalKgCm>({ weight: null, chest: null, waist: null, hips: null })
+
+  // Unit system derived from weight unit (both hooks stay in sync)
+  const isUS = wUnit === 'lbs'
+
+  const setUnitSystem = useCallback((us: boolean) => {
+    setWUnit(us ? 'lbs' : 'kg')
+    setBUnit(us ? 'in' : 'cm')
+  }, [setWUnit, setBUnit])
+
+  // Re-derive display values from current working kg/cm values when unit switches.
+  // For dirty fields we convert from the working kg/cm (which we always keep updated).
+  // workingKgCm tracks the SI value for dirty fields.
+  const workingKgCm = useRef<OriginalKgCm>({ weight: null, chest: null, waist: null, hips: null })
+
+  const markDirty = (field: string) => {
+    setDirtyFields(prev => new Set([...prev, field]))
+  }
 
   useEffect(() => {
     fetch('/api/training/intake')
@@ -66,6 +97,13 @@ export default function IntakePage() {
         setTrainerName(d.trainerName)
         if (d.intake) {
           const weightKg = d.intake.startingWeightKg != null ? Number(d.intake.startingWeightKg) : null
+          const chestCm  = d.intake.measurements?.['chest']  ?? null
+          const waistCm  = d.intake.measurements?.['waist']  ?? null
+          const hipsCm   = d.intake.measurements?.['hips']   ?? null
+
+          originalKgCm.current = { weight: weightKg, chest: chestCm, waist: waistCm, hips: hipsCm }
+          workingKgCm.current  = { ...originalKgCm.current }
+
           setForm({
             intro:              d.intake.intro ?? '',
             goals:              d.intake.goals ?? [],
@@ -75,9 +113,9 @@ export default function IntakePage() {
             movementsToAvoid:   d.intake.movementsToAvoid ?? '',
             startingWeight:     weightKg != null ? wToDisplay(weightKg) : '',
             measurements: {
-              chest: d.intake.measurements?.['chest'] != null ? bToDisplay(d.intake.measurements['chest']) : '',
-              waist: d.intake.measurements?.['waist'] != null ? bToDisplay(d.intake.measurements['waist']) : '',
-              hips:  d.intake.measurements?.['hips']  != null ? bToDisplay(d.intake.measurements['hips'])  : '',
+              chest: chestCm != null ? bToDisplay(chestCm) : '',
+              waist: waistCm != null ? bToDisplay(waistCm) : '',
+              hips:  hipsCm  != null ? bToDisplay(hipsCm)  : '',
             },
           })
         }
@@ -85,7 +123,33 @@ export default function IntakePage() {
       .finally(() => setLoading(false))
   }, [wToDisplay, bToDisplay])
 
+  // When unit system changes, re-display all measurement fields from working SI values
+  const prevIsUS = useRef(isUS)
+  useEffect(() => {
+    if (prevIsUS.current === isUS) return
+    prevIsUS.current = isUS
+
+    setForm(prev => ({
+      ...prev,
+      startingWeight: workingKgCm.current.weight != null
+        ? (isUS ? String(kgToLb(workingKgCm.current.weight)) : String(workingKgCm.current.weight))
+        : '',
+      measurements: {
+        chest: workingKgCm.current.chest != null
+          ? (isUS ? String(cmToIn(workingKgCm.current.chest)) : String(workingKgCm.current.chest))
+          : '',
+        waist: workingKgCm.current.waist != null
+          ? (isUS ? String(cmToIn(workingKgCm.current.waist)) : String(workingKgCm.current.waist))
+          : '',
+        hips: workingKgCm.current.hips != null
+          ? (isUS ? String(cmToIn(workingKgCm.current.hips)) : String(workingKgCm.current.hips))
+          : '',
+      },
+    }))
+  }, [isUS])
+
   const toggle = (key: 'goals' | 'equipment', val: string) => {
+    setSaveError(null)
     setForm(prev => ({
       ...prev,
       [key]: prev[key].includes(val) ? prev[key].filter(v => v !== val) : [...prev[key], val],
@@ -101,19 +165,65 @@ export default function IntakePage() {
     }))
   }
 
+  const handleWeightChange = (val: string) => {
+    setSaveError(null)
+    markDirty('weight')
+    // Keep workingKgCm in sync
+    const kg = wFromInput(val)
+    workingKgCm.current.weight = kg ?? null
+    setForm(p => ({ ...p, startingWeight: val }))
+  }
+
+  const handleMeasurementChange = (field: MeasurementField, val: string) => {
+    setSaveError(null)
+    markDirty(field)
+    const cm = bFromInput(val)
+    workingKgCm.current[field] = cm ?? null
+    setForm(p => ({ ...p, measurements: { ...p.measurements, [field]: val } }))
+  }
+
   const handleSubmit = async () => {
     setSubmitting(true)
-    // Convert display-unit values back to SI for storage
-    const weightKg = wFromInput(form.startingWeight)
+    setSaveError(null)
+
+    const weightConvertFn = isUS ? lbToKg : (v: number) => v
+    const lengthConvertFn = isUS ? inToCm : (v: number) => v
+
+    const weightKg = resolveFieldForSave({
+      original:     originalKgCm.current.weight,
+      displayValue: form.startingWeight,
+      isDirty:      dirtyFields.has('weight'),
+      unitSystem:   isUS ? 'us' : 'metric',
+      convertFn:    weightConvertFn,
+    })
+    const chestCm = resolveFieldForSave({
+      original:     originalKgCm.current.chest,
+      displayValue: form.measurements.chest,
+      isDirty:      dirtyFields.has('chest'),
+      unitSystem:   isUS ? 'us' : 'metric',
+      convertFn:    lengthConvertFn,
+    })
+    const waistCm = resolveFieldForSave({
+      original:     originalKgCm.current.waist,
+      displayValue: form.measurements.waist,
+      isDirty:      dirtyFields.has('waist'),
+      unitSystem:   isUS ? 'us' : 'metric',
+      convertFn:    lengthConvertFn,
+    })
+    const hipsCm = resolveFieldForSave({
+      original:     originalKgCm.current.hips,
+      displayValue: form.measurements.hips,
+      isDirty:      dirtyFields.has('hips'),
+      unitSystem:   isUS ? 'us' : 'metric',
+      convertFn:    lengthConvertFn,
+    })
+
     const measurements: Record<string, number> = {}
-    const chestCm = bFromInput(form.measurements.chest)
-    const waistCm = bFromInput(form.measurements.waist)
-    const hipsCm  = bFromInput(form.measurements.hips)
     if (chestCm != null) measurements['chest'] = chestCm
     if (waistCm != null) measurements['waist'] = waistCm
     if (hipsCm  != null) measurements['hips']  = hipsCm
 
-    await fetch('/api/training/intake', {
+    const response = await fetch('/api/training/intake', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -128,7 +238,12 @@ export default function IntakePage() {
         submit:             true,
       }),
     })
+
     setSubmitting(false)
+    if (!response.ok) {
+      setSaveError('Failed to save. Please try again.')
+      return
+    }
     setSubmitted(true)
     setTimeout(() => router.push('/training'), 1500)
   }
@@ -147,9 +262,9 @@ export default function IntakePage() {
     </div>
   )
 
-  const weightLabel   = `Weight (${wUnit})`
+  const weightLabel       = `Weight (${wUnit})`
   const weightPlaceholder = wUnit === 'lbs' ? 'e.g. 180' : 'e.g. 82'
-  const lengthLabel   = bUnit === 'in' ? 'in' : 'cm'
+  const lengthLabel       = bUnit === 'in' ? 'in' : 'cm'
 
   if (screen === 'review') {
     const expLabel = EXPERIENCE_OPTIONS.find(e => e.value === form.trainingExperience)?.label
@@ -160,7 +275,7 @@ export default function IntakePage() {
       <div className="mx-auto max-w-2xl px-4 py-6 md:px-8 pb-32">
         <div className="flex items-center gap-3 mb-6">
           <button
-            onClick={() => setScreen('edit')}
+            onClick={() => { setScreen('edit'); setSaveError(null) }}
             className="flex size-8 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800"
           >
             <ChevronLeft className="size-4 text-zinc-600 dark:text-zinc-400" />
@@ -194,21 +309,26 @@ export default function IntakePage() {
           ))}
         </div>
 
-        <div className="fixed bottom-0 left-0 right-0 md:left-64 bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 px-4 py-4 flex gap-3">
-          <button
-            onClick={() => setScreen('edit')}
-            className="flex-1 rounded-xl border border-zinc-200 dark:border-zinc-700 py-3 text-sm font-semibold text-zinc-600 dark:text-zinc-400"
-          >
-            Edit
-          </button>
-          <button
-            onClick={() => void handleSubmit()}
-            disabled={submitting}
-            className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white py-3 text-sm font-bold hover:bg-emerald-700 disabled:opacity-40"
-          >
-            {submitting && <Loader2 className="size-4 animate-spin" />}
-            Submit to trainer
-          </button>
+        <div className="fixed bottom-0 left-0 right-0 md:left-64 bg-white dark:bg-zinc-950 border-t border-zinc-200 dark:border-zinc-800 px-4 py-4 flex flex-col gap-2">
+          {saveError && (
+            <p className="text-xs text-red-500 text-center">{saveError}</p>
+          )}
+          <div className="flex gap-3">
+            <button
+              onClick={() => { setScreen('edit'); setSaveError(null) }}
+              className="flex-1 rounded-xl border border-zinc-200 dark:border-zinc-700 py-3 text-sm font-semibold text-zinc-600 dark:text-zinc-400"
+            >
+              Edit
+            </button>
+            <button
+              onClick={() => void handleSubmit()}
+              disabled={submitting}
+              className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-emerald-600 text-white py-3 text-sm font-bold hover:bg-emerald-700 disabled:opacity-40"
+            >
+              {submitting && <Loader2 className="size-4 animate-spin" />}
+              Submit to trainer
+            </button>
+          </div>
         </div>
       </div>
     )
@@ -216,16 +336,39 @@ export default function IntakePage() {
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-6 md:px-8 pb-32">
-      <div className="flex items-center gap-3 mb-6">
-        <Link
-          href="/training"
-          className="flex size-8 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors"
-        >
-          <ArrowLeft className="size-4 text-zinc-600 dark:text-zinc-400" />
-        </Link>
-        <div>
-          <h1 className="text-lg font-bold text-zinc-900 dark:text-white">Training intake</h1>
-          <p className="text-xs text-zinc-400">Help your trainer understand your background and goals</p>
+      <div className="flex items-center justify-between gap-3 mb-6">
+        <div className="flex items-center gap-3 min-w-0">
+          <Link
+            href="/training"
+            className="flex size-8 items-center justify-center rounded-full bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 transition-colors shrink-0"
+          >
+            <ArrowLeft className="size-4 text-zinc-600 dark:text-zinc-400" />
+          </Link>
+          <div className="min-w-0">
+            <h1 className="text-lg font-bold text-zinc-900 dark:text-white">Training intake</h1>
+            <p className="text-xs text-zinc-400">Help your trainer understand your background and goals</p>
+          </div>
+        </div>
+
+        {/* Unit toggle */}
+        <div className="flex shrink-0 items-center gap-1.5">
+          <span className="text-xs text-zinc-400">Units:</span>
+          <div className="flex rounded-lg border border-zinc-200 dark:border-zinc-700 overflow-hidden text-xs font-semibold">
+            {([['U.S.', true], ['Metric', false]] as [string, boolean][]).map(([label, us]) => (
+              <button
+                key={label}
+                onClick={() => setUnitSystem(us)}
+                className={cn(
+                  'px-2.5 py-1.5 transition-colors',
+                  isUS === us
+                    ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
+                    : 'text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-300',
+                )}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
@@ -234,7 +377,7 @@ export default function IntakePage() {
           <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wide mb-2">About you</label>
           <textarea
             value={form.intro}
-            onChange={e => setForm(p => ({ ...p, intro: e.target.value }))}
+            onChange={e => { setSaveError(null); setForm(p => ({ ...p, intro: e.target.value })) }}
             placeholder="A brief intro for your trainer — lifestyle, job, typical schedule…"
             rows={3}
             className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2.5 text-sm text-zinc-900 dark:text-white focus:outline-none resize-none"
@@ -325,7 +468,7 @@ export default function IntakePage() {
           <label className="block text-xs font-semibold text-zinc-500 uppercase tracking-wide mb-2">Movements to avoid</label>
           <textarea
             value={form.movementsToAvoid}
-            onChange={e => setForm(p => ({ ...p, movementsToAvoid: e.target.value }))}
+            onChange={e => { setSaveError(null); setForm(p => ({ ...p, movementsToAvoid: e.target.value })) }}
             placeholder="Injuries, discomfort, or movements you'd rather skip…"
             rows={2}
             className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2.5 text-sm text-zinc-900 dark:text-white focus:outline-none resize-none"
@@ -338,7 +481,7 @@ export default function IntakePage() {
             <span className="font-normal text-zinc-400">(optional)</span>
           </p>
           <p className="text-xs text-zinc-400 mb-3">
-            {wUnit === 'lbs' ? 'Weight in lb, body measurements in in' : 'Weight in kg, body measurements in cm'}
+            {isUS ? 'Weight in lb, body measurements in in' : 'Weight in kg, body measurements in cm'}
           </p>
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -347,7 +490,7 @@ export default function IntakePage() {
                 type="number"
                 placeholder={weightPlaceholder}
                 value={form.startingWeight}
-                onChange={e => setForm(p => ({ ...p, startingWeight: e.target.value }))}
+                onChange={e => handleWeightChange(e.target.value)}
                 className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
               />
             </div>
@@ -358,7 +501,7 @@ export default function IntakePage() {
                   type="number"
                   placeholder={lengthLabel}
                   value={form.measurements[m]}
-                  onChange={e => setForm(p => ({ ...p, measurements: { ...p.measurements, [m]: e.target.value } }))}
+                  onChange={e => handleMeasurementChange(m, e.target.value)}
                   className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
                 />
               </div>

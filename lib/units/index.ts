@@ -36,3 +36,23 @@ export function displayHeight(cm: number, system: UnitSystem): string {
 export function resolveUnitSystem(pref: string | null | undefined): UnitSystem {
   return pref === 'metric' ? 'metric' : 'us'
 }
+
+// Identity-safe save helper: returns the original SI value for untouched fields,
+// converts only fields the user actually changed.
+export function resolveFieldForSave({
+  original,
+  displayValue,
+  isDirty,
+  convertFn,
+}: {
+  original:     number | null
+  displayValue: string
+  isDirty:      boolean
+  unitSystem:   UnitSystem  // kept in signature for test clarity; convert logic is in convertFn
+  convertFn:    (v: number) => number
+}): number | null {
+  if (!isDirty) return original
+  const n = parseFloat(displayValue)
+  if (isNaN(n) || n <= 0) return null
+  return convertFn(n)
+}

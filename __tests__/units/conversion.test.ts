@@ -4,6 +4,8 @@ import {
   cmToIn, inToCm,
   cmToFtIn, ftInToCm,
   resolveUnitSystem,
+  resolveFieldForSave,
+  displayWeight,
 } from '@/lib/units'
 
 describe('resolveUnitSystem', () => {
@@ -53,5 +55,37 @@ describe('height conversions', () => {
   })
   it('ftInToCm: 5ft 11in ≈ 180.3 cm', () => {
     expect(Math.abs(ftInToCm(5, 11) - 180.3)).toBeLessThan(0.5)
+  })
+})
+
+describe('resolveFieldForSave — identity safety', () => {
+  it('US mode: untouched field returns original kg/cm unchanged', () => {
+    const result = resolveFieldForSave({ original: 101.6, displayValue: '40', isDirty: false, unitSystem: 'us', convertFn: inToCm })
+    expect(result).toBeCloseTo(101.6, 1)
+  })
+  it('Metric mode: untouched field returns original kg/cm unchanged', () => {
+    const result = resolveFieldForSave({ original: 101.6, displayValue: '101.6', isDirty: false, unitSystem: 'metric', convertFn: (x: number) => x })
+    expect(result).toBeCloseTo(101.6, 1)
+  })
+  it('dirty field IS converted from display unit', () => {
+    const result = resolveFieldForSave({ original: 101.6, displayValue: '42', isDirty: true, unitSystem: 'us', convertFn: inToCm })
+    expect(result).toBeCloseTo(106.68, 0)
+  })
+  it('null original + not dirty → returns null', () => {
+    const result = resolveFieldForSave({ original: null, displayValue: '', isDirty: false, unitSystem: 'us', convertFn: inToCm })
+    expect(result).toBeNull()
+  })
+})
+
+describe('displayWeight', () => {
+  it('US mode: 99.79 kg displays as "220 lb" string', () => {
+    const result = displayWeight(99.79, 'us')
+    expect(result).toContain('220')
+    expect(result).toContain('lb')
+  })
+  it('metric mode: 99.79 kg displays as "99.8 kg" string', () => {
+    const result = displayWeight(99.79, 'metric')
+    expect(result).toContain('99.79')
+    expect(result).toContain('kg')
   })
 })
