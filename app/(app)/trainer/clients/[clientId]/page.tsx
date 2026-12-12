@@ -1146,6 +1146,15 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   const [tLogHips, setTLogHips] = useState('')
   const [tLogSaving, setTLogSaving] = useState(false)
   const [tLogError, setTLogError] = useState<string | null>(null)
+  // Check-in state
+  const [ciSchedule, setCiSchedule] = useState<{ id?: string; cadence: string; nextDueDate: string; pausedAt: string | null } | null | 'loading'>('loading')
+  const [ciCheckIns, setCiCheckIns] = useState<Array<{ id: string; dueDate: string; status: string; wentWell: string | null; gotInTheWay: string | null; wantsHelpWith: string | null; submittedAt: string | null; reviewedAt: string | null }>>([])
+  const [ciSetupOpen, setCiSetupOpen] = useState(false)
+  const [ciFirstDate, setCiFirstDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [ciCadence, setCiCadence] = useState<'weekly' | 'biweekly' | 'monthly' | 'one_time'>('biweekly')
+  const [ciSaving, setCiSaving] = useState(false)
+  const [ciMarkingId, setCiMarkingId] = useState<string | null>(null)
+
   const [editingTargetId, setEditingTargetId] = useState<string | null>(null)
   const [editingTargetValue, setEditingTargetValue] = useState('')
   const [savingTargetId, setSavingTargetId] = useState<string | null>(null)
@@ -1175,6 +1184,14 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
         else setMData(d)
       })
       .catch(() => setMData(null))
+    // load check-in schedule + history
+    Promise.all([
+      fetch(`/api/trainer/clients/${clientId}/checkins/schedule`).then(r => r.json()),
+      fetch(`/api/trainer/clients/${clientId}/checkins`).then(r => r.json()),
+    ]).then(([sched, ci]) => {
+      setCiSchedule((sched as { schedule: typeof ciSchedule }).schedule ?? null)
+      setCiCheckIns((ci as { checkIns: typeof ciCheckIns }).checkIns ?? [])
+    }).catch(() => setCiSchedule(null))
   }, [clientId, tab])
 
   // Load trainer programs lazily when programs or schedule tab is first opened
@@ -1190,6 +1207,53 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   const handleRemove = async () => {
     const r = await fetch(`/api/trainer/clients/${clientId}/remove`, { method: 'POST' })
     if (r.ok) router.push('/trainer')
+  }
+
+  const [ciError, setCiError] = useState('')
+  const refreshCheckIns = async () => {
+    const endpoint = `/api/trainer/clients/${clientId}/checkins`
+    const [schedule, history] = await Promise.all([fetch(endpoint + '/schedule'), fetch(endpoint)])
+    if (!schedule.ok || !history.ok) throw new Error('Could not refresh check-ins.')
+    setCiSchedule((await schedule.json()).schedule)
+    setCiCheckIns((await history.json()).checkIns)
+  }
+  const handleCiSetup = async (action: 'create' | 'move' | 'pause') => {
+    setCiSaving(true)
+    setCiError('')
+    try {
+      const body = action === 'create' ? { firstDueDate: ciFirstDate, cadence: ciCadence }
+        : action === 'move' ? { nextDueDate: ciFirstDate }
+        : { paused: typeof ciSchedule === 'object' && ciSchedule?.pausedAt === null }
+      const response = await fetch(`/api/trainer/clients/${clientId}/checkins/schedule`, {
+        method: action === 'create' ? 'POST' : 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) throw new Error((await response.json()).error ?? 'Could not save check-in schedule.')
+      await refreshCheckIns()
+      setCiSetupOpen(false)
+    } catch (error) {
+      setCiError(error instanceof Error ? error.message : 'Could not save check-in schedule.')
+    } finally {
+      setCiSaving(false)
+    }
+  }
+
+  const handleCiMarkReviewed = async (checkInId: string) => {
+    setCiMarkingId(checkInId)
+    setCiError('')
+    try {
+      const response = await fetch(`/api/trainer/clients/${clientId}/checkins/${checkInId}`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reviewed: true }),
+      })
+      if (!response.ok) throw new Error('Could not mark check-in reviewed.')
+      await refreshCheckIns()
+    } catch (error) {
+      setCiError(error instanceof Error ? error.message : 'Could not review check-in.')
+    } finally {
+      setCiMarkingId(null)
+    }
   }
 
   const handleTrainerLogSubmit = async () => {
@@ -1441,6 +1505,63 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
               </div>
             )}
           </div>
+
+          <section className="space-y-3 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold">Check-ins</h2>
+              {ciSchedule === null && (
+                <button className="text-sm text-emerald-500" onClick={() => setCiSetupOpen(true)}>Schedule check-in</button>
+              )}
+            </div>
+            {ciSchedule === 'loading' && <p role="status" className="text-sm">Loading check-ins…</p>}
+            {ciSchedule && ciSchedule !== 'loading' && (
+              <div className="flex flex-wrap items-center gap-3 text-sm">
+                <span>{ciSchedule.pausedAt ? 'Paused' : ciCheckIns.find(c => c.status === 'scheduled')?.dueDate.slice(0, 10) ?? 'No upcoming check-in'}</span>
+                <button className="text-emerald-500" onClick={() => {
+                  setCiFirstDate(ciSchedule.nextDueDate.slice(0, 10))
+                  setCiSetupOpen(true)
+                }}>Set next date</button>
+                <button className="text-emerald-500" disabled={ciSaving} onClick={() => void handleCiSetup('pause')}>
+                  {ciSchedule.pausedAt ? 'Resume' : 'Pause'}
+                </button>
+              </div>
+            )}
+            {ciSetupOpen && (
+              <div className="flex flex-wrap items-end gap-2 text-sm">
+                <label className="grid gap-1">
+                  Due date
+                  <input className="rounded border border-zinc-400 bg-transparent px-2 py-1"
+                    type="date" value={ciFirstDate} onChange={e => setCiFirstDate(e.target.value)} />
+                </label>
+                {!ciSchedule && (
+                  <label className="grid gap-1">
+                    Frequency
+                    <select className="rounded border border-zinc-400 bg-white px-2 py-1 dark:bg-zinc-900"
+                      value={ciCadence} onChange={e => setCiCadence(e.target.value as typeof ciCadence)}>
+                      <option value="weekly">Weekly</option>
+                      <option value="biweekly">Every two weeks</option>
+                      <option value="monthly">Monthly</option>
+                      <option value="one_time">One time</option>
+                    </select>
+                  </label>
+                )}
+                <button className="rounded bg-emerald-700 px-3 py-1 text-white" disabled={ciSaving || !ciFirstDate}
+                  onClick={() => void handleCiSetup(ciSchedule ? 'move' : 'create')}>Save date</button>
+                <button onClick={() => setCiSetupOpen(false)}>Cancel</button>
+              </div>
+            )}
+            {ciCheckIns.filter(c => c.status === 'submitted' || c.status === 'reviewed').map(checkIn => (
+              <div key={checkIn.id} className="space-y-2 rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800">
+                <p className="font-medium">{checkIn.dueDate.slice(0, 10)} · {checkIn.status === 'reviewed' ? 'Reviewed' : 'Submitted'}</p>
+                {checkIn.wentWell && <p><strong>Went well:</strong> {checkIn.wentWell}</p>}
+                {checkIn.gotInTheWay && <p><strong>Got in the way:</strong> {checkIn.gotInTheWay}</p>}
+                {checkIn.wantsHelpWith && <p><strong>Wants help with:</strong> {checkIn.wantsHelpWith}</p>}
+                {checkIn.status === 'submitted' && <button className="text-emerald-500" disabled={!!ciMarkingId}
+                  onClick={() => void handleCiMarkReviewed(checkIn.id)}>Mark reviewed</button>}
+              </div>
+            ))}
+            {ciError && <p role="alert" className="text-sm text-red-500">{ciError}</p>}
+          </section>
 
           {/* Measurements */}
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">

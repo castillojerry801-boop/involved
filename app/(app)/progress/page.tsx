@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from 'react'
 import Link from 'next/link'
-import { Dumbbell, TrendingUp, Scale, Trophy, Loader2, Flame, Target, BarChart3, ChevronDown, ChevronUp, Plus } from 'lucide-react'
+import { Dumbbell, TrendingUp, Scale, Trophy, Loader2, Flame, Target, BarChart3, ChevronDown, ChevronUp, Plus, ClipboardList } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
@@ -50,6 +50,22 @@ interface MeasurementData {
   baseline:     MeasurementBaseline | null
   trainerName:  string | null
   sharingState: { measurementSharing: boolean; trainerCanLog: boolean }
+}
+
+interface CheckIn {
+  id:            string
+  dueDate:       string
+  status:        'scheduled' | 'submitted' | 'reviewed' | 'paused' | 'skipped'
+  wentWell:      string | null
+  gotInTheWay:   string | null
+  wantsHelpWith: string | null
+  submittedAt:   string | null
+}
+
+interface CheckInData {
+  schedule: { cadence: string; nextDueDate: string; pausedAt: string | null } | null
+  upcoming: CheckIn | null
+  past:     CheckIn[]
 }
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -219,6 +235,14 @@ export default function ProgressPage() {
   const [logSaving, setLogSaving] = useState(false)
   const [logError, setLogError] = useState<string | null>(null)
 
+  // Check-in state
+  const [ciData, setCiData] = useState<CheckInData | null>(null)
+  const [ciWentWell, setCiWentWell] = useState('')
+  const [ciGotInWay, setCiGotInWay] = useState('')
+  const [ciWantsHelp, setCiWantsHelp] = useState('')
+  const [ciSaving, setCiSaving] = useState(false)
+  const [ciError, setCiError] = useState('')
+
   const fetchMeasurements = useCallback(() => {
     setMLoading(true)
     fetch('/api/training/measurements')
@@ -241,6 +265,13 @@ export default function ProgressPage() {
 
   useEffect(() => { fetchMeasurements() }, [fetchMeasurements])
 
+  useEffect(() => {
+    fetch('/api/training/checkins')
+      .then(r => r.json() as Promise<CheckInData>)
+      .then(d => setCiData(d))
+      .catch(() => {})
+  }, [])
+
   const handleLogSubmit = async () => {
     const weightKg = logWeight ? (unit === 'lbs' ? Number(logWeight) / 2.20462 : Number(logWeight)) : undefined
     const chestCm  = logChest  ? bFromInput(logChest)  : undefined
@@ -257,6 +288,33 @@ export default function ProgressPage() {
     if (!r.ok) { setLogError('Failed to save. Try again.'); return }
     setLogWeight(''); setLogChest(''); setLogWaist(''); setLogHips(''); setLogOpen(false)
     fetchMeasurements()
+  }
+
+  const handleCheckInSubmit = async () => {
+    if (!ciData?.upcoming || ciData.upcoming.status !== 'scheduled') return
+    setCiSaving(true)
+    setCiError('')
+    try {
+      const response = await fetch('/api/training/checkins', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          checkInId: ciData.upcoming.id,
+          wentWell: ciWentWell,
+          gotInTheWay: ciGotInWay,
+          wantsHelpWith: ciWantsHelp,
+        }),
+      })
+      if (!response.ok) {
+        setCiError(response.status === 409 ? 'This check-in changed. Reload Progress and try again.' : 'Could not submit. Try again.')
+        return
+      }
+      setCiData(prev => prev?.upcoming ? { ...prev, upcoming: { ...prev.upcoming, status: 'submitted' } } : prev)
+    } catch {
+      setCiError('Could not submit. Try again.')
+    } finally {
+      setCiSaving(false)
+    }
   }
 
   const handleSharingToggle = async (field: 'measurementSharing' | 'trainerCanLog', val: boolean) => {
@@ -388,8 +446,60 @@ export default function ProgressPage() {
         )}
       </div>
 
-      {/* Measurements */}
-      <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+      {/* Check-in card */}
+      {ciData?.upcoming && (ciData.upcoming.status === 'scheduled' || ciData.upcoming.status === 'submitted') && (
+        <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/40 bg-emerald-50 dark:bg-emerald-900/10 p-4">
+          <div className="flex items-center gap-2 mb-3">
+            <ClipboardList className="size-4 text-emerald-600 dark:text-emerald-400" />
+            <p className="text-sm font-bold text-emerald-800 dark:text-emerald-300">
+              Check-in due {new Date(ciData.upcoming.dueDate.slice(0, 10) + 'T00:00:00Z').toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })}
+            </p>
+          </div>
+
+          {ciData.upcoming.status === 'submitted' ? (
+            <p className="text-sm text-emerald-700 dark:text-emerald-400">Check-in submitted — waiting for your trainer to review.</p>
+
+          ) : (
+            <div className="space-y-3">
+              {[
+                { label: 'What went well?',              val: ciWentWell,  set: setCiWentWell },
+                { label: 'What got in the way?',         val: ciGotInWay,  set: setCiGotInWay },
+                { label: 'What do you want help with?',  val: ciWantsHelp, set: setCiWantsHelp },
+              ].map(({ label, val, set }) => (
+                <div key={label}>
+                  <label className="text-xs font-medium text-emerald-700 dark:text-emerald-400 block mb-1">{label}</label>
+                  <textarea
+                    value={val}
+                    onChange={e => set(e.target.value)}
+                    rows={2}
+                    placeholder="Optional…"
+                    className="w-full rounded-xl border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-zinc-900 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none resize-none"
+                  />
+                </div>
+              ))}
+              <div className="flex items-center justify-between">
+                <button
+                  onClick={() => { setMExpanded(true); setLogOpen(true); document.getElementById('measurements')?.scrollIntoView() }}
+                  className="text-xs text-emerald-600 dark:text-emerald-400 font-medium hover:opacity-70"
+                >
+                  + Log a measurement ↓
+                </button>
+                <button
+                  onClick={() => void handleCheckInSubmit()}
+                  disabled={ciSaving}
+                  className="flex items-center gap-1.5 rounded-xl bg-emerald-600 text-white px-4 py-2 text-sm font-bold hover:bg-emerald-700 disabled:opacity-40"
+                >
+                  {ciSaving && <Loader2 className="size-3.5 animate-spin" />}
+                  Submit check-in
+                </button>
+              </div>
+              {ciError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{ciError}</p>}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div id="measurements" className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
         <button
           onClick={() => setMExpanded(e => !e)}
           className="flex w-full items-center justify-between px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors"

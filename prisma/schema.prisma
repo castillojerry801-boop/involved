@@ -919,6 +919,8 @@ model TrainerClientRelationship {
   measurementConsent TrainerMeasurementConsent?
   intake             TrainerClientIntake?
   bodyMeasurements   BodyMeasurementEntry[]
+  checkInSchedule    CheckInSchedule?
+  checkIns           CheckIn[]
 
   trainer TrainerProfile @relation("TrainerClients", fields: [trainerId], references: [userId], onDelete: Cascade)
   client  Profile        @relation("ClientTrainers", fields: [clientId], references: [id], onDelete: Cascade)
@@ -2184,4 +2186,75 @@ model TrainerMeasurementConsent {
   relationship TrainerClientRelationship @relation(fields: [relationshipId], references: [id], onDelete: Cascade)
 
   @@map("trainer_measurement_consents")
+}
+
+// ═════════════════════════════════════════════════════════════════════
+// CHECK-INS
+// ═════════════════════════════════════════════════════════════════════
+
+enum CheckInCadence {
+  weekly
+  biweekly
+  monthly
+  one_time
+
+  @@map("check_in_cadence")
+}
+
+enum CheckInStatus {
+  scheduled
+  submitted
+  reviewed
+  paused
+  skipped
+
+  @@map("check_in_status")
+}
+
+model CheckInSchedule {
+  id             String         @id @default(uuid()) @db.Uuid
+  relationshipId String         @unique @map("relationship_id") @db.Uuid
+  trainerId      String         @map("trainer_id") @db.Uuid
+  clientId       String         @map("client_id") @db.Uuid
+  cadence        CheckInCadence
+  nextDueDate    DateTime       @map("next_due_date") @db.Date
+  pausedAt       DateTime?      @map("paused_at") @db.Timestamptz(3)
+  createdAt      DateTime       @default(now()) @map("created_at")
+  updatedAt      DateTime       @updatedAt @map("updated_at")
+
+  relationship TrainerClientRelationship @relation(fields: [relationshipId], references: [id], onDelete: Cascade)
+  checkIns     CheckIn[]
+
+  @@index([clientId])
+  @@index([trainerId])
+  @@map("check_in_schedules")
+}
+
+model CheckIn {
+  id               String        @id @default(uuid()) @db.Uuid
+  scheduleId       String        @map("schedule_id") @db.Uuid
+  relationshipId   String        @map("relationship_id") @db.Uuid
+  trainerId        String        @map("trainer_id") @db.Uuid
+  clientId         String        @map("client_id") @db.Uuid
+  dueDate          DateTime      @map("due_date") @db.Date
+  status           CheckInStatus @default(scheduled)
+
+  wentWell         String?       @map("went_well") @db.Text
+  gotInTheWay      String?       @map("got_in_the_way") @db.Text
+  wantsHelpWith    String?       @map("wants_help_with") @db.Text
+
+  submittedAt      DateTime?     @map("submitted_at") @db.Timestamptz(3)
+  reviewedAt       DateTime?     @map("reviewed_at") @db.Timestamptz(3)
+  reviewedByUserId String?       @map("reviewed_by_user_id") @db.Uuid
+
+  createdAt        DateTime      @default(now()) @map("created_at")
+  updatedAt        DateTime      @updatedAt @map("updated_at")
+
+  schedule     CheckInSchedule           @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+  relationship TrainerClientRelationship @relation(fields: [relationshipId], references: [id])
+
+  @@unique([scheduleId, dueDate])
+  @@index([clientId, dueDate])
+  @@index([trainerId])
+  @@map("check_ins")
 }
