@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
-import { Check, Sparkles, Loader2, X, Users, Clock } from 'lucide-react'
+import { Check, Sparkles, Loader2, X, Users } from 'lucide-react'
 import { Capacitor } from '@capacitor/core'
 import {
   PRICING, annualSavings, PLUS_HIGHLIGHTS,
@@ -344,6 +344,16 @@ export default function PlusPage() {
                     <Users className="size-3.5 shrink-0" />
                     Up to {tier.maxClients} clients
                   </div>
+                  {key === 'trainer_starter' ? (
+                    <>
+                      <p className="mt-3 text-sm font-semibold text-zinc-900 dark:text-white">
+                        ${tier.monthlyAmount.toFixed(2)} USD / month
+                      </p>
+                      <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Checkout opens at launch</p>
+                    </>
+                  ) : (
+                    <p className="mt-3 text-xs font-medium text-zinc-500 dark:text-zinc-400">Coming soon</p>
+                  )}
                 </div>
               )
             })}
@@ -362,19 +372,6 @@ export default function PlusPage() {
                 </li>
               ))}
             </ul>
-          </div>
-
-          {/* Coming soon */}
-          <div className="rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900/50 px-5 py-4 flex items-start gap-3">
-            <Clock className="size-4 text-zinc-400 shrink-0 mt-0.5" />
-            <div>
-              <p className="text-sm font-semibold text-zinc-900 dark:text-white mb-0.5">
-                Trainer plans coming soon
-              </p>
-              <p className="text-xs text-zinc-500">
-                In-app purchases for Trainer plans are not available yet. Check back soon.
-              </p>
-            </div>
           </div>
         </div>
       )}
