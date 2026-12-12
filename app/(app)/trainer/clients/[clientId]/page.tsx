@@ -1,7 +1,7 @@
 'use client'
 
 import { use, useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from 'react'
-import { useRouter } from 'next/navigation'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import { useBodyUnit } from '@/lib/hooks/use-body-unit'
 import { describeResult, metricLabels, type ResultSet } from '@/lib/trainer/results'
@@ -1129,9 +1129,14 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   const { unit: bUnit, toDisplay: bToDisplay } = useBodyUnit()
   const { clientId } = use(params)
   const router = useRouter()
+  const searchParams = useSearchParams()
   const [detail, setDetail] = useState<ClientDetail | null>(null)
   const [loading, setLoading] = useState(true)
-  const [tab, setTab] = useState<Tab>('overview')
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = searchParams.get('tab')
+    const valid: Tab[] = ['overview', 'workouts', 'nutrition', 'programs', 'notes', 'messages', 'schedule']
+    return (valid.includes(t as Tab) ? t : 'overview') as Tab
+  })
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [deletingNote, setDeletingNote] = useState<string | null>(null)
   const [trainerPrograms, setTrainerPrograms] = useState<TrainerProgramBrief[] | null>(null)
