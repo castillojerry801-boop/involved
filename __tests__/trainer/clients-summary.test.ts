@@ -107,5 +107,8 @@ describe('GET /api/trainer/clients — engagement fields', () => {
     const res = await GET(req())
     const { clients } = await res.json() as { clients: { nextCheckInDate: string | null }[] }
     expect(clients[0].nextCheckInDate).toBe('2026-12-25')
+    expect(mockCheckInFindFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ status: 'scheduled', schedule: { pausedAt: null } }),
+    }))
   })
 })

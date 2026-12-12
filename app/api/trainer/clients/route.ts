@@ -71,7 +71,7 @@ export async function GET(_req: NextRequest) {
             select: { id: true },
           }),
           prisma.checkIn.findFirst({
-            where:   { relationshipId: relId, status: 'scheduled' },
+            where:   { relationshipId: relId, status: 'scheduled', schedule: { pausedAt: null } },
             orderBy: { dueDate: 'asc' },
             select:  { dueDate: true },
           }),
