@@ -190,6 +190,7 @@ describe('production Starter sandbox tester', () => {
     vi.stubEnv('REVENUECAT_SECRET_KEY', 'test-secret')
     vi.stubEnv('REVENUECAT_ACCEPT_SANDBOX', '')
     vi.stubEnv('TRAINER_STARTER_SANDBOX_EMAIL', 'trainer-tester@example.com')
+    vi.stubEnv('TRAINER_STARTER_REVIEW_EMAIL', ' reviewer@example.com ')
     mockTransaction.mockImplementation(async (ops: unknown[]) => Promise.all(ops))
     mockUpdateProfile.mockResolvedValue({})
     const starterId = TRAINER_PRODUCT_IDS.trainer_starter.apple
@@ -203,9 +204,11 @@ describe('production Starter sandbox tester', () => {
 
   it.each([
     { email: 'trainer-tester@example.com', email_confirmed_at: '2026-01-01', enabled: true },
+    { email: 'Reviewer@example.com', email_confirmed_at: '2026-01-01', enabled: true },
+    { email: 'reviewer@example.com', email_confirmed_at: undefined, enabled: false },
     { email: 'other@example.com', email_confirmed_at: '2026-01-01', enabled: false },
     { email: 'trainer-tester@example.com', email_confirmed_at: undefined, enabled: false },
-  ])('limits checkout and sandbox activation to the confirmed tester', async ({ enabled, ...user }) => {
+  ])('limits checkout and sandbox activation to verified test accounts', async ({ enabled, ...user }) => {
     mockGetUser.mockResolvedValue({ data: { user: { id: 'user-uuid-001', ...user } } })
     const { GET, POST } = await import('@/app/api/trainer/activate/route')
 
