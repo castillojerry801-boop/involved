@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, ChevronRight, ChevronLeft, Loader2, CheckCircle2 } from 'lucide-react'
@@ -59,8 +59,8 @@ type ApiIntake = Partial<{
 
 export default function IntakePage() {
   const router = useRouter()
-  const { unit: wUnit, setUnit: setWUnit, toDisplay: wToDisplay, fromInput: wFromInput } = useWeightUnit()
-  const { unit: bUnit, setUnit: setBUnit, toDisplay: bToDisplay, fromInput: bFromInput } = useBodyUnit()
+  const { unit: wUnit, setUnit: setWUnit, fromInput: wFromInput } = useWeightUnit()
+  const { unit: bUnit, setUnit: setBUnit, fromInput: bFromInput } = useBodyUnit()
 
   const [form, setForm]               = useState<IntakeState>(EMPTY)
   const [screen, setScreen]           = useState<'edit' | 'review'>('edit')
@@ -78,14 +78,11 @@ export default function IntakePage() {
   // Unit system derived from weight unit (both hooks stay in sync)
   const isUS = wUnit === 'lbs'
 
-  const setUnitSystem = useCallback((us: boolean) => {
-    setWUnit(us ? 'lbs' : 'kg')
-    setBUnit(us ? 'in' : 'cm')
-  }, [setWUnit, setBUnit])
+  // isUSRef: always-current unit flag for the async fetch callback (avoids stale closure)
+  const isUSRef = useRef(isUS)
+  useEffect(() => { isUSRef.current = isUS }, [isUS])
 
-  // Re-derive display values from current working kg/cm values when unit switches.
-  // For dirty fields we convert from the working kg/cm (which we always keep updated).
-  // workingKgCm tracks the SI value for dirty fields.
+  // workingKgCm tracks the SI value for all measurement fields (updated on every onChange)
   const workingKgCm = useRef<OriginalKgCm>({ weight: null, chest: null, waist: null, hips: null })
 
   const markDirty = (field: string) => {
@@ -107,6 +104,7 @@ export default function IntakePage() {
           workingKgCm.current  = { ...originalKgCm.current }
           if (d.intake.submittedAt) setLastSubmitted(d.intake.submittedAt.slice(0, 10))
 
+          const us = isUSRef.current
           setForm({
             intro:              d.intake.intro ?? '',
             goals:              d.intake.goals ?? [],
@@ -114,42 +112,52 @@ export default function IntakePage() {
             equipment:          d.intake.equipment ?? [],
             availableDays:      d.intake.availableDays ?? [],
             movementsToAvoid:   d.intake.movementsToAvoid ?? '',
-            startingWeight:     weightKg != null ? wToDisplay(weightKg) : '',
+            startingWeight:     weightKg != null ? (us ? String(kgToLb(weightKg)) : String(weightKg)) : '',
             measurements: {
-              chest: chestCm != null ? bToDisplay(chestCm) : '',
-              waist: waistCm != null ? bToDisplay(waistCm) : '',
-              hips:  hipsCm  != null ? bToDisplay(hipsCm)  : '',
+              chest: chestCm != null ? (us ? String(cmToIn(chestCm)) : String(chestCm)) : '',
+              waist: waistCm != null ? (us ? String(cmToIn(waistCm)) : String(waistCm)) : '',
+              hips:  hipsCm  != null ? (us ? String(cmToIn(hipsCm))  : String(hipsCm))  : '',
             },
           })
         }
       })
       .finally(() => setLoading(false))
-  }, [wToDisplay, bToDisplay])
+  }, []) // run exactly once on mount
 
-  // When unit system changes, re-display all measurement fields from working SI values
-  const prevIsUS = useRef(isUS)
-  useEffect(() => {
-    if (prevIsUS.current === isUS) return
-    prevIsUS.current = isUS
-
+  const handleUnitSwitch = (us: boolean) => {
+    // Flush current display values → working SI using current unit
+    if (form.startingWeight) {
+      const n = parseFloat(form.startingWeight)
+      if (!isNaN(n) && n > 0) workingKgCm.current.weight = isUS ? lbToKg(n) : n
+    }
+    for (const field of ['chest', 'waist', 'hips'] as const) {
+      const v = form.measurements[field]
+      if (v) {
+        const n = parseFloat(v)
+        if (!isNaN(n) && n > 0) workingKgCm.current[field] = isUS ? inToCm(n) : n
+      }
+    }
+    // Re-derive display in new unit
     setForm(prev => ({
       ...prev,
       startingWeight: workingKgCm.current.weight != null
-        ? (isUS ? String(kgToLb(workingKgCm.current.weight)) : String(workingKgCm.current.weight))
+        ? (us ? String(kgToLb(workingKgCm.current.weight)) : String(workingKgCm.current.weight))
         : '',
       measurements: {
         chest: workingKgCm.current.chest != null
-          ? (isUS ? String(cmToIn(workingKgCm.current.chest)) : String(workingKgCm.current.chest))
+          ? (us ? String(cmToIn(workingKgCm.current.chest)) : String(workingKgCm.current.chest))
           : '',
         waist: workingKgCm.current.waist != null
-          ? (isUS ? String(cmToIn(workingKgCm.current.waist)) : String(workingKgCm.current.waist))
+          ? (us ? String(cmToIn(workingKgCm.current.waist)) : String(workingKgCm.current.waist))
           : '',
         hips: workingKgCm.current.hips != null
-          ? (isUS ? String(cmToIn(workingKgCm.current.hips)) : String(workingKgCm.current.hips))
+          ? (us ? String(cmToIn(workingKgCm.current.hips)) : String(workingKgCm.current.hips))
           : '',
       },
     }))
-  }, [isUS])
+    setWUnit(us ? 'lbs' : 'kg')
+    setBUnit(us ? 'in' : 'cm')
+  }
 
   const toggle = (key: 'goals' | 'equipment', val: string) => {
     setSaveError(null)
@@ -363,7 +371,7 @@ export default function IntakePage() {
             {([['U.S.', true], ['Metric', false]] as [string, boolean][]).map(([label, us]) => (
               <button
                 key={label}
-                onClick={() => setUnitSystem(us)}
+                onClick={() => handleUnitSwitch(us)}
                 className={cn(
                   'px-2.5 py-1.5 transition-colors',
                   isUS === us

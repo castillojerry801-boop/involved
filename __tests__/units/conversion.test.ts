@@ -77,6 +77,16 @@ describe('resolveFieldForSave — identity safety', () => {
   })
 })
 
+describe('Carl round-trip — edit hips, switch US→Metric→US', () => {
+  it('stored value reflects the edit, not the original, through unit switches', () => {
+    const editedCm = inToCm(42)
+    expect(editedCm).toBeCloseTo(106.68, 0)
+    expect(cmToIn(editedCm)).toBeCloseTo(42, 0)
+    const stored = resolveFieldForSave({ original: 101.6, displayValue: '42', isDirty: true, unitSystem: 'us', convertFn: inToCm })
+    expect(stored).toBeCloseTo(106.68, 0)
+  })
+})
+
 describe('displayWeight', () => {
   it('US mode: 99.79 kg displays as "220 lb" string', () => {
     const result = displayWeight(99.79, 'us')
