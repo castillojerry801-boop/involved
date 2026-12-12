@@ -94,7 +94,6 @@ export default function PlusPage() {
   const [plan, setPlan] = useState<Plan>('annual')
   const [entitlement, setEntitlement] = useState<Entitlement | null>(null)
   const [rcOffering, setRcOffering] = useState<PurchasesOffering | null>(null)
-  const [trainerCheckoutEnabled, setTrainerCheckoutEnabled] = useState(false)
   const [trainerPkg, setTrainerPkg] = useState<PurchasesPackage | null>(null)
   const [purchasing, setPurchasing] = useState(false)
   const [purchaseError, setPurchaseError] = useState<string | null>(null)
@@ -123,13 +122,7 @@ export default function PlusPage() {
         .then(({ data: { user } }) => user ? initializePurchases(user.id) : undefined)
         .then(() => Promise.all([
           fetchOfferings().then(o => { if (o) setRcOffering(o) }),
-          isIOS ? fetch('/api/trainer/activate', { cache: 'no-store' })
-            .then(r => r.ok ? r.json() : null)
-            .then(async data => {
-              if (!data?.enabled) return
-              setTrainerCheckoutEnabled(true)
-              setTrainerPkg(await fetchTrainerStarterPackage())
-            }) : undefined,
+          isIOS ? fetchTrainerStarterPackage().then(setTrainerPkg) : undefined,
         ]))
         .catch(() => null)
     }
@@ -418,7 +411,7 @@ export default function PlusPage() {
                       ) : (
                         <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Checkout opens at launch</p>
                       )}
-                      {trainerCheckoutEnabled && (
+                      {isIOS && (
                         <button
                           onClick={handleTrainerRestore}
                           disabled={trainerBusy}

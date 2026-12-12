@@ -16,8 +16,8 @@ export async function GET() {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
-  const enabled = process.env.VERCEL_ENV !== 'production' || isStarterSandboxTester(user)
-  return Response.json({ enabled }, { headers: { 'Cache-Control': 'private, no-store' } })
+  // Older app sessions still call this endpoint before loading the App Store product.
+  return Response.json({ enabled: true }, { headers: { 'Cache-Control': 'private, no-store' } })
 }
 
 /**
