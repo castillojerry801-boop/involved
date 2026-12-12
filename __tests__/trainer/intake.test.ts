@@ -266,3 +266,53 @@ describe('GET /api/trainer/clients/[clientId]/intake', () => {
     expect(body.intake).toBeNull()
   })
 })
+
+// ── Re-submission tests ───────────────────────────────────────────────────────
+
+describe('POST /api/training/intake — re-submission updates submittedAt', () => {
+  it('re-submitting an already-submitted intake returns a recent submittedAt', async () => {
+    const before = Date.now()
+    const updatedIntake = { ...SAMPLE_INTAKE, submittedAt: new Date() }
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    mockFindFirstRel.mockResolvedValue(ACTIVE_REL)
+    mockUpsertIntake.mockResolvedValue(updatedIntake)
+    const res = await clientPOST(clientPostReq({ goals: ['Build muscle'], submit: true }))
+    expect(res.status).toBe(200)
+    const body = await res.json() as { intake: typeof updatedIntake }
+    expect(body.intake.submittedAt).toBeTruthy()
+    expect(new Date(body.intake.submittedAt).getTime()).toBeGreaterThanOrEqual(before - 5000)
+  })
+})
+
+describe('GET /api/training/intake — submittedAt in response', () => {
+  it('returns submittedAt when intake has been submitted', async () => {
+    mockGetUser.mockResolvedValue({ data: { user: { id: CLIENT_ID } } })
+    mockFindFirstRel.mockResolvedValue(ACTIVE_REL)
+    mockFindUniqueIntake.mockResolvedValue(SAMPLE_INTAKE)
+    mockFindUniqueTrainerProfile.mockResolvedValue(TRAINER_PROFILE)
+    const res = await clientGET(clientGetReq())
+    expect(res.status).toBe(200)
+    const body = await res.json() as { intake: typeof SAMPLE_INTAKE }
+    expect(body.intake.submittedAt).toBeTruthy()
+    expect(new Date(body.intake.submittedAt).getFullYear()).toBe(2026)
+  })
+})
+
+describe('GET /api/trainer/clients/[clientId]/intake — returns latest after re-submit', () => {
+  it('returns the most recent intake data after client re-submits', async () => {
+    const resubmittedIntake = {
+      ...SAMPLE_INTAKE,
+      goals: ['Improve endurance', 'Lose fat'],
+      submittedAt: new Date('2026-12-15T12:00:00Z'),
+    }
+    mockGetUser.mockResolvedValue({ data: { user: { id: TRAINER_ID } } })
+    mockAssertTrainerClientAccess.mockResolvedValue(undefined)
+    mockFindUniqueRel.mockResolvedValue({ id: REL_ID })
+    mockFindUniqueIntake.mockResolvedValue(resubmittedIntake)
+    const res = await trainerGET(trainerGetReq(), trainerParams())
+    expect(res.status).toBe(200)
+    const body = await res.json() as { intake: typeof resubmittedIntake }
+    expect(body.intake.goals).toEqual(['Improve endurance', 'Lose fat'])
+    expect(body.intake.submittedAt).toBeTruthy()
+  })
+})

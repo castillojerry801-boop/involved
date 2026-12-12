@@ -54,6 +54,7 @@ type ApiIntake = Partial<{
   movementsToAvoid: string | null
   startingWeightKg: number | string | null
   measurements: Record<string, number> | null
+  submittedAt: string | null
 }>
 
 export default function IntakePage() {
@@ -64,6 +65,7 @@ export default function IntakePage() {
   const [form, setForm]               = useState<IntakeState>(EMPTY)
   const [screen, setScreen]           = useState<'edit' | 'review'>('edit')
   const [trainerName, setTrainerName] = useState<string | null>(null)
+  const [lastSubmitted, setLastSubmitted] = useState<string | null>(null)
   const [loading, setLoading]         = useState(true)
   const [submitting, setSubmitting]   = useState(false)
   const [submitted, setSubmitted]     = useState(false)
@@ -103,6 +105,7 @@ export default function IntakePage() {
 
           originalKgCm.current = { weight: weightKg, chest: chestCm, waist: waistCm, hips: hipsCm }
           workingKgCm.current  = { ...originalKgCm.current }
+          if (d.intake.submittedAt) setLastSubmitted(d.intake.submittedAt.slice(0, 10))
 
           setForm({
             intro:              d.intake.intro ?? '',
@@ -346,7 +349,10 @@ export default function IntakePage() {
           </Link>
           <div className="min-w-0">
             <h1 className="text-lg font-bold text-zinc-900 dark:text-white">Training intake</h1>
-            <p className="text-xs text-zinc-400">Help your trainer understand your background and goals</p>
+            {lastSubmitted
+              ? <p className="text-xs text-zinc-400">Last submitted {lastSubmitted}</p>
+              : <p className="text-xs text-zinc-400">Help your trainer understand your background and goals</p>
+            }
           </div>
         </div>
 
