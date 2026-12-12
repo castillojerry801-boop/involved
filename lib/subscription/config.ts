@@ -72,6 +72,10 @@ export const TRAINER_PRODUCT_IDS: Record<TrainerTierKey, { apple: string; google
   },
 }
 
+export function isTrainerProductId(productId: string): boolean {
+  return Object.values(TRAINER_PRODUCT_IDS).some(({ apple, google }) => productId === apple || productId === google)
+}
+
 // ─── Feature entitlements ─────────────────────────────────────────────────────
 
 export type FeatureKey =

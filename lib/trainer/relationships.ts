@@ -247,7 +247,7 @@ async function assertSeatAvailable(trainerId: string): Promise<void> {
     }),
   ])
 
-  if (!trainerSub || trainerSub.status !== 'active') {
+  if (!trainerSub || trainerSub.status !== 'active' || (trainerSub.currentPeriodEnd && trainerSub.currentPeriodEnd <= new Date())) {
     throw new Error('Trainer subscription required')
   }
   const effectiveMax = Math.min(trainerSub.maxClients, TRAINER_MAX_CLIENTS_ABSOLUTE)

@@ -9,11 +9,14 @@ import {
   TRAINER_TIERS, TRAINER_HIGHLIGHTS, type TrainerTierKey,
 } from '@/lib/subscription/config'
 import type { Entitlement } from '@/lib/subscription/entitlements'
-import type { PurchasesOffering } from '@revenuecat/purchases-capacitor'
+import type { PurchasesOffering, PurchasesPackage } from '@revenuecat/purchases-capacitor'
 import {
   initializePurchases, fetchOfferings, getPackageForPlan,
   purchasePackage as rcPurchasePackage,
   restorePurchases as rcRestorePurchases,
+  fetchTrainerStarterPackage,
+  purchaseTrainerPackage as rcPurchaseTrainerPackage,
+  restoreTrainerPurchases as rcRestoreTrainerPurchases,
 } from '@/lib/revenuecat/purchases'
 import { createClient } from '@/lib/supabase/client'
 
@@ -80,7 +83,7 @@ function RcSubscribeBlock({
         disabled={purchasing || restoring}
         className="w-full text-center text-xs text-zinc-400 mt-3 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors disabled:opacity-50"
       >
-        {restoring ? 'Restoring…' : 'Restore purchases'}
+        {restoring ? 'Restoring…' : 'Restore Plus subscription'}
       </button>
     </>
   )
@@ -91,11 +94,20 @@ export default function PlusPage() {
   const [plan, setPlan] = useState<Plan>('annual')
   const [entitlement, setEntitlement] = useState<Entitlement | null>(null)
   const [rcOffering, setRcOffering] = useState<PurchasesOffering | null>(null)
+  const [trainerCheckoutEnabled, setTrainerCheckoutEnabled] = useState(false)
+  const [trainerPkg, setTrainerPkg] = useState<PurchasesPackage | null>(null)
   const [purchasing, setPurchasing] = useState(false)
   const [purchaseError, setPurchaseError] = useState<string | null>(null)
   const [restoring, setRestoring] = useState(false)
+  const [trainerPurchasing, setTrainerPurchasing] = useState(false)
+  const [trainerActivationPending, setTrainerActivationPending] = useState(false)
+  const [trainerNotice, setTrainerNotice] = useState<string | null>(null)
+  const [trainerError, setTrainerError] = useState<string | null>(null)
+  const [trainerRestoring, setTrainerRestoring] = useState(false)
 
   const savings = annualSavings()
+  const isIOS = Capacitor.getPlatform() === 'ios'
+  const trainerBusy = trainerPurchasing || trainerRestoring || purchasing || restoring
 
   useEffect(() => {
     fetch('/api/subscription')
@@ -109,14 +121,22 @@ export default function PlusPage() {
       const supabase = createClient()
       supabase.auth.getUser()
         .then(({ data: { user } }) => user ? initializePurchases(user.id) : undefined)
-        .then(() => fetchOfferings())
-        .then(o => { if (o) setRcOffering(o) })
+        .then(() => Promise.all([
+          fetchOfferings().then(o => { if (o) setRcOffering(o) }),
+          isIOS ? fetch('/api/trainer/activate', { cache: 'no-store' })
+            .then(r => r.ok ? r.json() : null)
+            .then(async data => {
+              if (!data?.enabled) return
+              setTrainerCheckoutEnabled(true)
+              setTrainerPkg(await fetchTrainerStarterPackage())
+            }) : undefined,
+        ]))
         .catch(() => null)
     }
-  }, [])
+  }, [isIOS])
 
   const handlePurchase = async () => {
-    if (!rcOffering) return
+    if (trainerBusy || !rcOffering) return
     const pkg = getPackageForPlan(rcOffering, plan)
     if (!pkg) return
     setPurchasing(true)
@@ -133,6 +153,7 @@ export default function PlusPage() {
   }
 
   const handleRestorePurchases = async () => {
+    if (trainerBusy) return
     setRestoring(true)
     setPurchaseError(null)
     const result = await rcRestorePurchases()
@@ -152,6 +173,43 @@ export default function PlusPage() {
   const isTrainer   = entitlement?.isTrainer
   const alreadyPlus = entitlement?.isPlus && !isTrainer
   const isTrial     = entitlement?.isTrial
+
+  const handleTrainerPurchase = async () => {
+    if (!trainerPkg || trainerBusy || trainerActivationPending) return
+    setTrainerPurchasing(true)
+    setTrainerError(null)
+    setTrainerNotice(null)
+    const result = await rcPurchaseTrainerPackage(trainerPkg)
+    if (result.ok && result.activated) {
+      router.push('/trainer')
+      return
+    }
+    if (result.ok) {
+      setTrainerActivationPending(true)
+      setTrainerNotice('Purchase received. Use Restore trainer subscription to check your access.')
+    } else if (!result.cancelled) {
+      setTrainerError(result.message)
+    }
+    setTrainerPurchasing(false)
+  }
+
+  const handleTrainerRestore = async () => {
+    if (trainerBusy) return
+    setTrainerRestoring(true)
+    setTrainerError(null)
+    setTrainerNotice(null)
+    const result = await rcRestoreTrainerPurchases()
+    if (result.ok && result.hadTrainerSubscription) {
+      router.push('/trainer')
+      return
+    }
+    if (result.ok) {
+      setTrainerNotice('No active Trainer subscription was found for this account.')
+    } else {
+      setTrainerError(result.message)
+    }
+    setTrainerRestoring(false)
+  }
 
   return (
     <div className="mx-auto max-w-lg px-4 py-10 md:py-16">
@@ -282,8 +340,8 @@ export default function PlusPage() {
             <RcSubscribeBlock
               plan={plan}
               rcOffering={rcOffering}
-              purchasing={purchasing}
-              restoring={restoring}
+              purchasing={purchasing || trainerPurchasing}
+              restoring={restoring || trainerRestoring}
               purchaseError={purchaseError}
               onPurchase={handlePurchase}
               onRestore={handleRestorePurchases}
@@ -345,12 +403,33 @@ export default function PlusPage() {
                     Up to {tier.maxClients} clients
                   </div>
                   {key === 'trainer_starter' ? (
-                    <>
-                      <p className="mt-3 text-sm font-semibold text-zinc-900 dark:text-white">
-                        ${tier.monthlyAmount.toFixed(2)} USD / month
+                    <div className="mt-3">
+                      <p className="text-sm font-semibold text-zinc-900 dark:text-white">
+                        {trainerPkg?.product.priceString ?? fmt(tier.monthlyAmount) + ' USD'} / month
                       </p>
-                      <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Checkout opens at launch</p>
-                    </>
+                      {trainerPkg ? (
+                        <button
+                          onClick={handleTrainerPurchase}
+                          disabled={trainerBusy || trainerActivationPending}
+                          className="mt-3 w-full rounded-xl bg-zinc-900 px-3 py-2.5 text-sm font-bold text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
+                        >
+                          {trainerPurchasing ? 'Processing…' : 'Start Trainer'}
+                        </button>
+                      ) : (
+                        <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">Checkout opens at launch</p>
+                      )}
+                      {trainerCheckoutEnabled && (
+                        <button
+                          onClick={handleTrainerRestore}
+                          disabled={trainerBusy}
+                          className="mt-2 text-left text-xs font-medium text-zinc-600 disabled:opacity-50 dark:text-zinc-300"
+                        >
+                          {trainerRestoring ? 'Restoring…' : 'Restore trainer subscription'}
+                        </button>
+                      )}
+                      {trainerError && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">{trainerError}</p>}
+                      {trainerNotice && <p role="status" className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{trainerNotice}</p>}
+                    </div>
                   ) : (
                     <p className="mt-3 text-xs font-medium text-zinc-500 dark:text-zinc-400">Coming soon</p>
                   )}

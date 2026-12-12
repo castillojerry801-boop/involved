@@ -43,6 +43,8 @@ const {
   purchasePackage,
   restorePurchases,
   syncSubscriptionWithServer,
+  purchaseTrainerPackage,
+  restoreTrainerPurchases,
 } = await import('@/lib/revenuecat/purchases')
 
 const { getRevenueCatKey } = await import('@/lib/revenuecat/config')
@@ -248,5 +250,33 @@ describe('syncSubscriptionWithServer', () => {
   it('does not throw when fetch fails', async () => {
     mockFetch.mockRejectedValue(new Error('offline'))
     await expect(syncSubscriptionWithServer()).resolves.toBeUndefined()
+  })
+})
+
+describe('Trainer Starter checkout', () => {
+  it('reports only Plus as no active Trainer subscription', async () => {
+    setNative()
+    mockPurchases.restorePurchases.mockResolvedValue({})
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ isPlus: true, isTrainer: false }) })
+
+    expect(await restoreTrainerPurchases()).toEqual({ ok: true, hadTrainerSubscription: false })
+    expect(mockFetch).toHaveBeenCalledWith('/api/trainer/activate', { method: 'POST' })
+  })
+
+  it('confirms a restored Trainer subscription using server access', async () => {
+    setNative()
+    mockPurchases.restorePurchases.mockResolvedValue({})
+    mockFetch.mockResolvedValue({ ok: true, json: async () => ({ isPlus: true, isTrainer: true }) })
+
+    expect(await restoreTrainerPurchases()).toEqual({ ok: true, hadTrainerSubscription: true })
+  })
+
+  it('keeps a completed purchase pending when Trainer access could not be activated', async () => {
+    setNative()
+    mockPurchases.purchasePackage.mockResolvedValue({})
+    mockFetch.mockResolvedValue({ ok: false, status: 503 })
+
+    expect(await purchaseTrainerPackage({} as never)).toEqual({ ok: true, activated: false })
+    expect(mockFetch).toHaveBeenCalledTimes(1)
   })
 })
