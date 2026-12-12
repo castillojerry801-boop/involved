@@ -1,11 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, useCallback } from 'react'
 import Link from 'next/link'
-import { Dumbbell, TrendingUp, Scale, Trophy, Loader2, Flame, Target, BarChart3 } from 'lucide-react'
+import { Dumbbell, TrendingUp, Scale, Trophy, Loader2, Flame, Target, BarChart3, ChevronDown, ChevronUp, Plus } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
+import { useBodyUnit } from '@/lib/hooks/use-body-unit'
 import { useDistanceUnit, type DistanceUnit, MI_PER_KM } from '@/lib/hooks/use-distance-unit'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -24,6 +25,32 @@ interface Summary {
 }
 
 interface VolumeData { muscles: MuscleEntry[] }
+
+interface MeasurementBaseline {
+  weightKg: number | null
+  chestCm:  number | null
+  waistCm:  number | null
+  hipsCm:   number | null
+  source:   'intake'
+}
+
+interface MeasurementEntry {
+  id:            string
+  userId:        string
+  date:          string
+  weightKg:      number | null
+  chestCm:       number | null
+  waistCm:       number | null
+  hipsCm:        number | null
+  loggedByUser:  { id: string; displayName: string | null }
+}
+
+interface MeasurementData {
+  entries:      MeasurementEntry[]
+  baseline:     MeasurementBaseline | null
+  trainerName:  string | null
+  sharingState: { measurementSharing: boolean; trainerCanLog: boolean }
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -172,11 +199,34 @@ function StatCard({ icon: Icon, label, value, sub, highlight = false }: {
 
 export default function ProgressPage() {
   const { unit, toDisplay } = useWeightUnit()
+  const { unit: bUnit, toDisplay: bToDisplay, fromInput: bFromInput } = useBodyUnit()
   const { unit: distUnit } = useDistanceUnit()
   const [summary, setSummary] = useState<Summary | null>(null)
   const [volume, setVolume] = useState<VolumeData | null>(null)
   const [loading, setLoading] = useState(true)
   const [volumeDays, setVolumeDays] = useState(28)
+
+  // Measurements state
+  const [mData, setMData] = useState<MeasurementData | null>(null)
+  const [mLoading, setMLoading] = useState(true)
+  const [mExpanded, setMExpanded] = useState(false)
+  const [logOpen, setLogOpen] = useState(false)
+  const [logDate, setLogDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [logWeight, setLogWeight] = useState('')
+  const [logChest, setLogChest] = useState('')
+  const [logWaist, setLogWaist] = useState('')
+  const [logHips, setLogHips] = useState('')
+  const [logSaving, setLogSaving] = useState(false)
+  const [logError, setLogError] = useState<string | null>(null)
+
+  const fetchMeasurements = useCallback(() => {
+    setMLoading(true)
+    fetch('/api/training/measurements')
+      .then(r => r.json() as Promise<MeasurementData>)
+      .then(d => setMData(d))
+      .catch(() => setMData(null))
+      .finally(() => setMLoading(false))
+  }, [])
 
   useEffect(() => {
     setLoading(true)
@@ -188,6 +238,36 @@ export default function ProgressPage() {
       setVolume(v)
     }).finally(() => setLoading(false))
   }, [volumeDays])
+
+  useEffect(() => { fetchMeasurements() }, [fetchMeasurements])
+
+  const handleLogSubmit = async () => {
+    const weightKg = logWeight ? (unit === 'lbs' ? Number(logWeight) / 2.20462 : Number(logWeight)) : undefined
+    const chestCm  = logChest  ? bFromInput(logChest)  : undefined
+    const waistCm  = logWaist  ? bFromInput(logWaist)  : undefined
+    const hipsCm   = logHips   ? bFromInput(logHips)   : undefined
+    if (!weightKg && !chestCm && !waistCm && !hipsCm) { setLogError('Enter at least one measurement.'); return }
+    setLogSaving(true); setLogError(null)
+    const r = await fetch('/api/training/measurements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: logDate, weightKg, chestCm, waistCm, hipsCm }),
+    })
+    setLogSaving(false)
+    if (!r.ok) { setLogError('Failed to save. Try again.'); return }
+    setLogWeight(''); setLogChest(''); setLogWaist(''); setLogHips(''); setLogOpen(false)
+    fetchMeasurements()
+  }
+
+  const handleSharingToggle = async (field: 'measurementSharing' | 'trainerCanLog', val: boolean) => {
+    if (!mData) return
+    setMData(prev => prev ? { ...prev, sharingState: { ...prev.sharingState, [field]: val } } : prev)
+    await fetch('/api/training/measurements/sharing', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ [field]: val }),
+    })
+  }
 
   if (loading) return (
     <div className="flex justify-center py-20">
@@ -304,6 +384,159 @@ export default function ProgressPage() {
                 </div>
               </div>
             ))}
+          </div>
+        )}
+      </div>
+
+      {/* Measurements */}
+      <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+        <button
+          onClick={() => setMExpanded(e => !e)}
+          className="flex w-full items-center justify-between px-4 py-3 hover:bg-zinc-50 dark:hover:bg-zinc-800/50 transition-colors"
+        >
+          <div className="flex items-center gap-2">
+            <Scale className="size-3.5 text-zinc-400" />
+            <span className="text-xs font-semibold text-zinc-400 uppercase tracking-wide">Measurements</span>
+            {mData && mData.entries.length > 0 && (
+              <span className="rounded-full bg-zinc-100 dark:bg-zinc-800 px-1.5 py-0.5 text-[10px] text-zinc-500">{mData.entries.length}</span>
+            )}
+          </div>
+          {mExpanded ? <ChevronUp className="size-4 text-zinc-400" /> : <ChevronDown className="size-4 text-zinc-400" />}
+        </button>
+
+        {mExpanded && (
+          <div className="border-t border-zinc-100 dark:border-zinc-800 px-4 py-3 space-y-4">
+            {mLoading ? (
+              <div className="flex justify-center py-4"><Loader2 className="size-4 animate-spin text-zinc-400" /></div>
+            ) : (
+              <>
+                {/* Baseline from intake */}
+                {mData?.baseline && (
+                  <div>
+                    <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-2">Starting point (from intake)</p>
+                    <div className="flex flex-wrap gap-3 text-sm text-zinc-700 dark:text-zinc-300">
+                      {mData.baseline.weightKg != null && <span>Weight: {toDisplay(mData.baseline.weightKg)} {unit}</span>}
+                      {mData.baseline.chestCm  != null && <span>Chest: {bToDisplay(mData.baseline.chestCm)} {bUnit}</span>}
+                      {mData.baseline.waistCm  != null && <span>Waist: {bToDisplay(mData.baseline.waistCm)} {bUnit}</span>}
+                      {mData.baseline.hipsCm   != null && <span>Hips: {bToDisplay(mData.baseline.hipsCm)} {bUnit}</span>}
+                    </div>
+                  </div>
+                )}
+
+                {/* Log form toggle */}
+                {!logOpen ? (
+                  <button onClick={() => setLogOpen(true)} className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:opacity-80">
+                    <Plus className="size-3.5" /> Log measurement
+                  </button>
+                ) : (
+                  <div className="rounded-xl border border-zinc-200 dark:border-zinc-700 p-3 space-y-3">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="text-[11px] text-zinc-400 block mb-1">Date</label>
+                        <input type="date" value={logDate} onChange={e => setLogDate(e.target.value)}
+                          className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-sm text-zinc-900 dark:text-white focus:outline-none" />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-zinc-400 block mb-1">Weight ({unit})</label>
+                        <input type="number" value={logWeight} onChange={e => setLogWeight(e.target.value)} placeholder="—"
+                          className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-sm text-zinc-900 dark:text-white focus:outline-none" />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-zinc-400 block mb-1">Chest ({bUnit})</label>
+                        <input type="number" value={logChest} onChange={e => setLogChest(e.target.value)} placeholder="—"
+                          className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-sm text-zinc-900 dark:text-white focus:outline-none" />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-zinc-400 block mb-1">Waist ({bUnit})</label>
+                        <input type="number" value={logWaist} onChange={e => setLogWaist(e.target.value)} placeholder="—"
+                          className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-sm text-zinc-900 dark:text-white focus:outline-none" />
+                      </div>
+                      <div>
+                        <label className="text-[11px] text-zinc-400 block mb-1">Hips ({bUnit})</label>
+                        <input type="number" value={logHips} onChange={e => setLogHips(e.target.value)} placeholder="—"
+                          className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-sm text-zinc-900 dark:text-white focus:outline-none" />
+                      </div>
+                    </div>
+                    {logError && <p className="text-xs text-red-500">{logError}</p>}
+                    <div className="flex gap-2">
+                      <button onClick={() => { setLogOpen(false); setLogError(null) }}
+                        className="flex-1 rounded-lg border border-zinc-200 dark:border-zinc-700 py-2 text-xs font-semibold text-zinc-500">
+                        Cancel
+                      </button>
+                      <button onClick={() => void handleLogSubmit()} disabled={logSaving}
+                        className="flex-1 flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 text-white py-2 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40">
+                        {logSaving ? <Loader2 className="size-3 animate-spin" /> : null} Log
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* History */}
+                {mData && mData.entries.length > 0 ? (
+                  <div className="space-y-1">
+                    <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-2">History</p>
+                    {mData.entries.map(e => {
+                      const weightChange = mData.baseline?.weightKg != null && e.weightKg != null
+                        ? Number(e.weightKg) - mData.baseline.weightKg
+                        : null
+                      const displayChange = weightChange != null
+                        ? (unit === 'lbs' ? weightChange * 2.20462 : weightChange)
+                        : null
+                      return (
+                        <div key={e.id} className="rounded-xl border border-zinc-100 dark:border-zinc-800 px-3 py-2">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">{e.date.slice(0, 10)}</span>
+                            <span className="text-[11px] text-zinc-400">
+                              {e.loggedByUser.id === e.userId ? 'by you' : `by ${e.loggedByUser.displayName ?? 'trainer'}`}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-3 text-xs text-zinc-600 dark:text-zinc-400">
+                            {e.weightKg != null && (
+                              <span>
+                                {toDisplay(Number(e.weightKg))} {unit}
+                                {displayChange != null && (
+                                  <span className={cn('ml-1 font-semibold', displayChange < 0 ? 'text-emerald-500' : displayChange > 0 ? 'text-amber-500' : 'text-zinc-400')}>
+                                    ({displayChange > 0 ? '+' : ''}{Math.round(Math.abs(displayChange) * 10) / 10} {unit})
+                                  </span>
+                                )}
+                              </span>
+                            )}
+                            {e.chestCm != null && <span>Chest: {bToDisplay(Number(e.chestCm))} {bUnit}</span>}
+                            {e.waistCm != null && <span>Waist: {bToDisplay(Number(e.waistCm))} {bUnit}</span>}
+                            {e.hipsCm  != null && <span>Hips: {bToDisplay(Number(e.hipsCm))} {bUnit}</span>}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-sm text-zinc-400 py-2 text-center">No measurements logged yet.</p>
+                )}
+
+                {/* Sharing toggles (only shown with active trainer) */}
+                {mData?.trainerName && (
+                  <div className="border-t border-zinc-100 dark:border-zinc-800 pt-3 space-y-2">
+                    <p className="text-[11px] font-semibold text-zinc-400 uppercase">Sharing with {mData.trainerName}</p>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input type="checkbox"
+                        checked={mData.sharingState.measurementSharing}
+                        onChange={e => void handleSharingToggle('measurementSharing', e.target.checked)}
+                        className="rounded" />
+                      <span className="text-sm text-zinc-700 dark:text-zinc-300">Share measurements with {mData.trainerName}</span>
+                    </label>
+                    {mData.sharingState.measurementSharing && (
+                      <label className="flex items-center gap-2 cursor-pointer ml-4">
+                        <input type="checkbox"
+                          checked={mData.sharingState.trainerCanLog}
+                          onChange={e => void handleSharingToggle('trainerCanLog', e.target.checked)}
+                          className="rounded" />
+                        <span className="text-sm text-zinc-700 dark:text-zinc-300">Allow {mData.trainerName} to log measurements</span>
+                      </label>
+                    )}
+                  </div>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>
