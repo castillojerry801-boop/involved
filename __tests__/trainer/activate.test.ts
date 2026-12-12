@@ -203,18 +203,18 @@ describe('production Starter sandbox tester', () => {
   afterEach(() => vi.unstubAllEnvs())
 
   it.each([
-    { email: 'trainer-tester@example.com', email_confirmed_at: '2026-01-01', enabled: true },
-    { email: 'Reviewer@example.com', email_confirmed_at: '2026-01-01', enabled: true },
-    { email: 'reviewer@example.com', email_confirmed_at: undefined, enabled: false },
-    { email: 'other@example.com', email_confirmed_at: '2026-01-01', enabled: false },
-    { email: 'trainer-tester@example.com', email_confirmed_at: undefined, enabled: false },
-  ])('limits checkout and sandbox activation to verified test accounts', async ({ enabled, ...user }) => {
+    { email: 'trainer-tester@example.com', email_confirmed_at: '2026-01-01', sandboxAllowed: true },
+    { email: 'Reviewer@example.com', email_confirmed_at: '2026-01-01', sandboxAllowed: true },
+    { email: 'reviewer@example.com', email_confirmed_at: undefined, sandboxAllowed: false },
+    { email: 'other@example.com', email_confirmed_at: '2026-01-01', sandboxAllowed: false },
+    { email: 'trainer-tester@example.com', email_confirmed_at: undefined, sandboxAllowed: false },
+  ])('opens checkout for signed-in users and limits sandbox activation', async ({ sandboxAllowed, ...user }) => {
     mockGetUser.mockResolvedValue({ data: { user: { id: 'user-uuid-001', ...user } } })
     const { GET, POST } = await import('@/app/api/trainer/activate/route')
 
-    expect(await (await GET()).json()).toEqual({ enabled })
+    expect(await (await GET()).json()).toEqual({ enabled: true })
     const request = new Request('http://localhost/api/trainer/activate', { method: 'POST' })
     expect((await POST(request as never)).status).toBe(200)
-    expect(mockUpsertTrainerSub).toHaveBeenCalledTimes(enabled ? 1 : 0)
+    expect(mockUpsertTrainerSub).toHaveBeenCalledTimes(sandboxAllowed ? 1 : 0)
   })
 })
