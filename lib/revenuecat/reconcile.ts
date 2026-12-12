@@ -1,5 +1,6 @@
 import 'server-only'
 import { prisma } from '@/lib/prisma'
+import { isTrainerProductId } from '@/lib/subscription/config'
 import { getUserEntitlement } from '@/lib/subscription/entitlements'
 import type { Entitlement } from '@/lib/subscription/entitlements'
 import type { BillingSource } from '@prisma/client'
@@ -203,7 +204,9 @@ export async function reconcileSubscriberFromRC(
   }
 
   // ── Select best subscription per billing source ──────────────────────────
-  const subscriptions = rcData.subscriber?.subscriptions ?? {}
+  const subscriptions = Object.fromEntries(
+    Object.entries(rcData.subscriber?.subscriptions ?? {}).filter(([productId]) => !isTrainerProductId(productId)),
+  )
   const best = selectBestBySource(subscriptions, { isProduction, acceptSandbox, acceptTestStore })
 
   // ── Write subscription rows with CAS ordering guard ──────────────────────

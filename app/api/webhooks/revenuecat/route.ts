@@ -4,6 +4,7 @@ import { prisma } from '@/lib/prisma'
 import { verifyRevenueCatSignature } from '@/lib/revenuecat/webhook-auth'
 import { processWebhookEvent } from '@/lib/revenuecat/webhook'
 import { reconcileSubscriberFromRC } from '@/lib/revenuecat/reconcile'
+import { reconcileTrainerFromRC } from '@/lib/revenuecat/reconcile-trainer'
 import type { RCWebhookPayload } from '@/lib/revenuecat/webhook-types'
 
 // Stale-processing threshold: reclaim rows stuck in 'processing' for > 5 minutes
@@ -118,6 +119,23 @@ export async function POST(req: NextRequest): Promise<Response> {
       })
 
     await processWebhookEvent(payload, reconcileFn)
+
+    // Also reconcile TrainerSubscription for the same user.
+    // processWebhookEvent only reconciles UserSubscription; trainer plans live
+    // in a separate table and require an independent reconcile call.
+    const userId = payload.event.app_user_id
+    if (userId && rcSecretKey) {
+      await reconcileTrainerFromRC({
+        userId,
+        rcSecretKey,
+        isProduction:    process.env.NODE_ENV === 'production',
+        acceptSandbox:   process.env.REVENUECAT_ACCEPT_SANDBOX    === 'true',
+        acceptTestStore: process.env.REVENUECAT_ACCEPT_TEST_STORE === 'true' && process.env.VERCEL_ENV !== 'production',
+      }).catch(err => {
+        // Non-fatal: trainer reconcile failures don't block the UserSubscription reconcile.
+        console.error('[webhook] trainer reconcile error', err)
+      })
+    }
 
     await prisma.webhookEvent.update({
       where: { eventId },

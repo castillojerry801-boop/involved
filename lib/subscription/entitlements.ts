@@ -104,7 +104,7 @@ export async function getUserEntitlement(userId: string): Promise<Entitlement> {
   const subs = testStoreEnabled ? rawSubs : rawSubs.filter(s => s.billingSource !== 'rc_test')
 
   // 1. Trainer tier — has an active trainer subscription
-  if (trainerSub && trainerSub.status === 'active') {
+  if (trainerSub && trainerSub.status === 'active' && (!trainerSub.currentPeriodEnd || trainerSub.currentPeriodEnd > now)) {
     return {
       tier: 'trainer',
       status: 'active',

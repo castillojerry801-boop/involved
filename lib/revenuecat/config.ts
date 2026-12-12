@@ -8,7 +8,10 @@ import { Capacitor } from '@capacitor/core'
  * Involved's internal subscription tier ('plus') is a separate concept and
  * must not be used as the RC identifier.
  */
-export const RC_ENTITLEMENT_ID = 'involved_pro' as const
+export const RC_ENTITLEMENT_ID     = 'involved_pro' as const
+
+/** RC offering identifier for trainer plans (must match RC dashboard). */
+export const RC_TRAINER_OFFERING_ID = 'trainer' as const
 
 /**
  * RevenueCat public SDK keys.
