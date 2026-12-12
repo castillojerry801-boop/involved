@@ -9,7 +9,7 @@ import { ClientNutrition } from '@/components/trainer/ClientNutrition'
 import Link from 'next/link'
 import {
   ArrowLeft, Plus, Trash2, Loader2, Trophy, Dumbbell,
-  FileText, Target, Lock, Unlock, ChevronRight, ChevronDown, ChevronUp, Send, CheckCircle2, Sparkles, MessageCircle,
+  FileText, Target, Lock, Unlock, ChevronRight, ChevronDown, ChevronUp, Send, CheckCircle2, Sparkles, MessageCircle, Pencil, X, Check,
 } from 'lucide-react'
 import { getCatalogSummaries } from '@/lib/trainer/involved-catalog'
 import { WorkoutCalendar, type CalendarWorkout } from '@/components/calendar/WorkoutCalendar'
@@ -64,6 +64,8 @@ const TARGET_OPTIONS: { type: string; label: string; unit: string; placeholder: 
   { type: 'body_weight_kg',       label: 'Body weight target',   unit: 'kg',   placeholder: '80' },
   { type: 'body_fat_pct',         label: 'Body fat target',      unit: '%',    placeholder: '15' },
 ]
+
+const TARGET_LABEL: Record<string, string> = Object.fromEntries(TARGET_OPTIONS.map(o => [o.type, o.label]))
 
 // ─── Subcomponents ────────────────────────────────────────────────────────────
 
@@ -1117,6 +1119,12 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   const [trainerPrograms, setTrainerPrograms] = useState<TrainerProgramBrief[] | null>(null)
   const [intake, setIntake] = useState<TrainerClientIntake | null | 'loading'>('loading')
   const [goalsExpanded, setGoalsExpanded] = useState(true)
+  const [editingTargetId, setEditingTargetId] = useState<string | null>(null)
+  const [editingTargetValue, setEditingTargetValue] = useState('')
+  const [savingTargetId, setSavingTargetId] = useState<string | null>(null)
+  const [deletingTargetId, setDeletingTargetId] = useState<string | null>(null)
+  const [targetEditError, setTargetEditError] = useState<string | null>(null)
+  const [targetDeleteErrors, setTargetDeleteErrors] = useState<Record<string, string>>({})
 
   const fetchDetail = useCallback(async () => {
     const r = await fetch(`/api/trainer/clients/${clientId}`)
@@ -1148,6 +1156,47 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   const handleRemove = async () => {
     const r = await fetch(`/api/trainer/clients/${clientId}/remove`, { method: 'POST' })
     if (r.ok) router.push('/trainer')
+  }
+
+  const startEditTarget = (t: TrainerTarget) => {
+    const displayVal = t.targetType === 'body_weight_kg' ? String(toDisplay(t.targetValue)) : String(t.targetValue)
+    setEditingTargetId(t.id)
+    setEditingTargetValue(displayVal)
+  }
+
+  const saveEditTarget = async (t: TrainerTarget) => {
+    const parsed = parseFloat(editingTargetValue)
+    if (isNaN(parsed)) return
+    const storedValue = t.targetType === 'body_weight_kg' && unit === 'lbs'
+      ? parsed / 2.20462
+      : parsed
+    setSavingTargetId(t.id)
+    setTargetEditError(null)
+    const r = await fetch(`/api/trainer/clients/${clientId}/targets/${t.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ value: storedValue }),
+    })
+    if (r.ok) {
+      setEditingTargetId(null)
+      await fetchDetail()
+    } else {
+      setTargetEditError('Failed to save. Try again.')
+    }
+    setSavingTargetId(null)
+  }
+
+  const removeTarget = async (t: TrainerTarget) => {
+    if (!confirm('Remove this target? This cannot be undone.')) return
+    setDeletingTargetId(t.id)
+    setTargetDeleteErrors(prev => { const next = { ...prev }; delete next[t.id]; return next })
+    const r = await fetch(`/api/trainer/clients/${clientId}/targets/${t.id}`, { method: 'DELETE' })
+    if (r.ok) {
+      setDetail(prev => prev ? { ...prev, trainerTargets: prev.trainerTargets.filter(x => x.id !== t.id) } : prev)
+    } else {
+      setTargetDeleteErrors(prev => ({ ...prev, [t.id]: 'Could not remove. Try again.' }))
+    }
+    setDeletingTargetId(null)
   }
 
   const deleteNote = async (noteId: string) => {
@@ -1353,12 +1402,65 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
               <p className="text-sm text-zinc-400">No targets set yet.</p>
             ) : (
               <div className="space-y-1.5">
-                {trainerTargets.map((t, i) => (
-                  <div key={i} className="flex items-center justify-between text-sm">
-                    <span className="text-zinc-500 capitalize">{t.targetType.replace(/_/g, ' ')}</span>
-                    <span className="font-semibold text-zinc-900 dark:text-white">
-                      {t.targetType === 'body_weight_kg' ? weight(t.targetValue) : `${t.targetValue} ${t.unit}`}
-                    </span>
+                {trainerTargets.map((t) => (
+                  <div key={t.id}>
+                    <div className="flex items-center gap-2 text-sm">
+                      <span className="text-zinc-500 flex-1">
+                        {TARGET_LABEL[t.targetType] ?? t.targetType.replace(/_/g, ' ')}
+                      </span>
+                      {editingTargetId === t.id ? (
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="number"
+                            value={editingTargetValue}
+                            onChange={e => { setEditingTargetValue(e.target.value); setTargetEditError(null) }}
+                            className="w-20 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-800 px-2 py-1 text-sm text-zinc-900 dark:text-white focus:outline-none"
+                            autoFocus
+                          />
+                          <span className="text-xs text-zinc-400">{t.targetType === 'body_weight_kg' ? unit : t.unit}</span>
+                          <button
+                            onClick={() => void saveEditTarget(t)}
+                            disabled={savingTargetId === t.id}
+                            className="flex size-6 items-center justify-center rounded-md bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
+                          >
+                            {savingTargetId === t.id ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3" />}
+                          </button>
+                          <button
+                            onClick={() => { setEditingTargetId(null); setTargetEditError(null) }}
+                            className="flex size-6 items-center justify-center rounded-md border border-zinc-200 dark:border-zinc-700 text-zinc-400 hover:text-zinc-700"
+                          >
+                            <X className="size-3" />
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <span className="font-semibold text-zinc-900 dark:text-white">
+                            {t.targetType === 'body_weight_kg' ? weight(t.targetValue) : `${t.targetValue} ${t.unit}`}
+                          </span>
+                          <button
+                            onClick={() => startEditTarget(t)}
+                            className="flex size-6 items-center justify-center rounded-md text-zinc-300 hover:text-zinc-600 dark:hover:text-zinc-200 transition-colors"
+                            aria-label="Edit target"
+                          >
+                            <Pencil className="size-3" />
+                          </button>
+                          <button
+                            onClick={() => void removeTarget(t)}
+                            disabled={deletingTargetId === t.id}
+                            className="flex size-6 items-center justify-center rounded-md text-zinc-300 hover:text-red-500 hover:bg-red-50 dark:hover:bg-red-900/20 transition-colors disabled:opacity-40"
+                            aria-label="Remove target"
+                          >
+                            {deletingTargetId === t.id ? <Loader2 className="size-3 animate-spin" /> : <Trash2 className="size-3" />}
+                          </button>
+                        </>
+                      )}
+                    </div>
+                    {editingTargetId === t.id && targetEditError && (
+                      <p className="text-xs text-red-500 mt-0.5 pl-0">{targetEditError}</p>
+                    )}
+                    {targetDeleteErrors[t.id] && (
+                      <p className="text-xs text-red-500 mt-0.5">{targetDeleteErrors[t.id]}</p>
+                    )}
                   </div>
                 ))}
               </div>
