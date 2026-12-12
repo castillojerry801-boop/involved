@@ -74,7 +74,7 @@ export async function reconcileTrainerFromRC(
   const best = selectBestBySource(trainerSubs, storeOptions)
   const starterId = TRAINER_PRODUCT_IDS.trainer_starter.apple
   const sandboxStarter = trainerSubs[starterId]
-  if (opts.allowStarterSandbox && sandboxStarter?.is_sandbox && sandboxStarter.store === 'APP_STORE'
+  if (opts.allowStarterSandbox && sandboxStarter?.is_sandbox && sandboxStarter.store.toUpperCase() === 'APP_STORE'
       && !Array.from(best.values()).some(entry => entry.isActive)) {
     const starter = selectBestBySource({ [starterId]: sandboxStarter }, { ...storeOptions, acceptSandbox: true }).get('apple')
     if (starter) best.set('apple', starter)

@@ -195,6 +195,7 @@ describe('production Starter sandbox tester', () => {
     const starterId = TRAINER_PRODUCT_IDS.trainer_starter.apple
     const data = makeRCResponse(starterId, new Date(Date.now() + 60_000).toISOString(), true)
     data.subscriber.subscriptions[starterId].is_sandbox = true
+    data.subscriber.subscriptions[starterId].store = 'app_store'
     mockFetch.mockResolvedValue({ ok: true, json: async () => data })
   })
 
