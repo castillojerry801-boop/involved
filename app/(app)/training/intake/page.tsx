@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { ArrowLeft, ChevronRight, ChevronLeft, Loader2, CheckCircle2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
+import { useBodyUnit } from '@/lib/hooks/use-body-unit'
 
 const GOAL_OPTIONS = ['Build muscle', 'Lose fat', 'Improve endurance', 'Increase strength', 'Better mobility', 'General fitness']
 const EXPERIENCE_OPTIONS = [
@@ -23,13 +25,14 @@ interface IntakeState {
   equipment:          string[]
   availableDays:      number[]
   movementsToAvoid:   string
-  startingWeightKg:   string
+  // These hold values in the user's display unit (lb or kg, in or cm)
+  startingWeight:     string
   measurements:       { chest: string; waist: string; hips: string }
 }
 
 const EMPTY: IntakeState = {
   intro: '', goals: [], trainingExperience: '', equipment: [],
-  availableDays: [], movementsToAvoid: '', startingWeightKg: '',
+  availableDays: [], movementsToAvoid: '', startingWeight: '',
   measurements: { chest: '', waist: '', hips: '' },
 }
 
@@ -46,6 +49,9 @@ type ApiIntake = Partial<{
 
 export default function IntakePage() {
   const router = useRouter()
+  const { unit: wUnit, toDisplay: wToDisplay, fromInput: wFromInput } = useWeightUnit()
+  const { unit: bUnit, toDisplay: bToDisplay, fromInput: bFromInput } = useBodyUnit()
+
   const [form, setForm]               = useState<IntakeState>(EMPTY)
   const [screen, setScreen]           = useState<'edit' | 'review'>('edit')
   const [trainerName, setTrainerName] = useState<string | null>(null)
@@ -59,6 +65,7 @@ export default function IntakePage() {
       .then((d: { intake: ApiIntake | null; trainerName: string | null }) => {
         setTrainerName(d.trainerName)
         if (d.intake) {
+          const weightKg = d.intake.startingWeightKg != null ? Number(d.intake.startingWeightKg) : null
           setForm({
             intro:              d.intake.intro ?? '',
             goals:              d.intake.goals ?? [],
@@ -66,17 +73,17 @@ export default function IntakePage() {
             equipment:          d.intake.equipment ?? [],
             availableDays:      d.intake.availableDays ?? [],
             movementsToAvoid:   d.intake.movementsToAvoid ?? '',
-            startingWeightKg:   d.intake.startingWeightKg != null ? String(d.intake.startingWeightKg) : '',
+            startingWeight:     weightKg != null ? wToDisplay(weightKg) : '',
             measurements: {
-              chest: d.intake.measurements?.['chest'] != null ? String(d.intake.measurements['chest']) : '',
-              waist: d.intake.measurements?.['waist'] != null ? String(d.intake.measurements['waist']) : '',
-              hips:  d.intake.measurements?.['hips']  != null ? String(d.intake.measurements['hips'])  : '',
+              chest: d.intake.measurements?.['chest'] != null ? bToDisplay(d.intake.measurements['chest']) : '',
+              waist: d.intake.measurements?.['waist'] != null ? bToDisplay(d.intake.measurements['waist']) : '',
+              hips:  d.intake.measurements?.['hips']  != null ? bToDisplay(d.intake.measurements['hips'])  : '',
             },
           })
         }
       })
       .finally(() => setLoading(false))
-  }, [])
+  }, [wToDisplay, bToDisplay])
 
   const toggle = (key: 'goals' | 'equipment', val: string) => {
     setForm(prev => ({
@@ -96,10 +103,15 @@ export default function IntakePage() {
 
   const handleSubmit = async () => {
     setSubmitting(true)
+    // Convert display-unit values back to SI for storage
+    const weightKg = wFromInput(form.startingWeight)
     const measurements: Record<string, number> = {}
-    if (form.measurements.chest) measurements['chest'] = parseFloat(form.measurements.chest)
-    if (form.measurements.waist) measurements['waist'] = parseFloat(form.measurements.waist)
-    if (form.measurements.hips)  measurements['hips']  = parseFloat(form.measurements.hips)
+    const chestCm = bFromInput(form.measurements.chest)
+    const waistCm = bFromInput(form.measurements.waist)
+    const hipsCm  = bFromInput(form.measurements.hips)
+    if (chestCm != null) measurements['chest'] = chestCm
+    if (waistCm != null) measurements['waist'] = waistCm
+    if (hipsCm  != null) measurements['hips']  = hipsCm
 
     await fetch('/api/training/intake', {
       method: 'POST',
@@ -111,7 +123,7 @@ export default function IntakePage() {
         equipment:          form.equipment,
         availableDays:      form.availableDays,
         movementsToAvoid:   form.movementsToAvoid.trim() || undefined,
-        startingWeightKg:   form.startingWeightKg ? parseFloat(form.startingWeightKg) : null,
+        startingWeightKg:   weightKg ?? null,
         measurements:       Object.keys(measurements).length ? measurements : null,
         submit:             true,
       }),
@@ -135,8 +147,15 @@ export default function IntakePage() {
     </div>
   )
 
+  const weightLabel   = `Weight (${wUnit})`
+  const weightPlaceholder = wUnit === 'lbs' ? 'e.g. 180' : 'e.g. 82'
+  const lengthLabel   = bUnit === 'in' ? 'in' : 'cm'
+
   if (screen === 'review') {
     const expLabel = EXPERIENCE_OPTIONS.find(e => e.value === form.trainingExperience)?.label
+    const fmtMeasurements = [form.measurements.chest, form.measurements.waist, form.measurements.hips]
+      .map(v => v ? `${v} ${lengthLabel}` : '—').join(' / ')
+
     return (
       <div className="mx-auto max-w-2xl px-4 py-6 md:px-8 pb-32">
         <div className="flex items-center gap-3 mb-6">
@@ -165,10 +184,8 @@ export default function IntakePage() {
             ['Equipment',           form.equipment.length ? form.equipment.join(', ') : '—'],
             ['Training days',       form.availableDays.length ? form.availableDays.map(d => DAY_LABELS[d]).join(', ') : '—'],
             ['Avoid',               form.movementsToAvoid || '—'],
-            ['Starting weight',     form.startingWeightKg ? `${form.startingWeightKg} kg` : '—'],
-            ['Chest / Waist / Hips',
-              [form.measurements.chest, form.measurements.waist, form.measurements.hips]
-                .map(v => v ? `${v} cm` : '—').join(' / ')],
+            ['Starting weight',     form.startingWeight ? `${form.startingWeight} ${wUnit}` : '—'],
+            ['Chest / Waist / Hips', fmtMeasurements],
           ] as [string, string][]).map(([label, val]) => (
             <div key={label} className="flex gap-4 px-4 py-3">
               <span className="text-xs font-semibold text-zinc-400 w-32 shrink-0 pt-0.5">{label}</span>
@@ -320,24 +337,26 @@ export default function IntakePage() {
             Starting measurements{' '}
             <span className="font-normal text-zinc-400">(optional)</span>
           </p>
-          <p className="text-xs text-zinc-400 mb-3">All in kg / cm</p>
+          <p className="text-xs text-zinc-400 mb-3">
+            {wUnit === 'lbs' ? 'Weight in lb, body measurements in in' : 'Weight in kg, body measurements in cm'}
+          </p>
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="text-xs text-zinc-400 block mb-1">Weight (kg)</label>
+              <label className="text-xs text-zinc-400 block mb-1">{weightLabel}</label>
               <input
                 type="number"
-                placeholder="e.g. 82"
-                value={form.startingWeightKg}
-                onChange={e => setForm(p => ({ ...p, startingWeightKg: e.target.value }))}
+                placeholder={weightPlaceholder}
+                value={form.startingWeight}
+                onChange={e => setForm(p => ({ ...p, startingWeight: e.target.value }))}
                 className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"
               />
             </div>
             {(['chest', 'waist', 'hips'] as const).map(m => (
               <div key={m}>
-                <label className="text-xs text-zinc-400 block mb-1 capitalize">{m} (cm)</label>
+                <label className="text-xs text-zinc-400 block mb-1 capitalize">{m} ({lengthLabel})</label>
                 <input
                   type="number"
-                  placeholder="cm"
+                  placeholder={lengthLabel}
                   value={form.measurements[m]}
                   onChange={e => setForm(p => ({ ...p, measurements: { ...p.measurements, [m]: e.target.value } }))}
                   className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none"

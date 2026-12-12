@@ -3,6 +3,7 @@
 import { use, useEffect, useLayoutEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
+import { useBodyUnit } from '@/lib/hooks/use-body-unit'
 import { describeResult, metricLabels, type ResultSet } from '@/lib/trainer/results'
 import { ClientNutrition } from '@/components/trainer/ClientNutrition'
 import Link from 'next/link'
@@ -130,21 +131,28 @@ function NoteComposer({ clientId, onSaved }: { clientId: string; onSaved: () => 
 }
 
 function TargetSetter({ clientId, onSaved }: { clientId: string; onSaved: () => void }) {
+  const { unit: wUnit, fromInput: wFromInput } = useWeightUnit()
   const [type, setType] = useState(TARGET_OPTIONS[0].type)
   const [value, setValue] = useState('')
   const [saving, setSaving] = useState(false)
   const [open, setOpen] = useState(false)
 
   const selected = TARGET_OPTIONS.find(o => o.type === type) ?? TARGET_OPTIONS[0]
+  const isBodyWeight = type === 'body_weight_kg'
+  // Display unit label: lbs/kg for body weight, otherwise the stored unit label
+  const displayUnit = isBodyWeight ? wUnit : selected.unit
+  const displayPlaceholder = isBodyWeight ? (wUnit === 'lbs' ? '220' : '100') : selected.placeholder
 
   const handleSave = async () => {
     const v = parseFloat(value)
     if (isNaN(v) || v <= 0) return
     setSaving(true)
+    // Convert lbs → kg before storing body weight
+    const storedValue = isBodyWeight ? (wFromInput(value) ?? v) : v
     await fetch(`/api/trainer/clients/${clientId}/targets`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetType: type, targetValue: v, unit: selected.unit }),
+      body: JSON.stringify({ targetType: type, targetValue: storedValue, unit: selected.unit }),
     })
     setValue('')
     setOpen(false)
@@ -177,10 +185,10 @@ function TargetSetter({ clientId, onSaved }: { clientId: string; onSaved: () => 
           type="number"
           value={value}
           onChange={e => setValue(e.target.value)}
-          placeholder={selected.placeholder}
+          placeholder={displayPlaceholder}
           className="w-24 rounded-lg border border-zinc-200 dark:border-zinc-600 bg-white dark:bg-zinc-700 px-2 py-1.5 text-xs text-zinc-900 dark:text-white focus:outline-none text-center"
         />
-        <span className="flex items-center text-xs text-zinc-400">{selected.unit}</span>
+        <span className="flex items-center text-xs text-zinc-400">{displayUnit}</span>
       </div>
       <div className="flex gap-2 justify-end">
         <button onClick={() => setOpen(false)} className="text-xs text-zinc-400 hover:text-zinc-600 transition-colors">Cancel</button>
@@ -831,6 +839,8 @@ function TrainerScheduleTab({
   clientId: string
   programs: TrainerProgramBrief[] | null
 }) {
+  const { unit: schedUnit, toDisplay: schedToDisplay } = useWeightUnit()
+  const schedWeight = (kg: number) => schedToDisplay(kg) + ' ' + schedUnit
   const today = new Date().toISOString().slice(0, 10)
   const [year, setYear]           = useState(() => parseInt(today.slice(0, 4)))
   const [month, setMonth]         = useState(() => parseInt(today.slice(5, 7)))
@@ -1028,7 +1038,7 @@ function TrainerScheduleTab({
                                   : '—'}
                               </td>
                               <td className="py-1">
-                                {s.targetWeightKg ? `${s.targetWeightKg} kg` : '—'}
+                                {s.targetWeightKg ? schedWeight(Number(s.targetWeightKg)) : '—'}
                               </td>
                             </tr>
                           ))}
@@ -1096,6 +1106,7 @@ function TrainerScheduleTab({
 export default function ClientDetailPage({ params }: { params: Promise<{ clientId: string }> }) {
   const { unit, toDisplay } = useWeightUnit()
   const weight = (kg: number) => toDisplay(kg) + ' ' + unit
+  const { unit: bUnit, toDisplay: bToDisplay } = useBodyUnit()
   const { clientId } = use(params)
   const router = useRouter()
   const [detail, setDetail] = useState<ClientDetail | null>(null)
@@ -1302,10 +1313,10 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
                       <div>
                         <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">Starting measurements</p>
                         <div className="flex flex-wrap gap-3 text-sm text-zinc-700 dark:text-zinc-300">
-                          {intake.startingWeightKg && <span>Weight: {intake.startingWeightKg} kg</span>}
-                          {intake.measurements?.['chest'] && <span>Chest: {intake.measurements['chest']} cm</span>}
-                          {intake.measurements?.['waist'] && <span>Waist: {intake.measurements['waist']} cm</span>}
-                          {intake.measurements?.['hips']  && <span>Hips: {intake.measurements['hips']} cm</span>}
+                          {intake.startingWeightKg && <span>Weight: {weight(Number(intake.startingWeightKg))}</span>}
+                          {intake.measurements?.['chest'] && <span>Chest: {bToDisplay(intake.measurements['chest'])} {bUnit}</span>}
+                          {intake.measurements?.['waist'] && <span>Waist: {bToDisplay(intake.measurements['waist'])} {bUnit}</span>}
+                          {intake.measurements?.['hips']  && <span>Hips: {bToDisplay(intake.measurements['hips'])} {bUnit}</span>}
                         </div>
                       </div>
                     )}
@@ -1345,7 +1356,9 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
                 {trainerTargets.map((t, i) => (
                   <div key={i} className="flex items-center justify-between text-sm">
                     <span className="text-zinc-500 capitalize">{t.targetType.replace(/_/g, ' ')}</span>
-                    <span className="font-semibold text-zinc-900 dark:text-white">{t.targetValue} {t.unit}</span>
+                    <span className="font-semibold text-zinc-900 dark:text-white">
+                      {t.targetType === 'body_weight_kg' ? weight(t.targetValue) : `${t.targetValue} ${t.unit}`}
+                    </span>
                   </div>
                 ))}
               </div>
