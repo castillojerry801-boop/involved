@@ -8,6 +8,7 @@ import { getExerciseById } from '@/lib/exercises'
 import { prefetchYmvMeta } from '@/lib/ymove/resolver'
 import { ExerciseMedia } from '@/components/training/ExerciseMedia'
 import { getWeightUnit, kgToUnit } from '@/lib/weight-unit.server'
+import { WorkoutReuseButton } from '@/components/training/WorkoutReuseButton'
 
 function MuscleChip({ label, variant }: { label: string; variant: 'primary' | 'secondary' }) {
   const cls = variant === 'primary'
@@ -90,6 +91,11 @@ export default async function WorkoutHistoryPage({ params }: { params: Promise<{
   return (
     <div className="mx-auto max-w-2xl px-4 py-8 md:px-8">
       <PageHeader title={workout.title} backHref="/training" subtitle={date ?? undefined} />
+      {workout.status === 'completed' && workout.exercises.length > 0 && (
+        <div className="mb-5">
+          <WorkoutReuseButton source={{ kind: 'recent', id }} label="Do workout again" />
+        </div>
+      )}
 
       {/* Stats strip */}
       <div className="mb-6 grid grid-cols-3 gap-3">

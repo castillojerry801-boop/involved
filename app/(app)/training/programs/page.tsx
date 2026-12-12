@@ -64,17 +64,17 @@ export default async function ProgramsPage() {
               </summary>
               <div className="flex flex-col gap-2 px-3 pb-3">
                 {starterPrograms.filter(program => program.category === category).map(program => (
-                  <Link
+                  <div
                     key={program.slug}
-                    href={`/training/programs/new?starter=${program.slug}`}
-                    className="flex items-center gap-3 rounded-2xl border border-zinc-200 bg-white px-4 py-4 hover:border-emerald-500 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-emerald-500"
+                    className="rounded-2xl border border-zinc-200 bg-white px-4 py-4 dark:border-zinc-800 dark:bg-zinc-900"
                   >
-                    <div className="flex-1">
-                      <p className="text-sm font-semibold text-zinc-900 dark:text-white">{program.name}</p>
-                      <p className="text-xs text-zinc-500 dark:text-zinc-400">{program.summary}</p>
+                    <p className="text-sm font-semibold text-zinc-900 dark:text-white">{program.name}</p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{program.summary}</p>
+                    <div className="mt-3 flex flex-wrap gap-4 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                      <Link href={`/training/choose-workout?program=${program.slug}#${program.slug}`}>Choose a workout</Link>
+                      <Link href={`/training/programs/new?starter=${program.slug}`}>Customize program</Link>
                     </div>
-                    <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-zinc-400" />
-                  </Link>
+                  </div>
                 ))}
               </div>
             </details>

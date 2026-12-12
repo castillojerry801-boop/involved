@@ -59,6 +59,7 @@ export async function acceptInvitation(
   if (invitation.expiresAt < new Date()) throw new Error('Invitation has expired')
 
   const trainerId = invitation.trainerId
+  if (trainerId === clientId) throw new Error("You can’t accept your own trainer invitation")
 
   // Ensure no existing active relationship
   const existing = await prisma.trainerClientRelationship.findUnique({
