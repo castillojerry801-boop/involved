@@ -49,21 +49,42 @@ export async function GET(_req: NextRequest) {
       orderBy: { acceptedAt: 'asc' },
     })
 
-    // Fetch per-client counts in parallel
+    // Fetch per-client counts + engagement data in parallel
     const summaries = await Promise.all(
       relationships.map(async rel => {
         const clientId = rel.clientId
-        const [workoutsThisWeek, missedThisWeek] = await Promise.all([
+        const relId    = rel.id
+
+        const [workoutsThisWeek, missedThisWeek, thread, pendingCi, nextCi] = await Promise.all([
           prisma.workout.count({
             where: { userId: clientId, status: 'completed', completedAt: { gte: weekStart } },
           }),
           prisma.workout.count({
             where: { userId: clientId, status: 'skipped', scheduledDate: { gte: weekStart } },
           }),
+          prisma.trainerClientThread.findUnique({
+            where:  { trainerId_clientId: { trainerId: user.id, clientId } },
+            select: { id: true },
+          }),
+          prisma.checkIn.findFirst({
+            where:  { relationshipId: relId, status: 'submitted' },
+            select: { id: true },
+          }),
+          prisma.checkIn.findFirst({
+            where:   { relationshipId: relId, status: 'scheduled', schedule: { pausedAt: null } },
+            orderBy: { dueDate: 'asc' },
+            select:  { dueDate: true },
+          }),
         ])
 
+        const unreadMessages = thread
+          ? await prisma.trainerClientMessage.count({
+              where: { threadId: thread.id, senderId: clientId, readAt: null },
+            })
+          : 0
+
         return {
-          relationshipId:   rel.id,
+          relationshipId:   relId,
           clientId,
           displayName:      rel.client.displayName,
           avatarUrl:        rel.client.avatarUrl,
@@ -77,6 +98,9 @@ export async function GET(_req: NextRequest) {
           weeklyTarget:     rel.client.weeklyTargets[0]?.targetValue ?? null,
           workoutsThisWeek,
           missedThisWeek,
+          unreadMessages,
+          pendingCheckIn:   !!pendingCi,
+          nextCheckInDate:  nextCi ? (nextCi.dueDate as Date).toISOString().slice(0, 10) : null,
         }
       })
     )

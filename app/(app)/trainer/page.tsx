@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import Link from 'next/link'
-import { Users, Plus, FileText, Dumbbell, Trophy, AlertTriangle, Loader2, ChevronRight, Zap } from 'lucide-react'
+import { Users, Plus, FileText, Dumbbell, Trophy, AlertTriangle, Loader2, ChevronRight, Zap, MessageCircle, CalendarCheck } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface ClientSummary {
@@ -15,6 +15,9 @@ interface ClientSummary {
   missedThisWeek:   number
   goals:            Array<{ type: string; title: string }>
   latestPR:         { exerciseId: string; metric: string; value: number; unit: string } | null
+  unreadMessages:   number
+  pendingCheckIn:   boolean
+  nextCheckInDate:  string | null
 }
 
 function initials(name: string | null) {
@@ -29,68 +32,101 @@ function ClientCard({ client }: { client: ClientSummary }) {
     : false
 
   return (
-    <Link href={`/trainer/clients/${client.clientId}`}>
-      <div className={cn(
-        'rounded-2xl border bg-white dark:bg-zinc-900 p-4 hover:shadow-sm transition-all cursor-pointer',
-        atRisk ? 'border-amber-200 dark:border-amber-800/40' : 'border-zinc-100 dark:border-zinc-800'
-      )}>
-        <div className="flex items-center gap-3 mb-3">
-          <div className={cn(
-            'flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-black',
-            atRisk
-              ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400'
-              : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
-          )}>
-            {initials(client.displayName)}
-          </div>
-          <div className="flex-1 min-w-0">
-            <p className="font-bold text-sm text-zinc-900 dark:text-white truncate">
-              {client.displayName ?? 'Unnamed Client'}
-            </p>
-            {client.fitnessLevel && (
-              <p className="text-xs text-zinc-400 capitalize">{client.fitnessLevel}</p>
-            )}
-          </div>
-          {atRisk && <AlertTriangle className="size-4 text-amber-500 shrink-0" />}
-          {onTrack && !atRisk && <Zap className="size-4 text-emerald-500 shrink-0" />}
+    <div className={cn(
+      'relative rounded-2xl border bg-white dark:bg-zinc-900 p-4 hover:shadow-sm transition-all',
+      atRisk ? 'border-amber-200 dark:border-amber-800/40' : 'border-zinc-100 dark:border-zinc-800'
+    )}>
+      <Link
+        href={`/trainer/clients/${client.clientId}`}
+        aria-label={`Open ${client.displayName ?? 'client'} overview`}
+        className="absolute inset-0 rounded-2xl focus-visible:outline-2 focus-visible:outline-emerald-500"
+      />
+      <div className="flex items-center gap-3 mb-3">
+        <div className={cn(
+          'flex size-10 shrink-0 items-center justify-center rounded-full text-sm font-black',
+          atRisk
+            ? 'bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400'
+            : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300'
+        )}>
+          {initials(client.displayName)}
         </div>
-
-        {client.weeklyTarget ? (
-          <div className="mb-3">
-            <div className="flex justify-between text-xs text-zinc-500 mb-1">
-              <span>This week</span>
-              <span className={cn(
-                'font-semibold',
-                onTrack ? 'text-emerald-600 dark:text-emerald-400' : atRisk ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-700 dark:text-zinc-300'
-              )}>
-                {client.workoutsThisWeek}/{client.weeklyTarget}
-              </span>
-            </div>
-            <div className="h-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
-              <div
-                className={cn('h-full rounded-full transition-all', onTrack ? 'bg-emerald-500' : atRisk ? 'bg-amber-400' : 'bg-zinc-400')}
-                style={{ width: `${Math.min((client.workoutsThisWeek / client.weeklyTarget) * 100, 100)}%` }}
-              />
-            </div>
-          </div>
-        ) : null}
-
-        {client.lastWorkout ? (
-          <p className="text-xs text-zinc-400 truncate">
-            Last: {client.lastWorkout.title} · {client.lastWorkout.date}
+        <div className="flex-1 min-w-0">
+          <p className="font-bold text-sm text-zinc-900 dark:text-white truncate">
+            {client.displayName ?? 'Unnamed Client'}
           </p>
-        ) : (
-          <p className="text-xs text-zinc-300 dark:text-zinc-600">No workouts yet</p>
-        )}
-
-        {client.latestPR && (
-          <div className="mt-2 flex items-center gap-1 text-xs text-amber-500">
-            <Trophy className="size-3" />
-            <span>PR — {client.latestPR.metric} {client.latestPR.value}{client.latestPR.unit}</span>
-          </div>
-        )}
+          {client.fitnessLevel && (
+            <p className="text-xs text-zinc-400 capitalize">{client.fitnessLevel}</p>
+          )}
+        </div>
+        {atRisk && <AlertTriangle className="size-4 text-amber-500 shrink-0" />}
+        {onTrack && !atRisk && <Zap className="size-4 text-emerald-500 shrink-0" />}
       </div>
-    </Link>
+
+      {client.weeklyTarget ? (
+        <div className="mb-3">
+          <div className="flex justify-between text-xs text-zinc-500 mb-1">
+            <span>This week</span>
+            <span className={cn(
+              'font-semibold',
+              onTrack ? 'text-emerald-600 dark:text-emerald-400' : atRisk ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-700 dark:text-zinc-300'
+            )}>
+              {client.workoutsThisWeek}/{client.weeklyTarget}
+            </span>
+          </div>
+          <div className="h-1.5 rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
+            <div
+              className={cn('h-full rounded-full transition-all', onTrack ? 'bg-emerald-500' : atRisk ? 'bg-amber-400' : 'bg-zinc-400')}
+              style={{ width: `${Math.min((client.workoutsThisWeek / client.weeklyTarget) * 100, 100)}%` }}
+            />
+          </div>
+        </div>
+      ) : null}
+
+      {client.lastWorkout ? (
+        <p className="text-xs text-zinc-400 truncate">
+          Last: {client.lastWorkout.title} · {client.lastWorkout.date}
+        </p>
+      ) : (
+        <p className="text-xs text-zinc-300 dark:text-zinc-600">No workouts yet</p>
+      )}
+
+      {client.nextCheckInDate && !client.pendingCheckIn && (
+        <p className="text-xs text-zinc-400 mt-1 truncate">
+          Next check-in: {client.nextCheckInDate}
+        </p>
+      )}
+
+      {client.latestPR && (
+        <div className="mt-2 flex items-center gap-1 text-xs text-amber-500">
+          <Trophy className="size-3" />
+          <span>PR — {client.latestPR.metric} {client.latestPR.value}{client.latestPR.unit}</span>
+        </div>
+      )}
+
+      {(client.unreadMessages > 0 || client.pendingCheckIn) && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {client.unreadMessages > 0 && (
+            <Link
+              href={`/trainer/clients/${client.clientId}?tab=messages`}
+              aria-label={`${client.unreadMessages} unread messages from ${client.displayName ?? 'client'}`}
+              className="relative z-10 inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-900/30 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 hover:bg-emerald-200 dark:hover:bg-emerald-900/50 transition-colors"
+            >
+              <MessageCircle className="size-3" />
+              {client.unreadMessages}
+            </Link>
+          )}
+          {client.pendingCheckIn && (
+            <Link
+              href={`/trainer/clients/${client.clientId}?tab=overview`}
+              className="relative z-10 inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/30 px-2 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-400 hover:bg-amber-200 dark:hover:bg-amber-900/50 transition-colors"
+            >
+              <CalendarCheck className="size-3" />
+              Check-in ready
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
