@@ -5,7 +5,8 @@
  * POST /api/training/measurements — 401, 400 missing fields, 400 negative, 400 invalid date, 201 creates
  * GET /api/trainer/clients/[clientId]/measurements — 401, 403 sharing disabled, 403 unrelated, 200
  * POST /api/trainer/clients/[clientId]/measurements — 403 trainerCanLog false, 201 creates
- * PATCH /api/training/measurements/sharing — 401, 200 updates flags
+ * PATCH /api/training/measurements/sharing — 401, 403 trainer-caller, 200 updates, cascade off, 400 invalid combo
+ * GET /api/training/measurements/sharing — 200 defaults false/false when no consent row
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
@@ -20,9 +21,10 @@ const {
   mockFindUniqueIntake,
   mockFindManyEntries,
   mockCreateEntry,
-  mockUpdateRel,
   mockFindUniqueTrainerProfile,
   mockAssertTrainerClientAccess,
+  mockUpsertConsent,
+  mockDeleteManyConsent,
 } = vi.hoisted(() => ({
   mockGetUser:                   vi.fn(),
   mockFindFirstRel:              vi.fn(),
@@ -30,9 +32,10 @@ const {
   mockFindUniqueIntake:          vi.fn(),
   mockFindManyEntries:           vi.fn(),
   mockCreateEntry:               vi.fn(),
-  mockUpdateRel:                 vi.fn(),
   mockFindUniqueTrainerProfile:  vi.fn(),
   mockAssertTrainerClientAccess: vi.fn(),
+  mockUpsertConsent:             vi.fn(),
+  mockDeleteManyConsent:         vi.fn(),
 }))
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -44,7 +47,6 @@ vi.mock('@/lib/prisma', () => ({
     trainerClientRelationship: {
       findFirst:  mockFindFirstRel,
       findUnique: mockFindUniqueRel,
-      update:     mockUpdateRel,
     },
     trainerClientIntake: {
       findUnique: mockFindUniqueIntake,
@@ -55,6 +57,10 @@ vi.mock('@/lib/prisma', () => ({
     },
     trainerProfile: {
       findUnique: mockFindUniqueTrainerProfile,
+    },
+    trainerMeasurementConsent: {
+      upsert:     mockUpsertConsent,
+      deleteMany: mockDeleteManyConsent,
     },
   },
 }))
@@ -74,8 +80,24 @@ const CLIENT_ID  = 'client-uuid'
 const REL_ID     = 'rel-uuid'
 
 const ACTIVE_REL = { id: REL_ID, trainerId: TRAINER_ID }
-const REL_WITH_SHARING = { id: REL_ID, measurementSharing: true, trainerCanLog: true }
-const REL_NO_SHARING   = { id: REL_ID, measurementSharing: false, trainerCanLog: false }
+const REL_WITH_CONSENT = {
+  id: REL_ID,
+  measurementConsent: { measurementSharing: true,  trainerCanLog: true  },
+}
+const REL_NO_CONSENT = {
+  id: REL_ID,
+  measurementConsent: { measurementSharing: false, trainerCanLog: false },
+}
+
+// For sharing endpoint (includes clientId for trainer-403 check)
+const SHARING_REL_CLIENT = {
+  id: REL_ID, clientId: CLIENT_ID,
+  measurementConsent: { measurementSharing: false, trainerCanLog: false },
+}
+const SHARING_REL_TRAINER = {
+  id: REL_ID, clientId: CLIENT_ID,  // clientId is NOT the caller (TRAINER_ID)
+  measurementConsent: null,
+}
 
 const SAMPLE_ENTRY = {
   id: 'entry-uuid',
@@ -109,6 +131,7 @@ beforeEach(() => {
   mockFindUniqueIntake.mockResolvedValue(null)
   mockFindUniqueTrainerProfile.mockResolvedValue(null)
   mockAssertTrainerClientAccess.mockResolvedValue(undefined)
+  mockUpsertConsent.mockResolvedValue({})
 })
 
 // ── Client GET ────────────────────────────────────────────────────────────────
@@ -121,7 +144,7 @@ describe('GET /api/training/measurements', () => {
   })
 
   it('200 returns empty entries and null baseline when no intake', async () => {
-    mockFindUniqueRel.mockResolvedValueOnce({ id: REL_ID, measurementSharing: false, trainerCanLog: false })
+    mockFindUniqueRel.mockResolvedValueOnce({ id: REL_ID, measurementConsent: { measurementSharing: false, trainerCanLog: false } })
     const res = await clientGET(makeReq())
     expect(res.status).toBe(200)
     const body = await res.json() as { entries: unknown[]; baseline: null }
@@ -131,7 +154,7 @@ describe('GET /api/training/measurements', () => {
 
   it('200 returns entries sorted desc', async () => {
     mockFindManyEntries.mockResolvedValueOnce([SAMPLE_ENTRY])
-    mockFindUniqueRel.mockResolvedValueOnce({ id: REL_ID, measurementSharing: true, trainerCanLog: false })
+    mockFindUniqueRel.mockResolvedValueOnce({ id: REL_ID, measurementConsent: { measurementSharing: true, trainerCanLog: false } })
     const res = await clientGET(makeReq())
     expect(res.status).toBe(200)
     const body = await res.json() as { entries: unknown[] }
@@ -189,7 +212,7 @@ describe('GET /api/trainer/clients/[clientId]/measurements', () => {
 
   it('403 when sharing disabled', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: TRAINER_ID } } })
-    mockFindUniqueRel.mockResolvedValueOnce(REL_NO_SHARING)
+    mockFindUniqueRel.mockResolvedValueOnce(REL_NO_CONSENT)
     const res = await trainerGET(makeReq(), makeParams(CLIENT_ID))
     expect(res.status).toBe(403)
     const body = await res.json() as { sharingDisabled: boolean }
@@ -205,7 +228,7 @@ describe('GET /api/trainer/clients/[clientId]/measurements', () => {
 
   it('200 returns entries and baseline when sharing enabled', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: TRAINER_ID } } })
-    mockFindUniqueRel.mockResolvedValueOnce(REL_WITH_SHARING)
+    mockFindUniqueRel.mockResolvedValueOnce(REL_WITH_CONSENT)
     mockFindManyEntries.mockResolvedValueOnce([SAMPLE_ENTRY])
     mockFindUniqueIntake.mockResolvedValueOnce(null)
     const res = await trainerGET(makeReq(), makeParams(CLIENT_ID))
@@ -220,14 +243,14 @@ describe('GET /api/trainer/clients/[clientId]/measurements', () => {
 describe('POST /api/trainer/clients/[clientId]/measurements', () => {
   it('403 when trainerCanLog is false', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: TRAINER_ID } } })
-    mockFindUniqueRel.mockResolvedValueOnce({ id: REL_ID, measurementSharing: true, trainerCanLog: false })
+    mockFindUniqueRel.mockResolvedValueOnce({ id: REL_ID, measurementConsent: { measurementSharing: true, trainerCanLog: false } })
     const res = await trainerPOST(makeReq({ date: '2026-12-11', waistCm: 80 }), makeParams(CLIENT_ID))
     expect(res.status).toBe(403)
   })
 
   it('201 creates entry with loggedByUserId = trainer', async () => {
     mockGetUser.mockResolvedValueOnce({ data: { user: { id: TRAINER_ID } } })
-    mockFindUniqueRel.mockResolvedValueOnce(REL_WITH_SHARING)
+    mockFindUniqueRel.mockResolvedValueOnce(REL_WITH_CONSENT)
     mockCreateEntry.mockResolvedValueOnce({ ...SAMPLE_ENTRY, loggedByUserId: TRAINER_ID, waistCm: 80, loggedByUser: { id: TRAINER_ID, displayName: 'Jerry' } })
     const res = await trainerPOST(makeReq({ date: '2026-12-11', waistCm: 80 }), makeParams(CLIENT_ID))
     expect(res.status).toBe(201)
@@ -246,22 +269,63 @@ describe('PATCH /api/training/measurements/sharing', () => {
     expect(res.status).toBe(401)
   })
 
-  it('200 updates sharing flags', async () => {
-    mockFindFirstRel.mockResolvedValueOnce({ id: REL_ID, measurementSharing: false, trainerCanLog: false })
-    mockUpdateRel.mockResolvedValueOnce({ measurementSharing: true, trainerCanLog: false })
+  it('403 when caller is the trainer (not the client)', async () => {
+    mockGetUser.mockResolvedValueOnce({ data: { user: { id: TRAINER_ID } } })
+    // findFirst returns a rel where clientId = CLIENT_ID, so TRAINER_ID !== clientId
+    mockFindFirstRel.mockResolvedValueOnce(SHARING_REL_TRAINER)
+    const res = await sharingPATCH(makePatch({ measurementSharing: true }))
+    expect(res.status).toBe(403)
+  })
+
+  it('200 updates sharing flags via upsert', async () => {
+    mockFindFirstRel.mockResolvedValueOnce({ ...SHARING_REL_CLIENT, measurementConsent: null })
     const res = await sharingPATCH(makePatch({ measurementSharing: true }))
     expect(res.status).toBe(200)
+    expect(mockUpsertConsent).toHaveBeenCalled()
     const body = await res.json() as { measurementSharing: boolean }
     expect(body.measurementSharing).toBe(true)
   })
 
-  it('turning off sharing also disables trainerCanLog', async () => {
-    mockFindFirstRel.mockResolvedValueOnce({ id: REL_ID, measurementSharing: true, trainerCanLog: true })
-    mockUpdateRel.mockResolvedValueOnce({ measurementSharing: false, trainerCanLog: false })
+  it('turning off sharing auto-revokes trainerCanLog in upsert', async () => {
+    mockFindFirstRel.mockResolvedValueOnce({
+      ...SHARING_REL_CLIENT,
+      measurementConsent: { measurementSharing: true, trainerCanLog: true },
+    })
     const res = await sharingPATCH(makePatch({ measurementSharing: false }))
     expect(res.status).toBe(200)
-    expect(mockUpdateRel).toHaveBeenCalledWith(expect.objectContaining({
-      data: expect.objectContaining({ measurementSharing: false, trainerCanLog: false }),
+    expect(mockUpsertConsent).toHaveBeenCalledWith(expect.objectContaining({
+      update: expect.objectContaining({ measurementSharing: false, trainerCanLog: false }),
     }))
+    const body = await res.json() as { measurementSharing: boolean; trainerCanLog: boolean }
+    expect(body.trainerCanLog).toBe(false)
+  })
+
+  it('400 when setting trainerCanLog=true without measurementSharing', async () => {
+    mockFindFirstRel.mockResolvedValueOnce({
+      ...SHARING_REL_CLIENT,
+      measurementConsent: { measurementSharing: false, trainerCanLog: false },
+    })
+    const res = await sharingPATCH(makePatch({ trainerCanLog: true }))
+    expect(res.status).toBe(400)
+    expect(mockUpsertConsent).not.toHaveBeenCalled()
+  })
+})
+
+// ── Sharing GET — defaults ────────────────────────────────────────────────────
+
+describe('GET /api/training/measurements/sharing', () => {
+  it('200 returns false/false when no consent row (simulates post-reactivation state)', async () => {
+    mockFindFirstRel.mockResolvedValueOnce({ id: REL_ID, measurementConsent: null })
+    const res = await sharingGET(makeReq())
+    expect(res.status).toBe(200)
+    const body = await res.json() as { measurementSharing: boolean; trainerCanLog: boolean }
+    expect(body.measurementSharing).toBe(false)
+    expect(body.trainerCanLog).toBe(false)
+  })
+
+  it('401 when unauthenticated', async () => {
+    mockGetUser.mockResolvedValueOnce({ data: { user: null } })
+    const res = await sharingGET(makeReq())
+    expect(res.status).toBe(401)
   })
 })

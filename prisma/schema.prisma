@@ -916,9 +916,8 @@ model TrainerClientRelationship {
   updatedAt            DateTime            @updatedAt @map("updated_at")
 
   nutritionSharing   TrainerNutritionSharing?
+  measurementConsent TrainerMeasurementConsent?
   intake             TrainerClientIntake?
-  measurementSharing Boolean @default(false) @map("measurement_sharing")
-  trainerCanLog      Boolean @default(false) @map("trainer_can_log")
   bodyMeasurements   BodyMeasurementEntry[]
 
   trainer TrainerProfile @relation("TrainerClients", fields: [trainerId], references: [userId], onDelete: Cascade)
@@ -2173,4 +2172,16 @@ model TrainerNutritionSharing {
   relationship TrainerClientRelationship @relation(fields: [relationshipId], references: [id], onDelete: Cascade)
 
   @@map("trainer_nutrition_sharing")
+}
+
+model TrainerMeasurementConsent {
+  relationshipId     String    @id @map("relationship_id") @db.Uuid
+  measurementSharing Boolean   @default(false) @map("measurement_sharing")
+  trainerCanLog      Boolean   @default(false) @map("trainer_can_log")
+  grantedAt          DateTime? @map("granted_at")
+  revokedAt          DateTime? @map("revoked_at")
+
+  relationship TrainerClientRelationship @relation(fields: [relationshipId], references: [id], onDelete: Cascade)
+
+  @@map("trainer_measurement_consents")
 }

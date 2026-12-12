@@ -1,7 +1,22 @@
--- AlterTable: add measurement sharing flags to trainer_client_relationships
-ALTER TABLE "trainer_client_relationships"
-  ADD COLUMN "measurement_sharing" BOOLEAN NOT NULL DEFAULT false,
-  ADD COLUMN "trainer_can_log"     BOOLEAN NOT NULL DEFAULT false;
+-- CreateTable: trainer_measurement_consents (server-only consent table)
+CREATE TABLE "trainer_measurement_consents" (
+    "relationship_id"    UUID    NOT NULL,
+    "measurement_sharing" BOOLEAN NOT NULL DEFAULT false,
+    "trainer_can_log"    BOOLEAN NOT NULL DEFAULT false,
+    "granted_at"         TIMESTAMPTZ(3),
+    "revoked_at"         TIMESTAMPTZ(3),
+
+    CONSTRAINT "trainer_measurement_consents_pkey" PRIMARY KEY ("relationship_id")
+);
+
+-- AddForeignKey
+ALTER TABLE "trainer_measurement_consents"
+  ADD CONSTRAINT "trainer_measurement_consents_relationship_id_fkey"
+  FOREIGN KEY ("relationship_id") REFERENCES "trainer_client_relationships"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+
+-- RLS: revoke direct access; server-side service role bypasses RLS
+REVOKE ALL ON TABLE "public"."trainer_measurement_consents" FROM PUBLIC, anon, authenticated;
+ALTER TABLE "public"."trainer_measurement_consents" ENABLE ROW LEVEL SECURITY;
 
 -- CreateTable: body_measurement_entries
 CREATE TABLE "body_measurement_entries" (
@@ -37,5 +52,5 @@ ALTER TABLE "body_measurement_entries"
   FOREIGN KEY ("relationship_id") REFERENCES "trainer_client_relationships"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- RLS: revoke direct access; server-side service role bypasses RLS
-REVOKE ALL ON TABLE "public"."body_measurement_entries" FROM anon, authenticated;
+REVOKE ALL ON TABLE "public"."body_measurement_entries" FROM PUBLIC, anon, authenticated;
 ALTER TABLE "public"."body_measurement_entries" ENABLE ROW LEVEL SECURITY;

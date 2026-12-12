@@ -16,7 +16,7 @@ function isValidDate(str: string): boolean {
 async function getRelWithSharing(trainerId: string, clientId: string) {
   return prisma.trainerClientRelationship.findUnique({
     where: { trainerId_clientId: { trainerId, clientId } },
-    select: { id: true, measurementSharing: true, trainerCanLog: true },
+    select: { id: true, measurementConsent: { select: { measurementSharing: true, trainerCanLog: true } } },
   })
 }
 
@@ -31,7 +31,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
   catch { return Response.json({ error: 'Forbidden' }, { status: 403 }) }
 
   const rel = await getRelWithSharing(user.id, clientId)
-  if (!rel?.measurementSharing) {
+  if (!rel?.measurementConsent?.measurementSharing) {
     return Response.json({ error: 'Sharing disabled', sharingDisabled: true }, { status: 403 })
   }
 
@@ -56,7 +56,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     source:   'intake' as const,
   } : null
 
-  return Response.json({ entries, baseline, trainerCanLog: rel.trainerCanLog })
+  return Response.json({ entries, baseline, trainerCanLog: rel.measurementConsent?.trainerCanLog ?? false })
 }
 
 export async function POST(req: NextRequest, { params }: Params) {
@@ -70,8 +70,8 @@ export async function POST(req: NextRequest, { params }: Params) {
   catch { return Response.json({ error: 'Forbidden' }, { status: 403 }) }
 
   const rel = await getRelWithSharing(user.id, clientId)
-  if (!rel?.measurementSharing) return Response.json({ error: 'Sharing disabled' }, { status: 403 })
-  if (!rel.trainerCanLog) return Response.json({ error: 'Trainer logging not permitted' }, { status: 403 })
+  if (!rel?.measurementConsent?.measurementSharing) return Response.json({ error: 'Sharing disabled' }, { status: 403 })
+  if (!rel.measurementConsent?.trainerCanLog) return Response.json({ error: 'Trainer logging not permitted' }, { status: 403 })
 
   const body = await req.json() as {
     date?: string; weightKg?: number; chestCm?: number; waistCm?: number; hipsCm?: number

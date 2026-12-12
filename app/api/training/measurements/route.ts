@@ -45,7 +45,7 @@ export async function GET(_req: NextRequest) {
       }),
       prisma.trainerClientRelationship.findUnique({
         where: { id: rel.id },
-        select: { measurementSharing: true, trainerCanLog: true },
+        select: { measurementConsent: { select: { measurementSharing: true, trainerCanLog: true } } },
       }),
       prisma.trainerProfile.findUnique({
         where: { userId: rel.trainerId },
@@ -61,7 +61,8 @@ export async function GET(_req: NextRequest) {
         source:    'intake' as const,
       }
     }
-    if (relDetails) sharingState = { measurementSharing: relDetails.measurementSharing, trainerCanLog: relDetails.trainerCanLog }
+    const consent = relDetails?.measurementConsent
+    if (consent) sharingState = { measurementSharing: consent.measurementSharing, trainerCanLog: consent.trainerCanLog }
     trainerName = trainerProfile?.profile?.displayName ?? null
   }
 
