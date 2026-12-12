@@ -4,8 +4,12 @@ import { createClient } from '@/lib/supabase/server'
 import { reconcileTrainerFromRC } from '@/lib/revenuecat/reconcile-trainer'
 
 function isStarterSandboxTester(user: { email?: string; email_confirmed_at?: string }) {
-  const sandboxEmail = process.env.TRAINER_STARTER_SANDBOX_EMAIL?.trim().toLowerCase()
-  return !!sandboxEmail && !!user.email_confirmed_at && user.email?.toLowerCase() === sandboxEmail
+  const email = user.email?.toLowerCase()
+  if (!email || !user.email_confirmed_at) return false
+  return [
+    process.env.TRAINER_STARTER_SANDBOX_EMAIL,
+    process.env.TRAINER_STARTER_REVIEW_EMAIL,
+  ].some(allowedEmail => allowedEmail?.trim().toLowerCase() === email)
 }
 
 export async function GET() {
