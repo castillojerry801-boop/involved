@@ -41,6 +41,24 @@ interface Compliance { total: number; completed: number }
 interface TrainerProgramDay { id: string; name: string }
 interface TrainerProgramBrief { id: string; name: string; days: TrainerProgramDay[] }
 
+interface TrainerMeasurementEntry {
+  id:            string
+  date:          string
+  weightKg:      number | null
+  chestCm:       number | null
+  waistCm:       number | null
+  hipsCm:        number | null
+  loggedByUser:  { id: string; displayName: string | null }
+}
+interface TrainerMeasurementBaseline {
+  weightKg: number | null; chestCm: number | null; waistCm: number | null; hipsCm: number | null; source: 'intake'
+}
+interface TrainerMeasurementData {
+  entries:      TrainerMeasurementEntry[]
+  baseline:     TrainerMeasurementBaseline | null
+  trainerCanLog: boolean
+}
+
 interface ClientDetail {
   profile:          { displayName: string | null; fitnessLevel: string | null; heightCm: number | null; weightKg: number | null } | null
   goals:            Goal[]
@@ -1119,6 +1137,15 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   const [trainerPrograms, setTrainerPrograms] = useState<TrainerProgramBrief[] | null>(null)
   const [intake, setIntake] = useState<TrainerClientIntake | null | 'loading'>('loading')
   const [goalsExpanded, setGoalsExpanded] = useState(true)
+  const [mData, setMData] = useState<TrainerMeasurementData | null | 'loading'>('loading')
+  const [trainerLogOpen, setTrainerLogOpen] = useState(false)
+  const [tLogDate, setTLogDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [tLogWeight, setTLogWeight] = useState('')
+  const [tLogChest, setTLogChest] = useState('')
+  const [tLogWaist, setTLogWaist] = useState('')
+  const [tLogHips, setTLogHips] = useState('')
+  const [tLogSaving, setTLogSaving] = useState(false)
+  const [tLogError, setTLogError] = useState<string | null>(null)
   const [editingTargetId, setEditingTargetId] = useState<string | null>(null)
   const [editingTargetValue, setEditingTargetValue] = useState('')
   const [savingTargetId, setSavingTargetId] = useState<string | null>(null)
@@ -1134,13 +1161,20 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
 
   useEffect(() => { void fetchDetail() }, [fetchDetail])
 
-  // Load intake lazily when overview tab is opened
+  // Load intake and measurements lazily when overview tab is opened
   useEffect(() => {
     if (tab !== 'overview') return
     fetch(`/api/trainer/clients/${clientId}/intake`)
       .then(r => r.json())
       .then((d: { intake: TrainerClientIntake | null }) => setIntake(d.intake))
       .catch(() => setIntake(null))
+    fetch(`/api/trainer/clients/${clientId}/measurements`)
+      .then(r => r.json())
+      .then((d: TrainerMeasurementData & { sharingDisabled?: boolean }) => {
+        if (d.sharingDisabled) setMData(null)
+        else setMData(d)
+      })
+      .catch(() => setMData(null))
   }, [clientId, tab])
 
   // Load trainer programs lazily when programs or schedule tab is first opened
@@ -1156,6 +1190,24 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
   const handleRemove = async () => {
     const r = await fetch(`/api/trainer/clients/${clientId}/remove`, { method: 'POST' })
     if (r.ok) router.push('/trainer')
+  }
+
+  const handleTrainerLogSubmit = async () => {
+    const weightKg = tLogWeight ? (unit === 'lbs' ? Number(tLogWeight) / 2.20462 : Number(tLogWeight)) : undefined
+    const chestCm  = tLogChest  ? (bUnit === 'in' ? Number(tLogChest) * 2.54  : Number(tLogChest))  : undefined
+    const waistCm  = tLogWaist  ? (bUnit === 'in' ? Number(tLogWaist) * 2.54  : Number(tLogWaist))  : undefined
+    const hipsCm   = tLogHips   ? (bUnit === 'in' ? Number(tLogHips)  * 2.54  : Number(tLogHips))   : undefined
+    if (!weightKg && !chestCm && !waistCm && !hipsCm) { setTLogError('Enter at least one measurement.'); return }
+    setTLogSaving(true); setTLogError(null)
+    const r = await fetch(`/api/trainer/clients/${clientId}/measurements`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ date: tLogDate, weightKg, chestCm, waistCm, hipsCm }),
+    })
+    setTLogSaving(false)
+    if (!r.ok) { setTLogError('Failed to save. Try again.'); return }
+    const { entry } = await r.json() as { entry: TrainerMeasurementEntry }
+    setMData(prev => prev && prev !== 'loading' ? { ...prev, entries: [entry, ...prev.entries] } : prev)
+    setTLogWeight(''); setTLogChest(''); setTLogWaist(''); setTLogHips(''); setTrainerLogOpen(false)
   }
 
   const startEditTarget = (t: TrainerTarget) => {
@@ -1388,6 +1440,117 @@ export default function ClientDetailPage({ params }: { params: Promise<{ clientI
                 )}
               </div>
             )}
+          </div>
+
+          {/* Measurements */}
+          <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 overflow-hidden">
+            <div className="px-4 py-3">
+              <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide mb-2">Measurements</p>
+              {mData === 'loading' ? (
+                <div className="flex items-center gap-2 text-xs text-zinc-400"><Loader2 className="size-3.5 animate-spin" /> Loading…</div>
+              ) : mData === null ? (
+                <p className="text-xs text-zinc-400">Client hasn&apos;t shared measurements yet.</p>
+              ) : (
+                <div className="space-y-3">
+                  {/* Baseline */}
+                  {mData.baseline && (
+                    <div>
+                      <p className="text-[11px] font-semibold text-zinc-400 uppercase mb-1">Starting point (from intake)</p>
+                      <div className="flex flex-wrap gap-3 text-xs text-zinc-600 dark:text-zinc-400">
+                        {mData.baseline.weightKg != null && <span>Weight: {toDisplay(mData.baseline.weightKg)} {unit}</span>}
+                        {mData.baseline.chestCm  != null && <span>Chest: {bToDisplay(mData.baseline.chestCm)} {bUnit}</span>}
+                        {mData.baseline.waistCm  != null && <span>Waist: {bToDisplay(mData.baseline.waistCm)} {bUnit}</span>}
+                        {mData.baseline.hipsCm   != null && <span>Hips: {bToDisplay(mData.baseline.hipsCm)} {bUnit}</span>}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Recent entries */}
+                  {mData.entries.slice(0, 5).map(e => {
+                    const weightChange = mData.baseline?.weightKg != null && e.weightKg != null
+                      ? Number(e.weightKg) - mData.baseline.weightKg : null
+                    const displayChange = weightChange != null ? (unit === 'lbs' ? weightChange * 2.20462 : weightChange) : null
+                    const isMe = e.loggedByUser.id !== clientId
+                    return (
+                      <div key={e.id} className="rounded-xl border border-zinc-100 dark:border-zinc-800 px-3 py-2">
+                        <div className="flex items-center justify-between mb-1">
+                          <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">{e.date.slice(0, 10)}</span>
+                          <span className="text-[11px] text-zinc-400">{isMe ? 'by you' : `by ${e.loggedByUser.displayName ?? 'client'}`}</span>
+                        </div>
+                        <div className="flex flex-wrap gap-2 text-xs text-zinc-500">
+                          {e.weightKg != null && (
+                            <span>
+                              {toDisplay(Number(e.weightKg))} {unit}
+                              {displayChange != null && (
+                                <span className={cn('ml-1 font-semibold', displayChange < 0 ? 'text-emerald-500' : displayChange > 0 ? 'text-amber-500' : '')}>
+                                  ({displayChange > 0 ? '+' : ''}{Math.round(Math.abs(displayChange) * 10) / 10} {unit})
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {e.chestCm != null && <span>Chest: {bToDisplay(Number(e.chestCm))} {bUnit}</span>}
+                          {e.waistCm != null && <span>Waist: {bToDisplay(Number(e.waistCm))} {bUnit}</span>}
+                          {e.hipsCm  != null && <span>Hips: {bToDisplay(Number(e.hipsCm))} {bUnit}</span>}
+                        </div>
+                      </div>
+                    )
+                  })}
+
+                  {/* Trainer log form */}
+                  {mData.trainerCanLog && (
+                    !trainerLogOpen ? (
+                      <button onClick={() => setTrainerLogOpen(true)} className="flex items-center gap-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 hover:opacity-80">
+                        <Plus className="size-3.5" /> Log measurement
+                      </button>
+                    ) : (
+                      <div className="rounded-xl border border-zinc-200 dark:border-zinc-700 p-3 space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div>
+                            <label className="text-[11px] text-zinc-400 block mb-1">Date</label>
+                            <input type="date" value={tLogDate} onChange={e => setTLogDate(e.target.value)}
+                              className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-xs text-zinc-900 dark:text-white focus:outline-none" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] text-zinc-400 block mb-1">Weight ({unit})</label>
+                            <input type="number" value={tLogWeight} onChange={e => setTLogWeight(e.target.value)} placeholder="—"
+                              className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-xs text-zinc-900 dark:text-white focus:outline-none" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] text-zinc-400 block mb-1">Chest ({bUnit})</label>
+                            <input type="number" value={tLogChest} onChange={e => setTLogChest(e.target.value)} placeholder="—"
+                              className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-xs text-zinc-900 dark:text-white focus:outline-none" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] text-zinc-400 block mb-1">Waist ({bUnit})</label>
+                            <input type="number" value={tLogWaist} onChange={e => setTLogWaist(e.target.value)} placeholder="—"
+                              className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-xs text-zinc-900 dark:text-white focus:outline-none" />
+                          </div>
+                          <div>
+                            <label className="text-[11px] text-zinc-400 block mb-1">Hips ({bUnit})</label>
+                            <input type="number" value={tLogHips} onChange={e => setTLogHips(e.target.value)} placeholder="—"
+                              className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-xs text-zinc-900 dark:text-white focus:outline-none" />
+                          </div>
+                        </div>
+                        {tLogError && <p className="text-xs text-red-500">{tLogError}</p>}
+                        <div className="flex gap-2">
+                          <button onClick={() => { setTrainerLogOpen(false); setTLogError(null) }}
+                            className="flex-1 rounded-lg border border-zinc-200 dark:border-zinc-700 py-1.5 text-xs font-semibold text-zinc-500">
+                            Cancel
+                          </button>
+                          <button onClick={() => void handleTrainerLogSubmit()} disabled={tLogSaving}
+                            className="flex-1 flex items-center justify-center gap-1 rounded-lg bg-emerald-600 text-white py-1.5 text-xs font-bold hover:bg-emerald-700 disabled:opacity-40">
+                            {tLogSaving ? <Loader2 className="size-3 animate-spin" /> : null} Log
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  )}
+                  {!mData.trainerCanLog && mData.entries.length === 0 && (
+                    <p className="text-xs text-zinc-400">Client hasn&apos;t allowed trainer entries yet.</p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Trainer targets */}
