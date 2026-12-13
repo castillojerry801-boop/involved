@@ -19,6 +19,7 @@ const completeSetBody = z.object({
   actualReps: setCount.nullish(),
   actualWeightKg: z.number().nonnegative().max(99_999.99).nullish(),
   actualDurationSeconds: setCount.nullish(),
+  completionOnly: z.boolean().optional(),
 })
 
 export async function POST(req: NextRequest) {
@@ -78,11 +79,11 @@ export async function POST(req: NextRequest) {
       return Response.json({ activityState, alreadyCompleted: true })
     }
 
-    const isCompleted =
+    const hasActualValues =
       (body.actualReps != null && body.actualReps > 0) ||
       (body.actualDurationSeconds != null && body.actualDurationSeconds > 0)
 
-    if (!isCompleted) {
+    if (!body.completionOnly && !hasActualValues) {
       return Response.json({ error: 'actualReps or actualDurationSeconds required' }, { status: 422 })
     }
 
@@ -93,9 +94,11 @@ export async function POST(req: NextRequest) {
       data: {
         completed:             true,
         completedAt:           new Date(),
-        actualReps:            body.actualReps    ?? null,
-        actualWeightKg:        body.actualWeightKg ?? null,
-        actualDurationSeconds: body.actualDurationSeconds ?? null,
+        ...(body.completionOnly ? {} : {
+          actualReps:            body.actualReps ?? null,
+          actualWeightKg:        body.actualWeightKg ?? null,
+          actualDurationSeconds: body.actualDurationSeconds ?? null,
+        }),
       },
     })
 
@@ -106,12 +109,14 @@ export async function POST(req: NextRequest) {
         where: { ...setScope, completed: true },
         select: { setNumber: true, completedAt: true },
       })
-      const restEndsAtSec = raced?.completedAt
+      if (!raced) return Response.json({ error: 'Set could not be confirmed' }, { status: 409 })
+
+      const restEndsAtSec = raced.completedAt
         ? raced.completedAt.getTime() / 1000 + restSeconds
         : Date.now() / 1000 + restSeconds
       const activityState = await buildActivityState(
         workout.id, workout.title, restSeconds, user.id,
-        { workoutExerciseId, justCompletedSetNumber: raced?.setNumber ?? set.setNumber, restEndsAtSec },
+        { workoutExerciseId, justCompletedSetNumber: raced.setNumber, restEndsAtSec },
       )
       return Response.json({ activityState, alreadyCompleted: true })
     }

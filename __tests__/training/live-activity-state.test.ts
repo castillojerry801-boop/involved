@@ -83,6 +83,12 @@ describe('hasSpecificTarget', () => {
     expect(hasSpecificTarget(s)).toBe(true)
   })
 
+  it('treats an explicit rep range as ambiguous even when targetReps mirrors its lower bound', () => {
+    expect(hasSpecificTarget(makeSet({
+      id: 'x', setNumber: 1, completed: false, targetReps: 8, targetRepsMin: 8, targetRepsMax: 12,
+    }))).toBe(false)
+  })
+
   it('false for rep range (min !== max)', () => {
     const s = makeSet({ id: 'x', setNumber: 1, completed: false, targetRepsMin: 8, targetRepsMax: 12 })
     expect(hasSpecificTarget(s)).toBe(false)
@@ -217,7 +223,7 @@ describe('buildActiveSetState', () => {
     const state = buildActiveSetState(workout, [bench, row])
     expect(state!.hasSpecificTarget).toBe(false)
     expect(state!.logDescription).toBe('')
-    // currentSetId is populated (real set exists); widget gates action on hasSpecificTarget
+    // currentSetId is populated (real set exists); the widget can check it off without recording metrics
     expect(state!.currentSetId).toBe('s1')
   })
 
@@ -250,7 +256,7 @@ describe('buildRestingState', () => {
     expect(state.setNumber).toBe(2)
     expect(state.totalSets).toBe(3)
     expect(state.hasSpecificTarget).toBe(false)
-    // currentSetId populated; widget gates action via hasSpecificTarget
+    // currentSetId populated; the widget can check it off without recording metrics
     expect(state.currentSetId).toBe('s2')
   })
 

@@ -147,6 +147,17 @@ describe('POST /api/live-activity/complete-set — idempotency', () => {
     expect(body.alreadyCompleted).toBe(true)
   })
 
+  it('does not advance the widget when the set disappears before it is saved', async () => {
+    mockSet
+      .mockResolvedValueOnce({ id: 'set1', setNumber: 1, completed: false, completedAt: null } as never)
+      .mockResolvedValueOnce(null as never)
+    mockUpdateMany.mockResolvedValue({ count: 0 } as never)
+
+    const res = await POST(req())
+    expect(res.status).toBe(409)
+    expect(await res.json()).not.toHaveProperty('activityState')
+  })
+
   it('race path: response includes restEndsAt derived from the winning request completedAt', async () => {
     const completedAt = new Date(Date.now() - 50)   // won the race 50 ms ago
     mockSet.mockResolvedValue({ id: 'set1', setNumber: 1, completed: false, completedAt: null } as never)
@@ -222,6 +233,16 @@ describe('POST /api/live-activity/complete-set — atomic update', () => {
         },
       })
     )
+  })
+
+  it('checks off a saved set without inventing or overwriting logged metrics', async () => {
+    const res = await POST(req({ completionOnly: true, actualReps: undefined }))
+    expect(res.status).toBe(200)
+    const write = mockUpdateMany.mock.calls[0][0].data
+    expect(write).toMatchObject({ completed: true })
+    expect(write).not.toHaveProperty('actualReps')
+    expect(write).not.toHaveProperty('actualWeightKg')
+    expect(write).not.toHaveProperty('actualDurationSeconds')
   })
 
   it('stores actualReps in the update', async () => {
