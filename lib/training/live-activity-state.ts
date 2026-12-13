@@ -37,9 +37,8 @@ function isStrengthLike(trackingType: string): boolean {
 /** Returns true when the target is a single unambiguous value (not a range, not absent). */
 export function hasSpecificTarget(set: LASet): boolean {
   if (set.targetDurationSeconds) return true
-  if (set.targetReps != null) return true
-  if (set.targetRepsMin != null && set.targetRepsMin === set.targetRepsMax) return true
-  return false
+  if (set.targetRepsMin != null && set.targetRepsMax != null && set.targetRepsMin !== set.targetRepsMax) return false
+  return targetRepsValue(set) > 0
 }
 
 /** The specific rep/duration count to log — 0 if not specific. */

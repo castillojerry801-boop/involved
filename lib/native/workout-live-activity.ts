@@ -1,4 +1,4 @@
-import { Capacitor, registerPlugin } from '@capacitor/core'
+import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
 
 // Mirrors WorkoutActivityAttributes.ContentState.
 // Key invariant: ALL action fields (workoutExerciseId, currentSetId, actualReps…)
@@ -32,21 +32,25 @@ export interface LiveActivityState {
 }
 
 interface WorkoutLiveActivityPlugin {
+  addListener(eventName: 'workoutSetCompleted', listener: (event: { workoutId: string }) => void): Promise<PluginListenerHandle>
   isSupported(): Promise<{ supported: boolean }>
-  storeToken(opts: { token: string }): Promise<void>
+  storeToken(opts: { token: string; weightUnit: 'kg' | 'lbs' }): Promise<void>
   getRestState(): Promise<{ workoutId?: string; restEndsAt?: number }>
   startActivity(opts: LiveActivityState): Promise<{ activityId: string }>
   updateActivity(opts: LiveActivityState): Promise<void>
+  updateRest(opts: { workoutId: string; restEndsAt?: number }): Promise<void>
   endActivity(opts: Partial<LiveActivityState> & { workoutId: string }): Promise<void>
 }
 
 const WorkoutLiveActivity = registerPlugin<WorkoutLiveActivityPlugin>('WorkoutLiveActivity', {
   web: () => ({
+    addListener:   async () => ({ remove: async () => {} }),
     isSupported:   async () => ({ supported: false }),
     storeToken:    async () => {},
     getRestState:  async () => ({}),
     startActivity: async () => ({ activityId: '' }),
     updateActivity: async () => {},
+    updateRest:    async () => {},
     endActivity:   async () => {},
   }),
 })
@@ -68,7 +72,8 @@ export async function isLiveActivityEnabled(): Promise<boolean> {
 export async function storeLiveActivityToken(token: string): Promise<void> {
   if (!isLiveActivityCapable()) return
   try {
-    await WorkoutLiveActivity.storeToken({ token })
+    const weightUnit = localStorage.getItem('weight_unit') === 'kg' ? 'kg' : 'lbs'
+    await WorkoutLiveActivity.storeToken({ token, weightUnit })
   } catch {}
 }
 
@@ -78,6 +83,17 @@ export async function getLiveActivityRestState(): Promise<{ workoutId?: string; 
     return await WorkoutLiveActivity.getRestState()
   } catch {
     return {}
+  }
+}
+
+export async function onLiveActivitySetCompleted(workoutId: string, refresh: () => void): Promise<() => void> {
+  try {
+    const listener = await WorkoutLiveActivity.addListener('workoutSetCompleted', event => {
+      if (event.workoutId === workoutId) refresh()
+    })
+    return () => { void listener.remove().catch(() => {}) }
+  } catch {
+    return () => {}
   }
 }
 
@@ -93,6 +109,13 @@ export async function startLiveActivity(state: LiveActivityState): Promise<strin
 export async function updateLiveActivity(state: LiveActivityState): Promise<void> {
   try {
     await WorkoutLiveActivity.updateActivity(state)
+  } catch {}
+}
+
+export async function updateLiveActivityRest(workoutId: string, restEndsAt?: number): Promise<void> {
+  if (!isLiveActivityCapable()) return
+  try {
+    await WorkoutLiveActivity.updateRest({ workoutId, restEndsAt })
   } catch {}
 }
 

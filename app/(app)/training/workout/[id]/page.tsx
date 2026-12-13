@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
+import { App } from '@capacitor/app'
 import {
   ArrowLeft, CheckCircle2, Circle, Loader2, Trophy, ChevronDown, ChevronUp,
   Plus, Dumbbell, MessageSquare, Trash2, Timer, X, Scissors, Shuffle,
@@ -23,9 +24,11 @@ import {
   isLiveActivityEnabled,
   startLiveActivity,
   updateLiveActivity,
+  updateLiveActivityRest,
   endLiveActivity,
   storeLiveActivityToken,
   getLiveActivityRestState,
+  onLiveActivitySetCompleted,
   type LiveActivityState,
 } from '@/lib/native/workout-live-activity'
 import { buildActiveSetState, buildRestingState, type LAExercise } from '@/lib/training/live-activity-state'
@@ -189,7 +192,7 @@ function SetRow({
   const [showEffort, setShowEffort] = useState(false)
   const [saving, setSaving] = useState(false)
   const [prs, setPrs] = useState<Record<string, boolean>>({})
-  const [done, setDone] = useState(set.completed)
+  const done = set.completed
 
   const handleComplete = async () => {
     if (done || saving) return
@@ -236,7 +239,6 @@ function SetRow({
       if (data.prs && Object.keys(data.prs).length > 0) setPrs(data.prs)
       else if (data.newPR) setPrs({ weight: true })
 
-      setDone(true)
       onComplete(set.id, {
         actualReps: (showReps && parsedReps > 0) ? parsedReps : undefined,
         actualWeightKg: (showWeight && parsedWeight > 0) ? fromInput(weight) : undefined,
@@ -280,7 +282,7 @@ function SetRow({
         {showDuration && (
           <input
             type="number"
-            value={duration}
+            value={done ? String(set.actualDurationSeconds ?? duration) : duration}
             onChange={e => setDuration(e.target.value)}
             disabled={done || saving}
             placeholder={set.targetDurationSeconds ? `${set.targetDurationSeconds}s` : 'sec'}
@@ -314,10 +316,7 @@ function SetRow({
             setId={set.id}
             exerciseName={exerciseName}
             disabled={done || saving}
-            onApplied={() => {
-              setDone(true)
-              onComplete(set.id, { completed: true })
-            }}
+            onApplied={() => onComplete(set.id, { completed: true })}
           />
         )}
 
@@ -987,6 +986,7 @@ export default function WorkoutPage() {
   const [activeEquipmentStrings, setActiveEquipmentStrings] = useState<string[]>([])
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
   const liveActivityStartedRef = useRef(false)
+  const workoutFetchRef = useRef(0)
 
   // Load the user's active equipment profile once so the exercise picker can
   // pre-filter to compatible exercises.  Non-critical: failure leaves the
@@ -1002,10 +1002,11 @@ export default function WorkoutPage() {
   }, [])
 
   const fetchWorkout = useCallback(() => {
-    fetch(`/api/workouts/${id}`)
+    const requestId = ++workoutFetchRef.current
+    fetch(`/api/workouts/${id}`, { cache: 'no-store' })
       .then(res => res.ok ? res.json() as Promise<{ workout: WorkoutData }> : null)
       .then(async data => {
-        if (!data) return
+        if (!data || requestId !== workoutFetchRef.current) return
         let currentWorkout = data.workout
         if (currentWorkout.status === 'planned') {
           const started = await fetch(`/api/workouts/${id}`, {
@@ -1017,13 +1018,17 @@ export default function WorkoutPage() {
             currentWorkout = { ...currentWorkout, status: 'in_progress', startedAt: new Date().toISOString() }
           }
         }
+        if (requestId !== workoutFetchRef.current) return
         setWorkout(currentWorkout)
+        setCompletedSets(currentWorkout.exercises.reduce(
+          (total, exercise) => total + exercise.sets.filter(set => set.completed).length, 0,
+        ))
         if (currentWorkout.status === 'in_progress') {
           // Sync rest timer — prefer a deadline stored by CompleteSetIntent (Lock
           // Screen tap) over localStorage so both surfaces use the same deadline.
           void (async () => {
-            const saved = readRestCountdown(id)
             const liveRest = await getLiveActivityRestState()
+            const saved = readRestCountdown(id)
             const liveRestEndsAt = liveRest.workoutId === id ? liveRest.restEndsAt : undefined
 
             if (liveRestEndsAt && liveRestEndsAt > Date.now() &&
@@ -1036,37 +1041,41 @@ export default function WorkoutPage() {
             }
           })()
 
-          if (!liveActivityStartedRef.current) {
-            void (async () => {
-              const enabled = await isLiveActivityEnabled()
-              if (!enabled) return
-              const supabase = createSupabaseBrowserClient()
-              const { data: { session } } = await supabase.auth.getSession()
-              if (session?.access_token) await storeLiveActivityToken(session.access_token)
+          void (async () => {
+            if (!liveActivityStartedRef.current && !(await isLiveActivityEnabled())) return
+            const supabase = createSupabaseBrowserClient()
+            const { data: { session } } = await supabase.auth.getSession()
+            if (session?.access_token) await storeLiveActivityToken(session.access_token)
+            if (liveActivityStartedRef.current) return
 
-              const laExercises = currentWorkout.exercises as unknown as LAExercise[]
-              const state = buildActiveSetState(currentWorkout, laExercises)
-              if (state) {
-                const activityId = await startLiveActivity(state)
-                if (activityId) liveActivityStartedRef.current = true
-              }
-            })()
-          }
+            const laExercises = currentWorkout.exercises as unknown as LAExercise[]
+            const state = buildActiveSetState(currentWorkout, laExercises)
+            if (state) {
+              const activityId = await startLiveActivity(state)
+              if (activityId) liveActivityStartedRef.current = true
+            }
+          })()
         }
       })
-      .finally(() => setLoading(false))
+      .catch(() => null)
+      .finally(() => {
+        if (requestId === workoutFetchRef.current) setLoading(false)
+      })
   }, [id])
 
   useEffect(() => { fetchWorkout() }, [fetchWorkout])
 
   useEffect(() => {
     if (!isLiveActivityCapable()) return
-    const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && liveActivityStartedRef.current) fetchWorkout()
+    if (workout?.status !== 'in_progress') return
+
+    const resume = App.addListener('resume', fetchWorkout)
+    const logged = onLiveActivitySetCompleted(workout.id, fetchWorkout)
+    return () => {
+      void resume.then(listener => listener.remove()).catch(() => {})
+      void logged.then(remove => remove())
     }
-    document.addEventListener('visibilitychange', onVisibilityChange)
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
-  }, [fetchWorkout])
+  }, [fetchWorkout, workout?.id, workout?.status])
 
   useEffect(() => {
     if (!workout?.startedAt || workout.status === 'completed') return
@@ -1131,27 +1140,36 @@ export default function WorkoutPage() {
     const countdown = startRestCountdown(seconds)
     saveRestCountdown(id, countdown)
     setRestTimer({ ...countdown, workoutId: id })
+    return countdown
+  }
+
+  const changeRestDuration = (seconds: number) => {
+    const countdown = restartRest(seconds)
+    if (liveActivityStartedRef.current) void updateLiveActivityRest(id, countdown.endsAt)
   }
 
   const dismissRest = () => {
     saveRestCountdown(id, null)
     setRestTimer(null)
+    if (liveActivityStartedRef.current) void updateLiveActivityRest(id)
   }
 
   const handleSetCompleted = (restSeconds?: number, laCtx?: SetCompletionLACtx | null) => {
     setCompletedSets(c => c + 1)
     if (restSeconds && workout?.status === 'in_progress') {
-      restartRest(restSeconds)
-      if (laCtx && liveActivityStartedRef.current && workout) {
-        const restEndsAt = Date.now() + restSeconds * 1000
+      const countdown = restartRest(restSeconds)
+      if (!liveActivityStartedRef.current) return
+      if (laCtx) {
         const laExercises = workout.exercises as unknown as LAExercise[]
         const restingState = buildRestingState(
           workout, laExercises,
           laCtx.workoutExerciseId,
           laCtx.justCompletedSetNumber,
-          restEndsAt, restSeconds,
+          countdown.endsAt, restSeconds,
         )
         void updateLiveActivity(restingState)
+      } else {
+        void updateLiveActivityRest(id, countdown.endsAt)
       }
     }
   }
@@ -1312,7 +1330,7 @@ export default function WorkoutPage() {
         <RestTimer
           key={activeRest.endsAt}
           countdown={activeRest}
-          onRestart={restartRest}
+          onRestart={changeRestDuration}
           onDismiss={dismissRest}
         />
       )}
