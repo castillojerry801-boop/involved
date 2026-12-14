@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { applyCurationAction, CurationValidationError, type CurationAction } from '@/lib/ymove/catalog-curation'
 
 function forbidden() {
@@ -27,7 +27,7 @@ export async function PATCH(
   { params }: { params: Promise<{ ymoveId: string }> },
 ) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const { ymoveId } = await params
 

@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 
 // How long each probe search is allowed to run.
 const PROBE_TIMEOUT_MS = 6000
@@ -278,7 +278,7 @@ async function probeOpenFoodFacts(): Promise<ProbeResult> {
  */
 export async function GET(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) {
+  if (!user || !(await isVerifiedAdmin(user.id))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 

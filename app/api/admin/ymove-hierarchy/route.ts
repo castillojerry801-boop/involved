@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { loadHierarchySuggestions } from '@/lib/ymove/hierarchy-store'
 import { getThumbnailMediaIds } from '@/lib/ymove/catalog-curation'
 import type { HierarchyL2Node } from '@/lib/ymove/hierarchy-store'
@@ -28,7 +28,7 @@ function forbidden() {
  */
 export async function GET(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const file = loadHierarchySuggestions()
   if (!file) {

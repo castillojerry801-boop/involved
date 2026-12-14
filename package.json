@@ -4,10 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "prisma generate && next build",
-    "vercel-build": "prisma generate && node scripts/apply-migration-preview.mjs && next build",
+    "build": "prisma generate && npm run security:check && next build",
+    "vercel-build": "prisma generate && npm run security:check && node scripts/apply-migration-preview.mjs && next build",
     "start": "next start",
     "lint": "eslint",
+    "security:check": "vitest run --maxWorkers=2 __tests__/security/ __tests__/progress-photos-security.test.ts __tests__/avatar-access.test.ts __tests__/api/security-turnstile.test.ts __tests__/password-policy.test.ts __tests__/nutrition/privacy-guard.test.ts",
     "test": "vitest run",
     "test:watch": "vitest"
   },

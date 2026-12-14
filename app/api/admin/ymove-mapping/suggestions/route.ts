@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { loadSuggestions } from '@/lib/ymove/suggestions-store'
 import { getAllMappings, getAllMappingsWithMeta, upsertMapping } from '@/lib/ymove/mapping'
 import { exercises } from '@/lib/exercises'
@@ -27,7 +27,7 @@ function forbidden() {
  */
 export async function GET(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const suggestions = loadSuggestions()
   if (!suggestions) {
@@ -152,7 +152,7 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const body = await req.json() as {
     approvals?: Array<{ exerciseDbId: string; ymoveId: string }>

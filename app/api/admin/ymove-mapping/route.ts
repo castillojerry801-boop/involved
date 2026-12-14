@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { getAllMappings, getAllMappingsWithMeta, upsertMapping, deleteMapping } from '@/lib/ymove/mapping'
 import { searchYmoveCandidates, getYmoveById } from '@/lib/ymove/client'
 import { exercises } from '@/lib/exercises'
@@ -44,7 +44,7 @@ function buildMetadata(ex: { id: string; name: string; equipment: string; bodyPa
  */
 export async function GET(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const sp = req.nextUrl.searchParams
 
@@ -185,7 +185,7 @@ export async function GET(req: NextRequest) {
  */
 export async function PATCH(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const body = await req.json() as {
     exerciseDbId?: string
@@ -241,7 +241,7 @@ export async function PATCH(req: NextRequest) {
  */
 export async function DELETE(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const body = await req.json() as { exerciseDbId?: string }
   const { exerciseDbId } = body

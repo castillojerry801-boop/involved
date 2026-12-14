@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isAdmin, isVerifiedAdmin } from '@/lib/admin/auth'
 import { Settings } from 'lucide-react'
 import AdminNavLink from './AdminNavLink'
 import type { AdminNavIcon } from './AdminNavLink'
@@ -16,6 +16,8 @@ const ADMIN_NAV: Array<{ href: string; label: string; icon: AdminNavIcon }> = [
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
   const user = await getUser()
   if (!user || !isAdmin(user.id)) redirect('/')
+
+  if (!(await isVerifiedAdmin(user.id))) redirect('/admin-verify')
 
   return (
     <div className="min-h-screen">

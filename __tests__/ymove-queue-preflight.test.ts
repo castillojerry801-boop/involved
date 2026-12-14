@@ -29,7 +29,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 vi.mock('@/lib/admin/auth', () => ({
-  isAdmin: vi.fn(),
+  isVerifiedAdmin: vi.fn(),
 }))
 
 vi.mock('@/lib/exercises', () => ({
@@ -60,13 +60,13 @@ vi.mock('@/lib/ymove/catalog-curation', () => ({
 
 import { getAllMappingsWithMeta } from '@/lib/ymove/mapping'
 import { getUser }  from '@/lib/supabase/server'
-import { isAdmin }  from '@/lib/admin/auth'
+import { isVerifiedAdmin }  from '@/lib/admin/auth'
 import { GET }      from '@/app/api/admin/ymove-mapping/queue/route'
 import { NextRequest } from 'next/server'
 
 const mockMeta  = vi.mocked(getAllMappingsWithMeta)
 const mockUser  = vi.mocked(getUser)
-const mockAdmin = vi.mocked(isAdmin)
+const mockAdmin = vi.mocked(isVerifiedAdmin)
 
 function makeReq(params: Record<string, string> = {}) {
   const url = new URL('http://localhost/api/admin/ymove-mapping/queue')
@@ -91,7 +91,7 @@ type QueueBody = {
 beforeEach(() => {
   vi.clearAllMocks()
   mockUser.mockResolvedValue({ id: 'admin-1', email: 'admin@test.com' } as never)
-  mockAdmin.mockReturnValue(true)
+  mockAdmin.mockResolvedValue(true)
 })
 
 // ── Preflight 1: server authority / classification ───────────────────────────
@@ -320,7 +320,7 @@ describe('10. admin authentication on queue endpoint', () => {
   })
 
   it('returns 403 when user is not an admin', async () => {
-    mockAdmin.mockReturnValue(false)
+    mockAdmin.mockResolvedValue(false)
     mockMeta.mockResolvedValue({})
     const res = await GET(makeReq())
     expect(res.status).toBe(403)

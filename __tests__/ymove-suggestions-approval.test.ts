@@ -9,7 +9,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 vi.mock('@/lib/admin/auth', () => ({
-  isAdmin: (_id: string) => true,
+  isVerifiedAdmin: (_id: string) => true,
 }))
 
 const _mockMapping: Record<string, string | null> = {}

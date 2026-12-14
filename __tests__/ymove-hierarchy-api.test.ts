@@ -26,7 +26,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 vi.mock('@/lib/admin/auth', () => ({
-  isAdmin: (_id: string) => _isAdminResult,
+  isVerifiedAdmin: (_id: string) => _isAdminResult,
 }))
 
 // ── Hierarchy store mock ──────────────────────────────────────────────────────

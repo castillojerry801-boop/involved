@@ -1,4 +1,5 @@
 import 'server-only'
+import { clientLabel, privateTrainerText } from './trainer-privacy'
 import { prisma } from '@/lib/prisma'
 import { getExerciseById } from '@/lib/exercises'
 import type { ExerciseMeta } from '@/lib/exercises'
@@ -36,7 +37,6 @@ export interface VTrainerContext {
       musclesWorked: string[]
     }>
     recentPRs:   Array<{ exerciseId: string; metric: string; value: number; unit: string; date: string }>
-    trainerNotes: Array<{ content: string; createdAt: string; isPrivate: boolean }>
     targets:      Array<{ targetType: string; targetValue: number; unit: string }>
     pendingDrafts: number
   }
@@ -121,7 +121,7 @@ export async function buildVTrainerContext(
     const isClient = clients.some(c => c.clientId === focusClientId)
     if (!isClient) throw new Error('UNAUTHORIZED')
 
-    const [profile, goals, recentWorkouts, recentPRs, notes, targets, pendingDrafts] = await Promise.all([
+    const [profile, goals, recentWorkouts, recentPRs, targets, pendingDrafts] = await Promise.all([
       prisma.profile.findUnique({
         where:  { id: focusClientId },
         select: { displayName: true },
@@ -148,12 +148,6 @@ export async function buildVTrainerContext(
         where:   { userId: focusClientId },
         orderBy: { achievedAt: 'desc' },
         take:    5,
-      }),
-
-      prisma.trainerNote.findMany({
-        where:   { trainerId, clientId: focusClientId },
-        orderBy: { createdAt: 'desc' },
-        take:    10,
       }),
 
       prisma.trainerClientTarget.findMany({
@@ -207,11 +201,6 @@ export async function buildVTrainerContext(
         unit:       pr.unit,
         date:       pr.achievedAt.toISOString().slice(0, 10),
       })),
-      trainerNotes: notes.map(n => ({
-        content:   n.content,
-        createdAt: n.createdAt.toISOString().slice(0, 10),
-        isPrivate: n.isPrivate,
-      })),
       targets: targets.map(t => ({
         targetType:  t.targetType,
         targetValue: Number(t.targetValue),
@@ -231,12 +220,12 @@ export function trainerContextToPrompt(ctx: VTrainerContext): string {
 
   const missed = ctx.clients.filter(c => c.missedScheduled >= 2)
   if (missed.length > 0) {
-    lines.push(`ATTENTION — clients with 2+ missed sessions this week: ${missed.map(c => c.displayName ?? c.clientId).join(', ')}`)
+    lines.push(`ATTENTION — clients with 2+ missed sessions this week: ${missed.map(c => clientLabel(ctx.clients.indexOf(c))).join(', ')}`)
   }
 
   if (ctx.focusClient) {
     const fc = ctx.focusClient
-    lines.push(`\nFOCUS CLIENT: ${fc.displayName ?? fc.clientId}`)
+    lines.push(`\nFOCUS CLIENT: ${clientLabel(ctx.clients.findIndex(c => c.clientId === fc.clientId))}`)
 
     if (fc.goals.length > 0) {
       lines.push('GOALS:')
@@ -269,5 +258,5 @@ export function trainerContextToPrompt(ctx: VTrainerContext): string {
 
   lines.push('\nIMPORTANT: Meaningful changes to client programming or targets must be returned as DRAFTS for trainer approval. Do not describe actions as completed.')
 
-  return lines.join('\n')
+  return privateTrainerText(lines.join('\n'), ctx)
 }

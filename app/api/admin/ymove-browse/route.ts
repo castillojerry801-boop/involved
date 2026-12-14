@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { getAllMappings } from '@/lib/ymove/mapping'
 import { exercises as dbExercises } from '@/lib/exercises'
 import { getInvolvedDisplayName, getCanonicalByExerciseDbId, MOVEMENT_PATTERN_LABELS } from '@/lib/exercises/canonical'
@@ -21,7 +21,7 @@ function apiKey() {
 
 export async function GET(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const sp = req.nextUrl.searchParams
 

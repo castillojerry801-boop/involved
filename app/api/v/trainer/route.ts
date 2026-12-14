@@ -1,4 +1,5 @@
 import 'server-only'
+import { privateTrainerText, restoreClientLabels } from '@/lib/v/trainer-privacy'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { getUserEntitlement } from '@/lib/subscription/entitlements'
@@ -57,12 +58,13 @@ CRITICAL RULES:
 
     const openai = getOpenAI()
     const response = await openai.chat.completions.create({
+      store: false,
       model:       MODELS.coach.plus,
       max_tokens:  1024,
       temperature: 0.7,
       messages: [
         { role: 'system', content: system },
-        { role: 'user',   content: body.message },
+        { role: 'user',   content: privateTrainerText(body.message, ctx) },
       ],
     })
 
@@ -97,7 +99,7 @@ CRITICAL RULES:
     // Strip the raw draft block from the user-facing text
     const cleanedText = text.replace(/```draft[\s\S]*?```/g, '').trim()
 
-    return Response.json({ message: cleanedText, draftId })
+    return Response.json({ message: restoreClientLabels(cleanedText, ctx), draftId })
   } catch (err) {
     console.error('v/trainer error:', err)
     return Response.json({ error: 'V request failed' }, { status: 500 })

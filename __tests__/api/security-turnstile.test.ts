@@ -44,6 +44,7 @@ describe('POST /api/security/turnstile', () => {
   })
 
   it('returns 200 immediately in development without calling Cloudflare', async () => {
+    vi.stubEnv('VERCEL_ENV', 'development')
     vi.stubEnv('NODE_ENV', 'development')
     const res = await callRoute('any-token')
     expect(res.status).toBe(200)
@@ -106,6 +107,7 @@ describe('POST /api/security/turnstile', () => {
 
   it('accepts test secret when VERCEL_ENV is not set (CI / local preview)', async () => {
     vi.stubEnv('NODE_ENV', 'production')
+    vi.stubEnv('VERCEL_ENV', undefined)
     vi.stubEnv('TURNSTILE_SECRET_KEY', CF_TEST_SECRET)
     cfSuccess()
     const res = await callRoute('cf-test-token')

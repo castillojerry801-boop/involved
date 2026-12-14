@@ -27,7 +27,7 @@ vi.mock('@/lib/supabase/server', () => ({
 }))
 
 vi.mock('@/lib/admin/auth', () => ({
-  isAdmin: vi.fn().mockReturnValue(true),
+  isVerifiedAdmin: vi.fn().mockReturnValue(true),
 }))
 
 vi.mock('@/lib/exercises/canonical', () => ({
@@ -251,8 +251,8 @@ describe('GET /api/admin/ymove-mapping/transfer — conflict owners', () => {
 
 describe('POST /api/admin/ymove-mapping/transfer — admin auth', () => {
   it('returns 403 when user is not admin', async () => {
-    const { isAdmin } = await import('@/lib/admin/auth')
-    vi.mocked(isAdmin).mockReturnValueOnce(false)
+    const { isVerifiedAdmin } = await import('@/lib/admin/auth')
+    vi.mocked(isVerifiedAdmin).mockResolvedValueOnce(false)
     const res = await POST(postReq({ action: 'move_here', destExerciseDbId: 'A001', ymoveId: YMOVE_UUID, revokeFromDbIds: ['A002'] }))
     expect(res.status).toBe(403)
   })

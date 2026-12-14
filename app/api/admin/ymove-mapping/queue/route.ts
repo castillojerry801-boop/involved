@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { exercises } from '@/lib/exercises'
 import { getAllMappingsWithMeta } from '@/lib/ymove/mapping'
 import { getInvolvedDisplayName, getCanonicalByExerciseDbId, MOVEMENT_PATTERN_LABELS } from '@/lib/exercises/canonical'
@@ -45,7 +45,7 @@ export interface QueueResponse {
 
 export async function GET(req: NextRequest): Promise<NextResponse<QueueResponse | { error: string }>> {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const sp    = req.nextUrl.searchParams
   const mode  = (sp.get('mode') ?? 'needs_review') as 'needs_review' | 'verified' | 'unmapped' | 'all'

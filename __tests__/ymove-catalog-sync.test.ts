@@ -38,7 +38,7 @@ const mockGetUser = vi.fn()
 const mockIsAdmin = vi.fn()
 
 vi.mock('@/lib/supabase/server', () => ({ getUser: (...a: unknown[]) => mockGetUser(...a) }))
-vi.mock('@/lib/admin/auth',      () => ({ isAdmin: (...a: unknown[]) => mockIsAdmin(...a) }))
+vi.mock('@/lib/admin/auth',      () => ({ isVerifiedAdmin: (...a: unknown[]) => mockIsAdmin(...a) }))
 
 // ── Global fetch mock ─────────────────────────────────────────────────────────
 

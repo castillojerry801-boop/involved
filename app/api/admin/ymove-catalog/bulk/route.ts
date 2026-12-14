@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { applyBulkCuration, CurationValidationError } from '@/lib/ymove/catalog-curation'
 
 function forbidden() {
@@ -24,7 +24,7 @@ function forbidden() {
  */
 export async function POST(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   let body: Record<string, unknown>
   try {

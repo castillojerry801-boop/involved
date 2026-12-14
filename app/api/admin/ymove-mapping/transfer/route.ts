@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { exercises, getGifUrl } from '@/lib/exercises'
 import { getInvolvedDisplayName } from '@/lib/exercises/canonical'
 import { getConflictOwners, getMappingRow, transferMapping, type TransferOptions } from '@/lib/ymove/mapping'
@@ -18,7 +18,7 @@ function forbidden() {
  */
 export async function GET(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const ymoveId         = req.nextUrl.searchParams.get('ymoveId')
   const destExerciseDbId = req.nextUrl.searchParams.get('destExerciseDbId')
@@ -74,7 +74,7 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) return forbidden()
+  if (!user || !(await isVerifiedAdmin(user.id))) return forbidden()
 
   const body = await req.json() as {
     action?:                unknown

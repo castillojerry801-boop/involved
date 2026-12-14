@@ -1,7 +1,7 @@
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getUser } from '@/lib/supabase/server'
-import { isAdmin } from '@/lib/admin/auth'
+import { isVerifiedAdmin } from '@/lib/admin/auth'
 import { syncYmoveCatalog } from '@/lib/ymove/catalog-sync'
 
 // POST /api/admin/ymove-catalog/sync
@@ -18,7 +18,7 @@ import { syncYmoveCatalog } from '@/lib/ymove/catalog-sync'
 
 export async function POST(req: NextRequest) {
   const user = await getUser()
-  if (!user || !isAdmin(user.id)) {
+  if (!user || !(await isVerifiedAdmin(user.id))) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
