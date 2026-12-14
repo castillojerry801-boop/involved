@@ -201,7 +201,7 @@ export default function ProfilePage() {
             className="relative flex size-20 items-center justify-center rounded-full bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 overflow-hidden group"
           >
             {avatarUrl ? (
-              <Image src={avatarUrl} alt="Avatar" fill className="object-cover" />
+              <Image unoptimized src={avatarUrl} alt="Avatar" fill className="object-cover" />
             ) : (
               <User className="size-9" />
             )}

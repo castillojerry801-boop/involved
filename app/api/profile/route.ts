@@ -1,3 +1,4 @@
+import { avatarUrl } from '@/lib/avatar'
 import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
@@ -26,7 +27,7 @@ export async function GET() {
     },
   })
 
-  return Response.json({ profile, email: user.email })
+  return Response.json({ profile: profile && { ...profile, avatarUrl: avatarUrl(user.id, profile.avatarUrl) }, email: user.email })
 }
 
 export async function PATCH(req: NextRequest) {
@@ -89,7 +90,7 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const profile = await prisma.profile.update({ where: { id: user.id }, data })
-    return Response.json({ profile })
+    return Response.json({ profile: { ...profile, avatarUrl: avatarUrl(user.id, profile.avatarUrl) } })
   } catch (e: unknown) {
     const msg = e instanceof Error ? e.message : ''
     if (msg.includes('Unique constraint') && msg.includes('username')) {

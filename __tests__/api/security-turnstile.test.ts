@@ -18,10 +18,10 @@ const mockFetch = vi.fn()
 vi.stubGlobal('fetch', mockFetch)
 
 function cfSuccess() {
-  mockFetch.mockResolvedValue({ json: async () => ({ success: true }) })
+  mockFetch.mockResolvedValue({ ok: true, json: async () => ({ success: true }) })
 }
 function cfFail(codes: string[] = ['invalid-input-response']) {
-  mockFetch.mockResolvedValue({ json: async () => ({ success: false, 'error-codes': codes }) })
+  mockFetch.mockResolvedValue({ ok: true, json: async () => ({ success: false, 'error-codes': codes }) })
 }
 
 describe('POST /api/security/turnstile', () => {
@@ -50,11 +50,11 @@ describe('POST /api/security/turnstile', () => {
     expect(mockFetch).not.toHaveBeenCalled()
   })
 
-  it('skips verification and returns 200 when secret is not set', async () => {
+  it('blocks requests when secret is not set', async () => {
     vi.stubEnv('NODE_ENV', 'production')
     vi.stubEnv('TURNSTILE_SECRET_KEY', '')
     const res = await callRoute('some-token')
-    expect(res.status).toBe(200)
+    expect(res.status).toBe(500)
     expect(mockFetch).not.toHaveBeenCalled()
   })
 

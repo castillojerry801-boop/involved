@@ -23,6 +23,7 @@ function LoginForm() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [honeypot, setHoneypot] = useState('')
+  const [challenge, setChallenge] = useState(0)
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
   const [turnstileError, setTurnstileError] = useState(false)
   const [error, setError] = useState<string | null>(
@@ -94,6 +95,8 @@ function LoginForm() {
       router.push(next)
       router.refresh()
     } finally {
+      setTurnstileToken(null)
+      setChallenge(value => value + 1)
       setLoading(false)
     }
   }
@@ -160,6 +163,7 @@ function LoginForm() {
         </div>
 
         <Turnstile
+          key={challenge}
           onVerify={token => { setTurnstileToken(token); setTurnstileError(false) }}
           onError={() => setTurnstileError(true)}
           onExpire={() => setTurnstileToken(null)}

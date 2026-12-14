@@ -1,3 +1,4 @@
+import { verifyTurnstile } from '@/lib/auth/turnstile'
 import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@supabase/supabase-js'
 import { createServerClient } from '@supabase/ssr'
@@ -24,21 +25,8 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: passwordError }, { status: 400 })
   }
 
-  // Verify Turnstile token before creating the account
-  if (turnstileToken) {
-    const secret = process.env.TURNSTILE_SECRET_KEY
-    if (secret) {
-      const verify = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ secret, response: turnstileToken }),
-      })
-      const result = await verify.json() as { success: boolean }
-      if (!result.success) {
-        console.warn('Turnstile rejected signup attempt for', email)
-      }
-    }
-  }
+  const denied = await verifyTurnstile(turnstileToken)
+  if (denied) return denied
 
   // Admin client — bypasses RLS and can create pre-confirmed users
   const admin = createClient<Database>(

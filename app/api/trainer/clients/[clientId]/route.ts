@@ -1,3 +1,4 @@
+import { avatarUrl } from '@/lib/avatar'
 import 'server-only'
 import { bestRecords } from '@/lib/trainer/results'
 import { getExerciseById, isCustomExerciseId } from '@/lib/exercises'
@@ -148,7 +149,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     ).length
 
     return Response.json({
-      profile,
+      profile: profile && { ...profile, avatarUrl: avatarUrl(clientId, profile.avatarUrl) },
       goals,
       recentWorkouts: recentWorkouts.map(({ programDay, exercises, ...w }) => ({
         ...w,

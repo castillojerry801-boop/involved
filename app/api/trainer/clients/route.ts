@@ -1,3 +1,4 @@
+import { avatarUrl } from '@/lib/avatar'
 import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
@@ -87,7 +88,7 @@ export async function GET(_req: NextRequest) {
           relationshipId:   relId,
           clientId,
           displayName:      rel.client.displayName,
-          avatarUrl:        rel.client.avatarUrl,
+          avatarUrl:        avatarUrl(clientId, rel.client.avatarUrl),
           fitnessLevel:     rel.client.fitnessLevel,
           joinedAt:         rel.acceptedAt,
           goals:            rel.client.goals,

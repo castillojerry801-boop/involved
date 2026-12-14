@@ -11,6 +11,7 @@ const APP_URL = process.env.NEXT_PUBLIC_APP_URL ?? 'https://www.involvedfit.com'
 
 function ForgotPasswordForm() {
   const [email, setEmail] = useState('')
+  const [challenge, setChallenge] = useState(0)
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
   const [turnstileError, setTurnstileError] = useState(false)
   const [loading, setLoading] = useState(false)
@@ -53,6 +54,8 @@ function ForgotPasswordForm() {
     } catch {
       setError('Something went wrong. Please try again.')
     } finally {
+      setTurnstileToken(null)
+      setChallenge(value => value + 1)
       setLoading(false)
     }
   }
@@ -104,6 +107,7 @@ function ForgotPasswordForm() {
         />
 
         <Turnstile
+          key={challenge}
           onVerify={token => { setTurnstileToken(token); setTurnstileError(false) }}
           onError={() => setTurnstileError(true)}
           onExpire={() => setTurnstileToken(null)}

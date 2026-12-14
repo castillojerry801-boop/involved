@@ -133,7 +133,7 @@ export default function ProfileEditPage() {
             className="relative flex size-24 items-center justify-center rounded-full bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 overflow-hidden group"
           >
             {avatarUrl ? (
-              <Image src={avatarUrl} alt="Avatar" fill className="object-cover" />
+              <Image unoptimized src={avatarUrl} alt="Avatar" fill className="object-cover" />
             ) : (
               <User className="size-10" />
             )}

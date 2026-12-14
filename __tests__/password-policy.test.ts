@@ -126,7 +126,20 @@ function makeSignupReq(body: object) {
 }
 
 describe('signup route — password length enforcement', () => {
-  afterEach(() => vi.clearAllMocks())
+  afterEach(() => {
+    vi.clearAllMocks()
+    vi.unstubAllEnvs()
+    vi.unstubAllGlobals()
+  })
+
+  it.each([undefined, 'rejected'])('blocks account creation with token %s', async token => {
+    vi.stubEnv('TURNSTILE_SECRET_KEY', 'unit-test')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: false })))
+    const { POST } = await import('@/app/api/auth/signup/route')
+    const res = await POST(makeSignupReq({ email: 'a@b.com', password: 'correctpassword', turnstileToken: token }))
+    expect(res.status).toBe(token ? 403 : 400)
+    expect(mockAdminCreateUser).not.toHaveBeenCalled()
+  })
 
   it('returns 400 for a password shorter than MIN_PASSWORD_LENGTH', async () => {
     const { POST } = await import('@/app/api/auth/signup/route')
@@ -148,13 +161,14 @@ describe('signup route — password length enforcement', () => {
   })
 
   it('passes the password-length guard for a minimum-length password', async () => {
-    // A 15-char password clears the validation layer. createUser is then called.
+    vi.stubEnv('TURNSTILE_SECRET_KEY', 'unit-test')
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ success: true })))
     mockAdminCreateUser.mockResolvedValue({
       data: { user: { id: 'u1' } },
       error: null,
     })
     const { POST } = await import('@/app/api/auth/signup/route')
-    await POST(makeSignupReq({ email: 'a@b.com', password: 'correctpassword', name: 'Test' }))
+    await POST(makeSignupReq({ email: 'a@b.com', password: 'correctpassword', name: 'Test', turnstileToken: 'verified' }))
     expect(mockAdminCreateUser).toHaveBeenCalled()
   })
 })
