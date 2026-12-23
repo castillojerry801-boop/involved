@@ -205,3 +205,46 @@ describe('Scenario 12 — rc_test canceled, flag ON, preview → Free', () => {
     expect(e.isPlus).toBe(false)
   })
 })
+
+describe('App Review sandbox isolation', () => {
+  beforeEach(() => {
+    resetMocks()
+    vi.stubEnv('REVENUECAT_APPLE_REVIEW_USER_ID', USER_ID)
+    vi.stubEnv('REVENUECAT_SECRET_KEY', 'mock')
+    vi.stubEnv('VERCEL_ENV', 'production')
+    return () => { vi.unstubAllEnvs(); vi.unstubAllGlobals() }
+  })
+
+  function snapshot(overrides: Record<string, unknown> = {}, product = 'com.involved.plus.monthly') {
+    const expires_date = new Date(Date.now() + 120000).toISOString()
+    return { subscriber: {
+      entitlements: { involved_pro: { product_identifier: product, expires_date } },
+      subscriptions: { [product]: { store: 'app_store', is_sandbox: true, expires_date,
+        original_purchase_date: null, purchase_date: null, unsubscribe_detected_at: null,
+        billing_issues_detected_at: null, ...overrides } },
+    } }
+  }
+
+  it('verifies only the configured account, never the same payload for a different user', async () => {
+    expect(await getUserEntitlement(USER_ID, snapshot())).toMatchObject({ isPlus: true, isAppleSandbox: true })
+    expect((await getUserEntitlement('other', snapshot())).isPlus).toBe(false)
+  })
+  it.each([{store: 'TEST'}, {store: 'play_store'}, {is_sandbox: false}, {refunded_at: '2026-01-01'},
+    {expires_date: '2020-01-01'}, {expires_date: null}, {expires_date: 'bad'}])('rejects %j', async override => {
+    expect((await getUserEntitlement(USER_ID, snapshot(override))).isPlus).toBe(false)
+  })
+  it('rejects other products and missing Plus entitlement', async () => {
+    expect((await getUserEntitlement(USER_ID, snapshot({}, 'com.involved.trainer.starter.monthly'))).isPlus).toBe(false)
+    const data = snapshot()
+    expect((await getUserEntitlement(USER_ID, { subscriber: { subscriptions: data.subscriber.subscriptions } })).isPlus).toBe(false)
+  })
+  it('checks the current owner again on subsequent reads and fails closed', async () => {
+    const fetcher = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => snapshot({}, 'com.involved.plus.annual') })
+      .mockResolvedValueOnce({ ok: false })
+    vi.stubGlobal('fetch', fetcher)
+    expect((await getUserEntitlement(USER_ID)).isPlus).toBe(true)
+    expect((await getUserEntitlement(USER_ID)).isPlus).toBe(false)
+    expect((await getUserEntitlement('other')).isPlus).toBe(false)
+    expect(fetcher).toHaveBeenCalledTimes(2)
+  })
+})

@@ -11,7 +11,14 @@ vi.mock('@capacitor/core', () => ({ Capacitor: mockCapacitor }))
 
 // ─── RevenueCat SDK mock ───────────────────────────────────────────────────────
 
+vi.mock('@/lib/supabase/client', () => ({
+  createClient: () => ({ auth: { getUser: async () => ({ data: { user: { id: 'review' } } }) } }),
+}))
+
 const mockPurchases = {
+  isConfigured: vi.fn().mockResolvedValue({ isConfigured: true }),
+  logIn: vi.fn(),
+  getAppUserID: vi.fn().mockResolvedValue({ appUserID: 'review' }),
   configure:        vi.fn(),
   getOfferings:     vi.fn(),
   purchasePackage:  vi.fn(),
@@ -76,7 +83,7 @@ function makeOffering(packages: { packageType: string; priceString?: string }[])
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({}) })
+  mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ source: 'rc_sync', entitlement: { isPlus: true } }) })
   delete process.env.NEXT_PUBLIC_REVENUECAT_USE_TEST_STORE
   delete process.env.NEXT_PUBLIC_REVENUECAT_TEST_STORE_KEY
 })
@@ -173,6 +180,29 @@ describe('purchasePackage', () => {
     expect(mockFetch).toHaveBeenCalledWith('/api/subscription/sync', { method: 'POST' })
   })
 
+  it('switches a stale native identity before charging', async () => {
+    setNative()
+    mockPurchases.getAppUserID.mockResolvedValueOnce({ appUserID: 'previous' })
+    mockPurchases.purchasePackage.mockResolvedValue({})
+    expect((await purchasePackage(fakePackage)).ok).toBe(true)
+    expect(mockPurchases.logIn).toHaveBeenCalledWith({ appUserID: 'review' })
+    expect(mockPurchases.logIn.mock.invocationCallOrder[0]).toBeLessThan(mockPurchases.purchasePackage.mock.invocationCallOrder[0])
+  })
+
+  it('blocks purchase when the native user is still wrong', async () => {
+    setNative()
+    mockPurchases.getAppUserID.mockResolvedValueOnce({ appUserID: 'other' }).mockResolvedValueOnce({ appUserID: 'other' })
+    expect((await purchasePackage(fakePackage)).ok).toBe(false)
+    expect(mockPurchases.purchasePackage).not.toHaveBeenCalled()
+  })
+
+  it('keeps an accepted purchase pending when the server has not verified access', async () => {
+    setNative()
+    mockPurchases.purchasePackage.mockResolvedValue({})
+    mockFetch.mockResolvedValueOnce({ ok: false })
+    expect(await purchasePackage(fakePackage)).toMatchObject({ ok: false, pending: true })
+  })
+
   it('returns cancelled:true when user cancels (error code "1")', async () => {
     setNative()
     const cancelError = { code: '1', message: 'cancelled', readableErrorCode: '', userInfo: { readableErrorCode: '' }, underlyingErrorMessage: '', userCancelled: true }
@@ -227,6 +257,13 @@ describe('restorePurchases', () => {
     })
     const result = await restorePurchases()
     expect(result).toEqual({ ok: true, hadActiveSubscription: false })
+  })
+
+  it('does not announce a restore for an SDK-only entitlement', async () => {
+    setNative()
+    mockPurchases.restorePurchases.mockResolvedValue({ customerInfo: { entitlements: { active: { involved_pro: {} } } } })
+    mockFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ source: 'rc_sync', entitlement: { isPlus: false } }) })
+    expect((await restorePurchases()).ok).toBe(false)
   })
 
   it('returns error on RC failure', async () => {

@@ -48,6 +48,13 @@ export default function ProfilePage() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [restoreStatus, setRestoreStatus] = useState<'idle' | 'restoring' | 'found' | 'not_found' | 'error'>('idle')
 
+  const fetchPhotos = () => {
+    fetch('/api/profile/progress-photos')
+      .then(r => r.ok ? r.json() : null)
+      .then(data => { if (data) setPhotosData(data as PhotosData) })
+      .catch(() => null)
+  }
+
   useEffect(() => {
     const supabase = createClient()
     supabase.auth.getUser().then(({ data: { user } }) => {
@@ -65,13 +72,6 @@ export default function ProfilePage() {
       .catch(() => null)
     fetchPhotos()
   }, [])
-
-  const fetchPhotos = () => {
-    fetch('/api/profile/progress-photos')
-      .then(r => r.ok ? r.json() : null)
-      .then(data => { if (data) setPhotosData(data as PhotosData) })
-      .catch(() => null)
-  }
 
   const handleAvatarChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -133,7 +133,7 @@ export default function ProfilePage() {
     }
     const data = await fetch('/api/subscription').then(r => r.ok ? r.json() : null).catch(() => null)
     if (data) setEntitlement(data as Entitlement)
-    setRestoreStatus(result.hadActiveSubscription ? 'found' : 'not_found')
+    setRestoreStatus(!data || (result.hadActiveSubscription && !data.isPlus) ? 'error' : result.hadActiveSubscription ? 'found' : 'not_found')
   }
 
   const handleSignOut = async () => {
@@ -162,7 +162,7 @@ export default function ProfilePage() {
     }
   }
 
-  const tierLabel = entitlement?.isPlus ? 'Involved+' : entitlement?.isTrial ? 'Trial' : 'Free'
+  const tierLabel = !entitlement ? 'Checking access…' : entitlement.isPlus ? 'Involved+' : entitlement?.isTrial ? 'Trial' : 'Free'
   const tierVariant: 'accent' | 'info' | 'default' = entitlement?.isPlus ? 'accent' : entitlement?.isTrial ? 'info' : 'default'
 
   const MENU_SECTIONS = [
@@ -241,7 +241,7 @@ export default function ProfilePage() {
       </div>
 
       {/* Upgrade banner */}
-      {!entitlement?.isPlus && (
+      {entitlement && !entitlement.isPlus && (
         <Link
           href="/plus"
           className="mb-6 flex items-center gap-3 rounded-2xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-5 py-4 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
@@ -424,7 +424,7 @@ export default function ProfilePage() {
                   <span className="ml-auto text-xs text-zinc-400">No purchases found</span>
                 )}
                 {restoreStatus === 'error' && (
-                  <span className="ml-auto text-xs text-red-500">Error — try again</span>
+                  <span className="ml-auto text-xs text-red-500">Could not verify access. Retry Restore.</span>
                 )}
               </button>
             )}

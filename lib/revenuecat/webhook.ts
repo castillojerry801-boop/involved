@@ -12,7 +12,7 @@ async function refreshProfileTier(userId: string): Promise<void> {
     const entitlement = await getUserEntitlement(userId)
     await prisma.profile.update({
       where: { id: userId },
-      data:  { subscriptionTier: entitlement.tier },
+      data:  { subscriptionTier: entitlement.isAppleSandbox ? 'free' : entitlement.tier },
     })
   } catch {
     // Non-fatal: profile may not exist (e.g., deleted account)

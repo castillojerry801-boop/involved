@@ -39,11 +39,12 @@ function SubscriptionLinks() {
 }
 
 function RcSubscribeBlock({
-  plan, rcOffering, purchasing, restoring, purchaseError, onPurchase, onRestore,
+  plan, rcOffering, purchasing, pending, restoring, purchaseError, onPurchase, onRestore,
 }: {
   plan: Plan
   rcOffering: PurchasesOffering | null
   purchasing: boolean
+  pending: boolean
   restoring: boolean
   purchaseError: string | null
   onPurchase: () => void
@@ -80,13 +81,13 @@ function RcSubscribeBlock({
       )}
       <button
         onClick={onPurchase}
-        disabled={purchasing || restoring}
+        disabled={purchasing || restoring || pending}
         className="w-full flex items-center justify-center gap-2 rounded-2xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 py-4 font-black text-base hover:opacity-90 transition-opacity disabled:opacity-50"
       >
         {purchasing
           ? <Loader2 className="size-5 animate-spin" />
           : <Sparkles className="size-5" />}
-        {purchasing ? 'Processing…' : `Subscribe — ${activePackage.product.priceString} / ${plan === 'annual' ? 'year' : 'month'}`}
+        {pending ? 'Activation pending' : purchasing ? 'Processing…' : `Subscribe — ${activePackage.product.priceString} / ${plan === 'annual' ? 'year' : 'month'}`}
       </button>
       <button
         onClick={onRestore}
@@ -106,6 +107,7 @@ export default function PlusPage() {
   const [rcOffering, setRcOffering] = useState<PurchasesOffering | null>(null)
   const [trainerPkg, setTrainerPkg] = useState<PurchasesPackage | null>(null)
   const [purchasing, setPurchasing] = useState(false)
+  const [pending, setPending] = useState(false)
   const [purchaseError, setPurchaseError] = useState<string | null>(null)
   const [restoring, setRestoring] = useState(false)
   const [trainerPurchasing, setTrainerPurchasing] = useState(false)
@@ -143,17 +145,18 @@ export default function PlusPage() {
   }, [isIOS])
 
   const handlePurchase = async () => {
-    if (trainerBusy || !rcOffering) return
+    if (trainerBusy || pending || !rcOffering) return
     const pkg = getPackageForPlan(rcOffering, plan)
     if (!pkg) return
     setPurchasing(true)
     setPurchaseError(null)
     const result = await rcPurchasePackage(pkg)
     if (result.ok) {
-      router.push('/today')
+      router.replace('/profile')
       return
     }
     if (!result.cancelled) {
+      setPending(!!result.pending)
       setPurchaseError(result.message)
     }
     setPurchasing(false)
@@ -167,10 +170,11 @@ export default function PlusPage() {
     if (result.ok) {
       const data = await fetch('/api/subscription').then(r => r.ok ? r.json() : null).catch(() => null)
       if (data) setEntitlement(data as Entitlement)
-      if (result.hadActiveSubscription) {
-        router.push('/today')
+      if (result.hadActiveSubscription && data?.isPlus) {
+        router.replace('/profile')
         return
       }
+      setPurchaseError(result.hadActiveSubscription ? 'Could not verify access. Try Restore again.' : 'No active Plus subscription found for this account.')
     } else {
       setPurchaseError(result.message)
     }
@@ -331,6 +335,7 @@ export default function PlusPage() {
               plan={plan}
               rcOffering={rcOffering}
               purchasing={purchasing || trainerPurchasing}
+              pending={pending}
               restoring={restoring || trainerRestoring}
               purchaseError={purchaseError}
               onPurchase={handlePurchase}

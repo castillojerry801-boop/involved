@@ -1,4 +1,6 @@
 import 'server-only'
+import { reviewExpiry } from '@/lib/revenuecat/apple-sandbox'
+import type { RCSubscriberResponse } from '@/lib/revenuecat/reconcile'
 import { prisma } from '@/lib/prisma'
 import type { UserSubscription } from '@prisma/client'
 import type { EffectiveTier } from './config'
@@ -10,6 +12,7 @@ export interface Entitlement {
   trialDaysRemaining: number | null
   currentPeriodEnd: Date | null
   cancelAtPeriodEnd: boolean
+  isAppleSandbox?: boolean
   isPlus: boolean
   isTrial: boolean
   isFree: boolean
@@ -48,7 +51,7 @@ const FREE_ENTITLEMENT: Entitlement = {
  *
  * Never trust client-supplied tier claims — always call this.
  */
-export async function getUserEntitlement(userId: string): Promise<Entitlement> {
+export async function getUserEntitlement(userId: string, snapshot?: RCSubscriberResponse): Promise<Entitlement> {
   // Dev overrides — set in .env.local or Vercel env vars
   const trainerOverrides = (process.env.TRAINER_USER_IDS ?? '').split(',').map(s => s.trim()).filter(Boolean)
   if (trainerOverrides.includes(userId)) {
@@ -245,6 +248,11 @@ export async function getUserEntitlement(userId: string): Promise<Entitlement> {
     }
   }
 
+  const expiry = await reviewExpiry(userId, snapshot)
+  if (expiry) {
+    return { ...FREE_ENTITLEMENT, tier: 'plus', status: 'active', isFree: false,
+      isPlus: true, isAppleSandbox: true, currentPeriodEnd: expiry }
+  }
   return FREE_ENTITLEMENT
 }
 
