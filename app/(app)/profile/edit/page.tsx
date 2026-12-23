@@ -44,6 +44,7 @@ export default function ProfileEditPage() {
   const [avatarUrl, setAvatarUrl]     = useState<string | null>(null)
   const [uploadingAvatar, setUploadingAvatar] = useState(false)
 
+  const [hadName, setHadName] = useState(false)
   const [form, setForm] = useState({
     displayName:   '',
     username:      '',
@@ -58,6 +59,7 @@ export default function ProfileEditPage() {
     fetch('/api/profile')
       .then(r => r.json() as Promise<{ profile: ProfileData }>)
       .then(({ profile }) => {
+        setHadName(Boolean(profile.displayName?.trim()))
         setAvatarUrl(profile.avatarUrl)
         setForm({
           displayName:   profile.displayName  ?? '',
@@ -85,7 +87,7 @@ export default function ProfileEditPage() {
   }
 
   const handleSave = async () => {
-    if (!form.displayName.trim()) { setError('Name is required'); return }
+    if (hadName && !form.displayName.trim()) { setError('Name is required'); return }
     setSaving(true)
     setError(null)
 
@@ -93,7 +95,7 @@ export default function ProfileEditPage() {
       method:  'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        displayName:   form.displayName,
+        displayName:   form.displayName.trim() || undefined,
         username:      form.username,
         bio:           form.bio,
         fitnessLevel:  form.fitnessLevel,
@@ -161,7 +163,7 @@ export default function ProfileEditPage() {
           <p className="text-xs font-semibold text-zinc-400 uppercase tracking-wide">Identity</p>
 
           <div>
-            <label className="text-xs text-zinc-500 block mb-1.5">Name <span className="text-red-400">*</span></label>
+            <label className="text-xs text-zinc-500 block mb-1.5">Name {hadName ? <span className="text-red-400">*</span> : '(optional)'}</label>
             <input
               type="text"
               value={form.displayName}
