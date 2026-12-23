@@ -1,4 +1,5 @@
 import 'server-only'
+import { isReviewAccount } from './apple-sandbox'
 import { prisma } from '@/lib/prisma'
 import { isTrainerProductId } from '@/lib/subscription/config'
 import { getUserEntitlement } from '@/lib/subscription/entitlements'
@@ -18,6 +19,7 @@ export interface RCSubscriberSubscription {
   // Present for Android paused subscriptions when the subscription is paused.
   // Not documented in the public REST API spec; treated as optional.
   auto_resume_date?: string | null
+  refunded_at?: string | null
   is_sandbox: boolean
   original_transaction_id?: string | null
   product_identifier?: string | null
@@ -25,6 +27,7 @@ export interface RCSubscriberSubscription {
 
 export interface RCSubscriberResponse {
   subscriber: {
+    entitlements?: Record<string, { product_identifier: string; expires_date: string | null }>
     subscriptions: Record<string, RCSubscriberSubscription>
   }
 }
@@ -274,11 +277,13 @@ export async function reconcileSubscriberFromRC(
   }
 
   // ── Recalculate entitlement ──────────────────────────────────────────────
-  const entitlement = await getUserEntitlement(userId)
+  const entitlement = isReviewAccount(userId)
+    ? await getUserEntitlement(userId, rcData)
+    : await getUserEntitlement(userId)
 
   await prisma.profile.update({
     where: { id: userId },
-    data:  { subscriptionTier: entitlement.tier },
+    data:  { subscriptionTier: entitlement.isAppleSandbox ? 'free' : entitlement.tier },
   }).catch(() => null)
 
   return { status: 'ok', entitlement }

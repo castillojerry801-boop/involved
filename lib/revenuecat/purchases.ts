@@ -9,15 +9,32 @@ import type { PurchasesOffering, PurchasesPackage } from '@revenuecat/purchases-
 import { getRevenueCatKey, RC_ENTITLEMENT_ID, RC_TRAINER_OFFERING_ID } from './config'
 import { TRAINER_PRODUCT_IDS } from '@/lib/subscription/config'
 
-let initialized = false
+import { createClient } from '@/lib/supabase/client'
 
+// The native SDK can outlive a webview reload. Serialize initialization and
+// identity switches, including when a different account signs in on this phone.
+let identityQueue = Promise.resolve()
 export async function initializePurchases(userId: string): Promise<void> {
   if (!Capacitor.isNativePlatform()) return
-  if (initialized) return
-  const apiKey = getRevenueCatKey()
-  await Purchases.configure({ apiKey, appUserID: userId })
-  initialized = true
+  const task = identityQueue.then(async () => {
+    if (!(await Purchases.isConfigured()).isConfigured) {
+      await Purchases.configure({ apiKey: getRevenueCatKey(), appUserID: userId })
+    } else if ((await Purchases.getAppUserID()).appUserID !== userId) {
+      await Purchases.logIn({ appUserID: userId })
+    }
+    if ((await Purchases.getAppUserID()).appUserID !== userId) throw new Error('Account mismatch')
+  })
+  identityQueue = task.catch(() => undefined)
+  return task
 }
+
+async function verifyAccount() {
+  const { data: { user } } = await createClient().auth.getUser()
+  if (!user) throw new Error('Sign in again to verify your account.')
+  await initializePurchases(user.id)
+}
+
+const pendingMessage = 'Plus access is pending. Do not purchase again. Try Restore purchases in a moment.'
 
 export async function fetchOfferings(): Promise<PurchasesOffering | null> {
   if (!Capacitor.isNativePlatform()) return null
@@ -40,15 +57,18 @@ export function getPackageForPlan(
 export type PurchaseResult =
   | { ok: true }
   | { ok: false; cancelled: true }
-  | { ok: false; cancelled: false; message: string }
+  | { ok: false; cancelled: false; pending?: boolean; message: string }
 
 export async function purchasePackage(pkg: PurchasesPackage): Promise<PurchaseResult> {
   if (!Capacitor.isNativePlatform()) {
     return { ok: false, cancelled: false, message: 'native_only' }
   }
   try {
+    await verifyAccount()
     await Purchases.purchasePackage({ aPackage: pkg })
-    await syncSubscriptionWithServer()
+    if (await syncSubscriptionWithServer() !== true) {
+      return { ok: false, cancelled: false, pending: true, message: pendingMessage }
+    }
     return { ok: true }
   } catch (err) {
     if (isPurchasesError(err) && err.code === PURCHASES_ERROR_CODE.PURCHASE_CANCELLED_ERROR) {
@@ -68,21 +88,30 @@ export async function restorePurchases(): Promise<RestoreResult> {
     return { ok: false, message: 'native_only' }
   }
   try {
+    await verifyAccount()
     const { customerInfo } = await Purchases.restorePurchases()
     const hadActiveSubscription = !!customerInfo.entitlements.active[RC_ENTITLEMENT_ID]
-    await syncSubscriptionWithServer()
-    return { ok: true, hadActiveSubscription }
+    const confirmed = await syncSubscriptionWithServer()
+    if (confirmed === undefined || (hadActiveSubscription && !confirmed)) {
+      return { ok: false, message: pendingMessage }
+    }
+    return { ok: true, hadActiveSubscription: hadActiveSubscription && confirmed }
   } catch (err) {
     const message = isPurchasesError(err) ? err.message : 'Restore failed'
     return { ok: false, message }
   }
 }
 
-export async function syncSubscriptionWithServer(): Promise<void> {
+export async function syncSubscriptionWithServer(): Promise<boolean | undefined> {
   try {
-    await fetch('/api/subscription/sync', { method: 'POST' })
+    const response = await fetch('/api/subscription/sync', { method: 'POST' })
+    if (!response.ok) return undefined
+    const { entitlement, source } = await response.json()
+    if (source !== 'rc_sync' || typeof entitlement?.isPlus !== 'boolean') return undefined
+    return entitlement.isPlus === true && !entitlement.isTrainer &&
+      !entitlement.isAdminGrant && !entitlement.isTrainerSponsored
   } catch {
-    // Non-fatal — the webhook handles reconciliation independently
+    return undefined
   }
 }
 
