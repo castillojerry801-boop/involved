@@ -1,11 +1,12 @@
 import 'server-only'
+import { hasAppleIdentity, appleDisplayName } from '@/lib/supabase/apple-account'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { Prisma, type FitnessLevel } from '@prisma/client'
 
 interface OnboardingBody {
-  displayName:   string
+  displayName?:  string    // Optional: Apple SIWA only provides name on first auth
   fitnessLevel:  FitnessLevel
   goalType:      string
   goalTitle:     string
@@ -25,10 +26,13 @@ export async function POST(req: NextRequest) {
 
   const body = await req.json() as OnboardingBody
 
-  if (!body.displayName?.trim()) return Response.json({ error: 'displayName required' }, { status: 400 })
   if (!VALID_FITNESS_LEVELS.has(body.fitnessLevel)) return Response.json({ error: 'invalid fitnessLevel' }, { status: 400 })
   if (!body.goalTitle?.trim()) return Response.json({ error: 'goalTitle required' }, { status: 400 })
 
+  const apple = hasAppleIdentity(user)
+  const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
+  if (!apple && !displayName) return Response.json({ error: 'displayName required' }, { status: 400 })
+  const suppliedName = apple ? appleDisplayName(user) : displayName
   const goalType = VALID_GOAL_TYPES.has(body.goalType) ? body.goalType : 'custom'
   const weeklyWorkouts = Math.max(1, Math.min(7, Math.round(body.weeklyWorkouts ?? 3)))
 
@@ -39,18 +43,28 @@ export async function POST(req: NextRequest) {
         where:  { id: user.id },
         create: {
           id:           user.id,
-          displayName:  body.displayName.trim(),
+          displayName: suppliedName,
           fitnessLevel: body.fitnessLevel,
           weightKg:     body.weightKg   ?? null,
           heightCm:     body.heightCm   ?? null,
         },
         update: {
-          displayName:  body.displayName.trim(),
           fitnessLevel: body.fitnessLevel,
           weightKg:     body.weightKg   ?? null,
           heightCm:     body.heightCm   ?? null,
+          // Only overwrite displayName when the user explicitly provided one;
+          // if empty, the OAuth callback's stored name (from Apple/Google) is preserved.
+          ...(!apple ? { displayName } : {}),
         },
       })
+
+      // The signup trigger may have created a blank row before the OAuth callback.
+      if (apple && suppliedName) {
+        await tx.profile.updateMany({
+          where: { id: user.id, OR: [{ displayName: null }, { displayName: '' }] },
+          data: { displayName: suppliedName },
+        })
+      }
 
       // 2. Goal and weekly target — FK-dependent on profile, safe to run in parallel
       //    since the profile write above is visible within this transaction.

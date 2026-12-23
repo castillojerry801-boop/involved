@@ -17,7 +17,7 @@ vi.mock('@/lib/supabase/server', () => ({ createClient: vi.fn() }))
 
 vi.mock('@/lib/prisma', () => {
   const txOps = {
-    profile:          { upsert: vi.fn() },
+    profile:          { upsert: vi.fn(), updateMany: vi.fn() },
     goal:             { create: vi.fn() },
     weeklyTarget:     { upsert: vi.fn() },
     equipmentProfile: { create: vi.fn() },
@@ -41,7 +41,7 @@ const mockTransaction   = prisma.$transaction as ReturnType<typeof vi.fn>
 
 // Inner tx operation mocks — retrieved from the factory-exposed _txOps key.
 const txOps             = (prisma as unknown as { _txOps: {
-  profile:          { upsert: ReturnType<typeof vi.fn> }
+  profile:          { upsert: ReturnType<typeof vi.fn>; updateMany: ReturnType<typeof vi.fn> }
   goal:             { create: ReturnType<typeof vi.fn> }
   weeklyTarget:     { upsert: ReturnType<typeof vi.fn> }
   equipmentProfile: { create: ReturnType<typeof vi.fn> }
@@ -322,5 +322,38 @@ describe('GET /api/onboarding', () => {
     const res = await GET()
     const body = await res.json() as { complete: boolean }
     expect(body.complete).toBe(false)
+  })
+})
+
+describe('Apple onboarding', () => {
+  function signIn(app_metadata: object, user_metadata: object = {}) {
+    const user = { id: 'apple-user', email: 'opaque@privaterelay.appleid.com', app_metadata, user_metadata }
+    mockCreateClient.mockResolvedValue({ auth: { getUser: async () => ({ data: { user } }) } })
+  }
+
+  it('allows a missing name and never derives one from a relay email', async () => {
+    signIn({ provider: 'apple' })
+    expect((await POST(makePost({ ...VALID_BODY, displayName: undefined }))).status).toBe(200)
+    const write = mockProfileUpsert.mock.calls[0][0]
+    expect(write.create.displayName).toBeNull()
+    expect(write.update).not.toHaveProperty('displayName')
+    expect(txOps.profile.updateMany).not.toHaveBeenCalled()
+  })
+
+  it('fills only blank names and preserves existing custom names for linked accounts', async () => {
+    signIn({ provider: 'email', providers: ['email', 'apple'] }, { full_name: ' Alex ' })
+    expect((await POST(makePost({ ...VALID_BODY, displayName: '' }))).status).toBe(200)
+    const write = mockProfileUpsert.mock.calls[0][0]
+    expect(write.create.displayName).toBe('Alex')
+    expect(write.update).not.toHaveProperty('displayName')
+    expect(txOps.profile.updateMany).toHaveBeenCalledWith({
+      where: { id: 'apple-user', OR: [{ displayName: null }, { displayName: '' }] },
+      data: { displayName: 'Alex' },
+    })
+  })
+
+  it.each(['google', 'email'])('retains %s validation regardless of user metadata', async provider => {
+    signIn({ provider }, { provider: 'apple' })
+    expect((await POST(makePost({ ...VALID_BODY, displayName: '' }))).status).toBe(400)
   })
 })

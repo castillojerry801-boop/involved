@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { Check, Sparkles, Loader2, X, Users } from 'lucide-react'
 import { Capacitor } from '@capacitor/core'
 import {
-  PRICING, annualSavings, PLUS_HIGHLIGHTS,
+  PRICING, PLUS_HIGHLIGHTS,
   TRAINER_TIERS, TRAINER_HIGHLIGHTS, type TrainerTierKey,
 } from '@/lib/subscription/config'
 import type { Entitlement } from '@/lib/subscription/entitlements'
@@ -27,6 +27,16 @@ function fmt(n: number) {
 }
 
 const TRAINER_TIER_KEYS = Object.keys(TRAINER_TIERS) as TrainerTierKey[]
+
+function SubscriptionLinks() {
+  return (
+    <p className="mt-3 text-center text-sm text-zinc-600 dark:text-zinc-300">
+      <a className="underline" href="/terms">Terms of Use</a>
+      {' · '}
+      <a className="underline" href="/privacy">Privacy Policy</a>
+    </p>
+  )
+}
 
 function RcSubscribeBlock({
   plan, rcOffering, purchasing, restoring, purchaseError, onPurchase, onRestore,
@@ -76,7 +86,7 @@ function RcSubscribeBlock({
         {purchasing
           ? <Loader2 className="size-5 animate-spin" />
           : <Sparkles className="size-5" />}
-        {purchasing ? 'Processing…' : `Subscribe — ${activePackage.product.priceString}`}
+        {purchasing ? 'Processing…' : `Subscribe — ${activePackage.product.priceString} / ${plan === 'annual' ? 'year' : 'month'}`}
       </button>
       <button
         onClick={onRestore}
@@ -104,7 +114,11 @@ export default function PlusPage() {
   const [trainerError, setTrainerError] = useState<string | null>(null)
   const [trainerRestoring, setTrainerRestoring] = useState(false)
 
-  const savings = annualSavings()
+  const selectedPackage = rcOffering ? getPackageForPlan(rcOffering, plan) : undefined
+  const price = Capacitor.isNativePlatform()
+    ? selectedPackage?.product.priceString
+    : fmt(PRICING[plan].amount)
+  const period = plan === 'annual' ? 'year' : 'month'
   const isIOS = Capacitor.getPlatform() === 'ios'
   const trainerBusy = trainerPurchasing || trainerRestoring || purchasing || restoring
 
@@ -260,9 +274,6 @@ export default function PlusPage() {
               }`}
             >
               Annual
-              <span className="ml-1.5 rounded-full bg-emerald-100 dark:bg-emerald-900/40 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
-                Save {savings.savingsPct}%
-              </span>
             </button>
             <button
               onClick={() => setPlan('monthly')}
@@ -279,32 +290,18 @@ export default function PlusPage() {
           {/* Pricing card */}
           <div className="rounded-2xl border-2 border-zinc-900 dark:border-white bg-white dark:bg-zinc-900 overflow-hidden mb-6">
             <div className="px-6 py-6 border-b border-zinc-100 dark:border-zinc-800">
-              {plan === 'annual' ? (
-                <div>
-                  <div className="flex items-baseline gap-2 mb-1">
-                    <span className="font-black text-4xl text-zinc-900 dark:text-white">
-                      {fmt(savings.effectiveMonthly)}
-                    </span>
-                    <span className="text-zinc-500 text-sm">/ month</span>
-                  </div>
-                  <p className="text-sm text-zinc-500">
-                    Billed annually at {fmt(PRICING.annual.amount)} / year
-                  </p>
-                  <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                    Save {fmt(savings.saved)} compared to monthly billing
-                  </p>
-                </div>
-              ) : (
-                <div>
-                  <div className="flex items-baseline gap-2 mb-1">
-                    <span className="font-black text-4xl text-zinc-900 dark:text-white">
-                      {fmt(PRICING.monthly.amount)}
-                    </span>
-                    <span className="text-zinc-500 text-sm">/ month</span>
-                  </div>
-                  <p className="text-sm text-zinc-500">Billed monthly, cancel anytime</p>
-                </div>
-              )}
+              <div aria-live="polite">
+                {price ? (
+                  <>
+                    <p className="break-words font-black text-4xl text-zinc-900 dark:text-white">
+                      {price} / {period}
+                    </p>
+                    <p className="mt-1 text-sm text-zinc-600 dark:text-zinc-300">
+                      Billed {plan === 'annual' ? 'annually' : 'monthly'}. Renews automatically until canceled.
+                    </p>
+                  </>
+                ) : <p>{rcOffering ? 'Plan unavailable' : 'Loading price…'}</p>}
+              </div>
             </div>
 
             {/* Features list */}
@@ -339,6 +336,7 @@ export default function PlusPage() {
               onPurchase={handlePurchase}
               onRestore={handleRestorePurchases}
             />
+            <SubscriptionLinks />
           </div>
         </>
       )}
@@ -430,6 +428,13 @@ export default function PlusPage() {
               )
             })}
           </div>
+
+          {trainerPkg && (
+            <>
+              <p className="text-center text-sm">Trainer Starter renews monthly until canceled.</p>
+              <SubscriptionLinks />
+            </>
+          )}
 
           {/* Trainer features */}
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-5 mb-4">
