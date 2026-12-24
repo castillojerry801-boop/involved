@@ -4,7 +4,8 @@ import Image from 'next/image'
 import { ArrowRight, Dumbbell, Target, TrendingUp, Users, Zap, PersonStanding, Trophy, Activity, Utensils } from 'lucide-react'
 import { InvolvedLogo } from '@/components/logo'
 import { Button } from '@/components/ui/button'
-import { AndroidHeroBadge, AndroidFooterLink } from '@/components/marketing/AndroidDownloadLink'
+import { StoreDownloads } from '@/components/marketing/StoreDownloads'
+import { APP_STORE_URL, PLAY_STORE_URL } from '@/components/marketing/store-links'
 
 export const metadata: Metadata = {
   title: {
@@ -37,8 +38,6 @@ export const metadata: Metadata = {
   },
 }
 
-const APP_STORE_URL = 'https://apps.apple.com/app/involved/id6479923631'
-
 const jsonLd = {
   '@context': 'https://schema.org',
   '@type': 'MobileApplication',
@@ -52,7 +51,7 @@ const jsonLd = {
     price: '0',
     priceCurrency: 'USD',
   },
-  installUrl: APP_STORE_URL,
+  installUrl: [APP_STORE_URL, PLAY_STORE_URL],
 }
 
 const features = [
@@ -145,7 +144,7 @@ export default function LandingPage() {
 
             <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-4 py-1.5 text-xs font-semibold text-emerald-400">
               <Zap className="size-3 fill-emerald-400 text-emerald-400" />
-              Now in early access
+              Now available
             </div>
 
             <h1 className="mb-5 font-black text-4xl leading-[1.08] tracking-tight md:text-6xl">
@@ -181,7 +180,7 @@ export default function LandingPage() {
 
             <p className="mt-5 text-sm text-zinc-500">Free to start. No credit card required.</p>
 
-            <AndroidHeroBadge />
+            <StoreDownloads />
           </div>
         </section>
 
@@ -295,11 +294,11 @@ export default function LandingPage() {
       <footer className="border-t border-zinc-200/30 bg-white/70 px-6 py-8 backdrop-blur-md dark:border-zinc-700/30 dark:bg-zinc-950/70">
         <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 text-sm text-zinc-400 sm:flex-row">
           <InvolvedLogo size="sm" variant="wordmark" />
-          <div className="flex items-center gap-5">
+          <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
             <Link href="/privacy" className="hover:text-zinc-900 dark:hover:text-white transition-colors">Privacy</Link>
             <Link href="/terms" className="hover:text-zinc-900 dark:hover:text-white transition-colors">Terms</Link>
             <Link href="/support" className="hover:text-zinc-900 dark:hover:text-white transition-colors">Support</Link>
-            <AndroidFooterLink />
+            <StoreDownloads footer />
           </div>
           <p>© 2026 GameFloHQ LLC. All rights reserved.</p>
         </div>
