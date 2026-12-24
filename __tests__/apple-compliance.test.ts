@@ -196,14 +196,6 @@ describe('Landing page Android references — Guideline 2.3.10', () => {
     expect(src).not.toMatch(/<a[^>]+href[^>]*play\.google/i)
   })
 
-  it('uses platform-aware AndroidHeroBadge component', () => {
-    expect(src).toContain('AndroidHeroBadge')
-  })
-
-  it('uses platform-aware AndroidFooterLink component', () => {
-    expect(src).toContain('AndroidFooterLink')
-  })
-
   it('metadata description mentions both platforms, not Android-only', () => {
     // The description should say "iOS and Android" not just "for Android"
     expect(src).not.toContain("'Free fitness app for Android'")
@@ -211,25 +203,11 @@ describe('Landing page Android references — Guideline 2.3.10', () => {
   })
 })
 
-// ── AndroidDownloadLink component suppresses on iOS ───────────────────────────
-
-describe('AndroidDownloadLink — platform detection', () => {
-  const src = read('components/marketing/AndroidDownloadLink.tsx')
-
-  it('exports AndroidHeroBadge', () => {
-    expect(src).toContain('AndroidHeroBadge')
-  })
-
-  it('exports AndroidFooterLink', () => {
-    expect(src).toContain('AndroidFooterLink')
-  })
-
-  it('uses platform detection to suppress on iOS', () => {
-    // Uses Capacitor platform check or equivalent
-    expect(src).toMatch(/platform|getPlatform|ios/i)
-  })
-
-  it('returns null or hides content on iOS', () => {
-    expect(src).toMatch(/=== ['"]ios['"]|platform.*ios/i)
+describe('Homepage store links', () => {
+  const src = read('app/(marketing)/page.tsx')
+  it('keeps store promotions inside the web-only component', () => {
+    expect(src).toContain('<StoreDownloads />')
+    expect(src).toContain('<StoreDownloads footer />')
+    expect(src).not.toMatch(/href=\{(APP|PLAY)_STORE_URL\}/)
   })
 })
