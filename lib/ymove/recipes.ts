@@ -1,4 +1,5 @@
 import 'server-only'
+import { everydayFirst } from './discovery'
 
 const YMOVE_BASE = process.env.YMOVE_NUTRITION_URL ?? 'https://exercise-api.ymove.app/api/v2'
 const FETCH_TIMEOUT_MS = 5000
@@ -101,7 +102,7 @@ interface RawRecipe {
   imageUrl?: string | null
   slug?: string
   instructions?: string[]
-  ingredients?: Array<{
+  ingredients?: string | Array<{
     id?: string
     name?: string
     quantity?: number | null
@@ -185,7 +186,11 @@ export async function searchRecipes(
       return { recipes: [], pagination: DEFAULT_PAGINATION }
     }
     const data = await res.json() as { data?: RawRecipe[]; pagination?: RecipePagination }
-    const recipes = (data.data ?? []).map(mapSummary).filter((r): r is YMoveRecipeSummary => r !== null)
+    // Preserve provider relevance for explicit searches and filtered browsing.
+    const browse = !params.q?.trim() && !params.mealType && !params.diet
+      && params.minProtein == null && params.maxCalories == null
+    const page = data.data ?? []
+    const recipes = (browse ? everydayFirst(page) : page).map(mapSummary).filter((r): r is YMoveRecipeSummary => r !== null)
     return {
       recipes,
       pagination: data.pagination ?? DEFAULT_PAGINATION,
