@@ -6,7 +6,8 @@ import ExercisePicker from '@/components/training/ExercisePicker'
 import { defaultSet, inferTrackingType, type ProgramDay } from '@/components/training/ProgramBuilder'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { parsePlan, normalized } from '@/lib/training/import-plan'
-import { cleanGroups } from '@/lib/training/groups'
+import { catalogSearch, catalogMatches } from '@/lib/training/import-matches'
+import { cleanGroups, groupLabel } from '@/lib/training/groups'
 import NewProgramForm from '../programs/new/new-program-form'
 
 const example = `Monday — Upper body
@@ -27,20 +28,22 @@ async function findMatches(plan:Plan) {
   if(!config.ok) throw Error('Sign in again or retry the library search.')
   const {ymove}=await config.json()
   const names=[...new Set(plan.days.flatMap(d=>d.moves.map(m=>m.name)))]
+  const choices:Record<string,ExerciseMeta[]>=Object.create(null)
   const found:Matches=Object.create(null)
   for(let i=0;i<names.length;i+=4){
     await Promise.all(names.slice(i,i+4).map(async name=>{
-      const params=new URLSearchParams({q:name.replace(/\bdb\b/gi,'dumbbell').replace(/\bbb\b/gi,'barbell'),limit:'20'})
+      const params=new URLSearchParams({q:ymove?catalogSearch(name):name,limit:'40'})
       if(!ymove) params.set('includeCustom','true')
       const res=await fetch('/api/training/exercises'+(ymove?'/ymove':'')+'?'+params)
       if(!res.ok) return
       const data=await res.json()
       const list:ExerciseMeta[]=(ymove?data.items:data.exercises)??[]
-      const exact=list.filter(e=>normalized(e.name)===normalized(name))
-      if(exact.length===1) found[normalized(name)]=exact[0]
+      const {match,options}=catalogMatches(name,list)
+      if(match) found[normalized(name)]=match
+      else choices[normalized(name)]=options
     }))
   }
-  return {...found}
+  return {found,choices}
 }
 
 function toDays(plan:Plan, matches:Matches):ProgramDay[]{
@@ -64,6 +67,7 @@ export default function ImportWorkout(){
   const [name,setName]=useState('')
   const [plan,setPlan]=useState<Plan>()
   const [matches,setMatches]=useState<Matches>({})
+  const [choices,setChoices]=useState<Record<string,ExerciseMeta[]>>({})
   const [picker,setPicker]=useState('')
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
@@ -76,7 +80,9 @@ export default function ImportWorkout(){
     setAccepted(false)
     try {
       const result=parsePlan(text)
-      setMatches(await findMatches(result))
+      const resultMatches=await findMatches(result)
+      setMatches(resultMatches.found)
+      setChoices(resultMatches.choices)
       setDuration(String(result.duration))
       setName(result.days.length===1?result.days[0].name:'Imported program')
       setPlan(result)
@@ -112,13 +118,25 @@ export default function ImportWorkout(){
       {plan.days.map((day,i)=><section key={i}><h2 className="font-bold">{day.name}</h2>
         {day.moves.map((m,j)=>{
           const key=normalized(m.name)
-          return <button className={field+' text-left text-sm'} key={j} onClick={()=>setPicker(m.name)}>
-            <strong>{m.name}</strong> · {m.sets} × {m.durationSeconds?m.durationSeconds+' sec':m.repsMin+(m.repsMax!==m.repsMin?'–'+m.repsMax:'')} · {m.rest}s rest
+          const members=m.group?day.moves.filter(item=>item.group===m.group):[]
+          const grouped=members.length>1
+          return <div className={field+' text-sm'} key={j}>
+            {grouped && <p className="mb-1 font-semibold text-emerald-600 dark:text-emerald-400">
+              {groupLabel(members.length)} {String.fromCharCode(65+Array.from(new Set(day.moves.map(item=>item.group).filter(Boolean))).indexOf(m.group))}{members.indexOf(m)+1} · {members.at(-1)?.rest}s between rounds
+            </p>}
+            <button className="w-full text-left" onClick={()=>setPicker(m.name)}>
+            <strong>{m.name}</strong> · {m.sets} × {m.durationSeconds?m.durationSeconds+' sec':m.repsMin+(m.repsMax!==m.repsMin?'–'+m.repsMax:'')}{!grouped && ' · '+m.rest+'s rest'}
             <span className="block font-semibold text-emerald-600 dark:text-emerald-400">{Object.hasOwn(matches,key)?matches[key].name+' · Change':'Choose exercise →'}</span>
-          </button>
+            </button>
+            {!Object.hasOwn(matches,key) && !!choices[key]?.length && <div className="mt-2 flex flex-wrap gap-2">
+              {choices[key].map(option=><button key={option.id}
+                className="rounded-xl border border-emerald-500/50 px-3 py-3 text-left text-sm font-semibold"
+                onClick={()=>setMatches(prev=>({...prev,[key]:option}))}>{option.name}</button>)}
+            </div>}
+          </div>
         })}
       </section>)}
-      {!!unresolved && <p role="status">Choose a library match for {unresolved} remaining exercise(s).</p>}
+      {!!unresolved && <p role="status">Choose a match for {unresolved} more {unresolved===1?'exercise':'exercises'}.</p>}
       <button className={action} disabled={!!unresolved||!name.trim()||!Number.isInteger(+duration)||+duration<plan.duration||+duration>52||(!accepted&&!!plan.warnings.length)} onClick={()=>setReview(true)}>Edit in program builder</button>
     </>}
   </main>
