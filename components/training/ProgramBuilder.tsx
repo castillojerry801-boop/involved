@@ -1,5 +1,6 @@
 'use client'
 
+import { cleanGroups, groupId, groupLabel, toggleLink } from '@/lib/training/groups'
 import { useId, useState } from 'react'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import Link from 'next/link'
@@ -40,6 +41,8 @@ export interface ProgramExercise {
   notes: string
   restSeconds: number | null
   sets: ProgramSet[]
+  sequencingGroup?: string | null
+  sequencingMode?: string | null
   weekProgressions?: PersistedWeekProgression[]
 }
 
@@ -65,7 +68,7 @@ export function defaultSet(n: number): ProgramSet {
   }
 }
 
-function inferTrackingType(ex: ExerciseMeta): ProgramExercise['trackingType'] {
+export function inferTrackingType(ex: ExerciseMeta): ProgramExercise['trackingType'] {
   if (ex.trackingType) return ex.trackingType as ProgramExercise['trackingType']
   if (ex.bodyPart?.toLowerCase() === 'cardio') return 'cardio'
   if (ex.equipment?.toLowerCase().includes('body weight')) return 'bodyweight'
@@ -616,7 +619,7 @@ export default function ProgramBuilder({
 
   const removeExercise = (dayKey: string, exKey: string) => {
     setDays(prev => prev.map(d =>
-      d.key === dayKey ? { ...d, exercises: d.exercises.filter(e => e.key !== exKey) } : d
+      d.key === dayKey ? { ...d, exercises: cleanGroups(d.exercises.filter(e => e.key !== exKey)) } : d
     ))
     setPrescriptions(prev => { const n = { ...prev }; delete n[exKey]; return n })
     setAdvancedMode(prev => { const n = new Set(prev); n.delete(exKey); return n })
@@ -629,7 +632,7 @@ export default function ProgramBuilder({
       setDays(prev => prev.map(d =>
         d.key === dayKey ? {
           ...d,
-          exercises: d.exercises.map(e => e.key === exKey ? { ...e, sets: newSets } : e),
+          exercises: d.exercises.map(e => e.key === exKey ? { ...e, sets: newSets, restSeconds: p.rest } : e),
         } : d
       ))
     }
@@ -639,7 +642,7 @@ export default function ProgramBuilder({
     setDays(prev => prev.map(d =>
       d.key === dayKey ? {
         ...d,
-        exercises: d.exercises.map(e => e.key === exKey ? { ...e, sets } : e),
+        exercises: d.exercises.map(e => e.key === exKey ? { ...e, sets, restSeconds: sets[0]?.restSeconds ?? e.restSeconds } : e),
       } : d
     ))
   }
@@ -660,6 +663,25 @@ export default function ProgramBuilder({
   }
 
   // ─── Save ────────────────────────────────────────────────────────────────────
+
+  function changeGroup(day:ProgramDay, group:string, field:'rounds'|'rest', value:number) {
+    const exercises = day.exercises.map(item => {
+      if(groupId(item)!==group) return item
+      if(field==='rest') return {...item, restSeconds:value, sets:item.sets.map(s=>({...s,restSeconds:value}))}
+      const sets=Array.from({length:value},(_,i)=>({
+        ...(item.sets[i] ?? item.sets.at(-1) ?? defaultSet(i+1)), setNumber:i+1,
+      }))
+      return {...item,sets}
+    })
+    updateDay(day.key,{exercises})
+    setPrescriptions(prev=>{
+      const next={...prev}
+      for(const item of exercises) {
+        if(groupId(item)===group) next[item.key]=prescriptionFromSets(item.sets.map(toSetInput)).prescription
+      }
+      return next
+    })
+  }
 
   const handleSave = async () => {
     if (!name.trim()) { setError('Give your program a name.'); return }
@@ -791,9 +813,31 @@ export default function ProgramBuilder({
               {day.exercises.length === 0 && (
                 <p className="text-xs text-zinc-400 text-center py-2">No exercises yet</p>
               )}
-              {day.exercises.map(ex => (
+              {day.exercises.map((ex,i) => {
+                const group = groupId(ex)
+                const linked = group && group === groupId(day.exercises[i-1])
+                const members = group ? day.exercises.filter(item => groupId(item) === group) : []
+                return <div key={ex.key}>
+                {i > 0 && <button type="button" className="mb-2 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400"
+                  onClick={() => updateDay(day.key,{exercises:toggleLink(day.exercises,i,'fit-'+crypto.randomUUID())})}>
+                  {linked ? 'Unlink from previous' : groupId(day.exercises[i-1]) ? '+ Join previous group' : '+ Superset with previous'}
+                </button>}
+                {group && <div className="mb-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                  {groupLabel(members.length)} · {members.indexOf(ex)+1} of {members.length}
+                  {!linked && <>
+                    <div className="mt-2 flex flex-wrap gap-3 text-zinc-700 dark:text-zinc-200">
+                      <label>Rounds <input type="number" min={1} max={50} className="w-16 rounded-lg border border-zinc-500/40 p-2"
+                        placeholder="Mixed" value={members.every(m=>m.sets.length===ex.sets.length)?ex.sets.length:''}
+                        onFocus={e=>e.currentTarget.select()}
+                        onChange={e=>changeGroup(day,group,'rounds',Math.max(1,Math.min(50,parseInt(e.target.value)||1)))}/></label>
+                      <label>Round rest (s) <input type="number" min={0} max={3600} className="w-20 rounded-lg border border-zinc-500/40 p-2"
+                        value={members.at(-1)?.restSeconds??90} onFocus={e=>e.currentTarget.select()}
+                        onChange={e=>changeGroup(day,group,'rest',Math.max(0,Math.min(3600,parseInt(e.target.value)||0)))}/></label>
+                    </div>
+                    <p className="mt-2 font-normal">One set each, then rest. Weekly targets override base rounds.</p>
+                  </>}
+                </div>}
                 <ExerciseCard
-                  key={ex.key}
                   ex={ex}
                   prescription={prescriptions[ex.key] ?? defaultPrescription(ex.trackingType)}
                   isAdvanced={advancedMode.has(ex.key)}
@@ -803,7 +847,8 @@ export default function ProgramBuilder({
                   onSetsChange={sets => updateSets(day.key, ex.key, sets)}
                   onToggleAdvanced={() => toggleAdvanced(day.key, ex.key)}
                 />
-              ))}
+                </div>
+              })}
               <button
                 onClick={() => setPicker({ dayKey: day.key })}
                 className="flex items-center gap-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 transition-colors"

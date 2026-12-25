@@ -33,6 +33,12 @@ export async function GET(_req: NextRequest, { params }: Params) {
     const workout = await getWorkoutForUser(id, user.id)
     if (!workout) return Response.json({ error: 'Not found' }, { status: 404 })
 
+    // Resolve groups only for the signed-in owner's current program session.
+    const grouping = workout.programDayId && workout.status === 'in_progress'
+      ? await prisma.programExercise.findMany({
+          where: { programDayId: workout.programDayId, programDay: { program: { userId: user.id } }, sequencingGroup: { startsWith: 'fit-' } },
+          select: { exerciseId: true, sortOrder: true, sequencingGroup: true },
+        }) : []
     const exerciseIds = workout.exercises.map(e => e.exerciseId)
 
     // Fetch the most recent completed session per exercise (excluding this workout)
@@ -91,6 +97,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     const hydratedExercises = await Promise.all(
       workout.exercises.map(async ex => ({
         ...ex,
+        sequencingGroup: grouping.find(item => item.sortOrder === ex.order && item.exerciseId === ex.exerciseId)?.sequencingGroup ?? null,
         exercise: await resolveExerciseMeta(ex.exerciseId, user.id, prisma),
         previousSession: previousSessions[ex.exerciseId] ?? null,
       }))

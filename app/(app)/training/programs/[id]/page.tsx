@@ -70,6 +70,7 @@ export default async function ProgramDetailPage({ params }: { params: Promise<{ 
         return {
           id: ex.id,
           exerciseId: ex.exerciseId,
+          sequencingGroup: ex.sequencingGroup,
           displayName: getInvolvedDisplayName(ex.exerciseId, meta?.name ?? ex.exerciseId),
           bodyPart: meta?.bodyPart ?? null,
           target: meta?.target ?? null,

@@ -24,6 +24,8 @@ export default function NewProgramForm({ starter }: {
           trackingType: ex.trackingType,
           notes: ex.notes || undefined,
           restSeconds: ex.restSeconds ?? undefined,
+          sequencingGroup: ex.sequencingGroup,
+          sequencingMode: ex.sequencingMode,
           weekProgressions: ex.weekProgressions,
           sets: ex.sets.map(s => ({
             setNumber: s.setNumber,

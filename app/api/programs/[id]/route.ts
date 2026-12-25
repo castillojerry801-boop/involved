@@ -117,6 +117,8 @@ interface PutExerciseInput {
   trackingType?: string
   notes?: string
   restSeconds?: number
+  sequencingGroup?: string | null
+  sequencingMode?: string | null
   weekProgressions?: PersistedWeekProgression[]
   sets?: PutSetInput[]
 }
@@ -196,6 +198,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
               trackingType: (ex.trackingType as 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals') ?? 'strength',
               notes: ex.notes ?? null,
               restSeconds: ex.restSeconds ?? null,
+              sequencingGroup: typeof ex.sequencingGroup === 'string' ? ex.sequencingGroup.slice(0,40) : null,
+              sequencingMode: typeof ex.sequencingMode === 'string' ? ex.sequencingMode.slice(0,40) : null,
               weekProgressions: ex.weekProgressions?.map(target => ({ ...target })),
               sets: {
                 create: (ex.sets ?? []).map(s => ({

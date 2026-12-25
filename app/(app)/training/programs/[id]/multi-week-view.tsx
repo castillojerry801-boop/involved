@@ -1,5 +1,6 @@
 'use client'
 
+import { groupId, groupLabel } from '@/lib/training/groups'
 import { useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Play } from 'lucide-react'
@@ -28,6 +29,7 @@ export interface ViewSet {
 export interface ViewExercise {
   id: string
   exerciseId: string
+  sequencingGroup?: string | null
   displayName: string
   bodyPart: string | null
   target: string | null
@@ -233,6 +235,12 @@ export function MultiWeekProgramView({ data }: { data: MultiWeekProgramData }) {
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-zinc-900 dark:text-white">{ex.displayName}</p>
+                    {groupId(ex) && (() => {
+                      const members = day.exercises.filter(item => groupId(item.ex) === groupId(ex))
+                      return <p className="text-xs font-medium text-emerald-600">
+                        {groupLabel(members.length)} · {members.findIndex(item => item.ex.id === ex.id)+1}/{members.length} · {members.at(-1)?.ex.restSeconds ?? 90}s between rounds
+                      </p>
+                    })()}
                     <p className="text-xs text-zinc-400">
                       {formatExerciseLabel(ex, resolved, distUnit, wUnit, toDisplay)}
                       {ex.bodyPart ? ` · ${ex.bodyPart}` : ''}
