@@ -18,6 +18,7 @@ import { ShortenModal } from '@/components/v/ShortenModal'
 import RestTimer from '@/components/training/RestTimer'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import type { ExerciseMeta } from '@/lib/exercises'
+import { groupId, groupLabel, nextInGroup } from '@/lib/training/groups'
 import { readRestCountdown, saveRestCountdown, startRestCountdown, type RestCountdown } from '@/lib/training/rest-countdown'
 import {
   isLiveActivityCapable,
@@ -86,6 +87,7 @@ interface PreviousSession {
 }
 
 interface ExerciseData {
+  sequencingGroup?: string | null
   id: string
   exerciseId: string
   order: number
@@ -392,7 +394,7 @@ interface SubstituteOption {
 function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
   ex: ExerciseData
   workoutId: string
-  onUpdate: (restSeconds?: number, laCtx?: SetCompletionLACtx | null) => void
+  onUpdate: (restSeconds?: number, laCtx?: SetCompletionLACtx | null, round?: number) => void
   onRemove: (id: string) => void
   onRefresh: () => void
 }) {
@@ -483,7 +485,7 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
       if (allDone) recordBehaviorEvent(ex.exerciseId, 'exercise_completed', { workoutId })
       return next
     })
-    onUpdate(ex.restSeconds ?? 90, laCtx)
+    onUpdate(ex.restSeconds ?? 90, laCtx, set?.setNumber)
   }
 
   const handleSubstitute = async () => {
@@ -1154,7 +1156,29 @@ export default function WorkoutPage() {
     if (liveActivityStartedRef.current) void updateLiveActivityRest(id)
   }
 
-  const handleSetCompleted = (restSeconds?: number, laCtx?: SetCompletionLACtx | null) => {
+  const handleSetCompleted = (restSeconds?: number, laCtx?: SetCompletionLACtx | null, current?:ExerciseData, round?:number) => {
+    if(workout && current && groupId(current) && round != null) {
+      const exercises=workout.exercises.map(item=>item.id!==current.id?item:{
+        ...item, sets:item.sets.map(s=>s.setNumber===round?{...s,completed:true}:s)
+      })
+      const flow=nextInGroup(exercises,current)
+      if(flow) {
+        setWorkout({...workout,exercises})
+        const nextId=flow.next?.row.id
+        if(nextId) document.getElementById('exercise-'+nextId)?.scrollIntoView({block:'start',behavior:'smooth'})
+        if(!flow.rest){
+          setCompletedSets(c=>c+1)
+          if(restTimer) dismissRest()
+          if(liveActivityStartedRef.current){
+            const state=buildActiveSetState(workout,exercises as unknown as LAExercise[])
+            if(state) void updateLiveActivity(state)
+          }
+          return
+        }
+        const last=exercises.filter(item=>groupId(item)===groupId(current)).at(-1)
+        restSeconds=last?.restSeconds ?? 90
+      }
+    }
     setCompletedSets(c => c + 1)
     if (restSeconds && workout?.status === 'in_progress') {
       const countdown = restartRest(restSeconds)
@@ -1280,16 +1304,22 @@ export default function WorkoutPage() {
         </div>
       ) : (
         <div className="flex flex-col gap-3">
-          {workout.exercises.map((ex, idx) => (
+          {workout.exercises.map(ex => {
+            const members=groupId(ex)?workout.exercises.filter(item=>groupId(item)===groupId(ex)):[]
+            const next=members.length>1?nextInGroup(members,ex)?.next:null
+            return <div key={ex.id} id={'exercise-'+ex.id} className="scroll-mt-24">
+            {members.length>1 && <p className="mb-2 text-xs font-bold text-emerald-600 dark:text-emerald-400">
+              {groupLabel(members.length)} · {members.indexOf(ex)+1}/{members.length} · {next ? 'Round '+next.round+' · '+(next.row.id===ex.id?'Up next':next.row.exercise?.name??'Next exercise'):'Complete'}
+            </p>}
             <ExerciseCard
-              key={ex.id}
               ex={ex}
               workoutId={workout.id}
-              onUpdate={handleSetCompleted}
+              onUpdate={(seconds,ctx,round)=>handleSetCompleted(seconds,ctx,ex,round)}
               onRemove={handleRemoveExercise}
               onRefresh={fetchWorkout}
             />
-          ))}
+            </div>
+          })}
         </div>
       )}
 

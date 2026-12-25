@@ -1,3 +1,4 @@
+import { groupId, nextInGroup } from './groups'
 import type { LiveActivityState } from '@/lib/native/workout-live-activity'
 
 // Minimal workout/exercise shapes used by state computation.
@@ -14,6 +15,7 @@ export interface LASet {
 }
 
 export interface LAExercise {
+  sequencingGroup?: string | null
   id: string
   exerciseId: string
   trackingType: string
@@ -90,6 +92,10 @@ interface SetInfo {
 export function findCurrentSet(exercises: LAExercise[]): SetInfo | null {
   for (const ex of exercises) {
     if (!isStrengthLike(ex.trackingType)) continue
+    if(groupId(ex)){
+      const open = nextInGroup(exercises.filter(e=>isStrengthLike(e.trackingType)),ex)?.next
+      if(open && open.row.id!==ex.id) continue
+    }
     const nextSet = ex.sets.find(s => !s.completed)
     if (!nextSet) continue
     return {
@@ -118,6 +124,12 @@ export function findNextSet(
   const ex = exercises[exIdx]
   if (!isStrengthLike(ex.trackingType)) return null
 
+  if(groupId(ex)){
+    const members=exercises.filter(item=>groupId(item)===groupId(ex))
+      .map(item=>item.id!==ex.id?item:{...item,sets:item.sets.map(s=>s.setNumber===justCompletedSetNumber?{...s,completed:true}:s)})
+    const next=findCurrentSet(members)
+    if(next) return next
+  }
   // More sets in the same exercise
   const nextInSame = ex.sets.find(
     s => s.setNumber > justCompletedSetNumber && !s.completed,

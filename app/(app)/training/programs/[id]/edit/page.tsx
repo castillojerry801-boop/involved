@@ -26,6 +26,8 @@ interface LoadedExercise {
   notes: string | null
   restSeconds: number | null
   exercise: ExerciseMeta | null
+  sequencingGroup?: string | null
+  sequencingMode?: string | null
   weekProgressions?: PersistedWeekProgression[] | null
   sets: LoadedSet[]
 }
@@ -79,6 +81,8 @@ export default function EditProgramPage({ params }: { params: Promise<{ id: stri
           trackingType: ex.trackingType,
           notes: ex.notes || undefined,
           restSeconds: ex.restSeconds ?? undefined,
+          sequencingGroup: ex.sequencingGroup,
+          sequencingMode: ex.sequencingMode,
           weekProgressions: ex.weekProgressions,
           sets: ex.sets.map(s => ({
             setNumber: s.setNumber,
@@ -129,6 +133,8 @@ export default function EditProgramPage({ params }: { params: Promise<{ id: stri
       trackingType: ex.trackingType as ProgramExercise['trackingType'],
       notes: ex.notes ?? '',
       restSeconds: ex.restSeconds,
+      sequencingGroup: ex.sequencingGroup,
+      sequencingMode: ex.sequencingMode,
       weekProgressions: ex.weekProgressions ?? undefined,
       sets: ex.sets.length > 0
         ? ex.sets.map(s => ({

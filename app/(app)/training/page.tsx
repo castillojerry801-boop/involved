@@ -139,6 +139,11 @@ export default async function TrainingPage() {
         </div>
       </div>
 
+      <Link href="/training/import" className="mb-5 flex items-center justify-between rounded-2xl border border-emerald-500/40 bg-emerald-500/5 px-4 py-3">
+        <span><strong className="block text-sm">Import workout</strong><span className="text-xs text-zinc-500">Paste a workout or a multi-week plan</span></span>
+        <span aria-hidden="true">→</span>
+      </Link>
+
       {/* Intake card — always visible when active trainer */}
       {showIntakeCard && (
         <div className={`mb-5 rounded-2xl border p-4 flex items-center justify-between gap-3 ${
