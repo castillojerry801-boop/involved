@@ -29,3 +29,13 @@ it.each([{ q: 'tongue' }, { diet: 'vegan' }, { mealType: 'snack' }, { minProtein
   const result = await searchRecipes(params)
   expect(result.recipes.map(r => r.id)).toEqual(data.map(r => r.id))
 })
+
+it('keeps plantain cakes available but puts staple meals ahead of them', async () => {
+  const meals = [
+    { id: '7', title: 'Plantain Cakes', mealType: 'breakfast' },
+    { id: '8', title: 'Chicken and rice', mealType: 'dinner' },
+  ]
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ data: meals, pagination })))
+  expect((await searchRecipes()).recipes.map(r => r.id)).toEqual(['8', '7'])
+  expect((await searchRecipes({ q: 'plantain' })).recipes.map(r => r.id)).toEqual(['7', '8'])
+})

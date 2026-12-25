@@ -6,7 +6,7 @@ interface DiscoveryItem {
 
 // Search currently returns comma-separated ingredients, while detail uses objects.
 // Rank by the dish and groceries, irrespective of cuisine.
-const specialty = /\b(tongues?|lengua|tripe|oxtails?|offal|gizzards?|sweetbreads|chitterlings|kidneys|beef liver|chicken liver|pork liver|beef heart)\b/i
+const specialty = /\b(plantain cakes?|tongues?|lengua|tripe|oxtails?|offal|gizzards?|sweetbreads|chitterlings|kidneys|beef liver|chicken liver|pork liver|beef heart)\b/i
 const staple = /\b(chicken|turkey|ground beef|ground pork|salmon|tuna|eggs?|beans?|lentils?|tofu|oats?|greek yogurt|potatoes?|pasta|rice|tortillas?)\b/i
 const everydayDish = /\b(tacos?|burritos?|quesadillas?|wraps?|sandwich(?:es)?|sliders?|burgers?|spaghetti|macaroni|lasagna|chili|casseroles?|enchiladas?|pancakes?|omelettes?|omelets?|meatloaf|stir[- ]fry|fajitas?|rice bowls?|oatmeal)\b/i
 
