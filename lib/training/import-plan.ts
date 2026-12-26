@@ -1,3 +1,4 @@
+import { workoutLines } from './import-language'
 import { WEEKDAY_FULL } from './program-scheduling'
 export type Target = { sets:number; repsMin?:number; repsMax?:number; load?:number; durationSeconds?:number }
 export type Movement = Target & {
@@ -22,9 +23,7 @@ export function parsePlan(text:string) {
     day={name,weekday,moves:[]}
     weeks.get(week)!.push(day)
   }
-  for(const raw of text.split(/\r?\n/)){
-    const line=raw.replace(/[*_`]/g,'').trim().replace(/^(?:#+\s*|[-•–]\s*|\d+[.)]\s*)/,'').trim()
-    if(!line || /^[-=]+$/.test(line)) continue
+  for(const line of workoutLines(text,warnings)){
     const length=line.match(/^(\d+)[ -]weeks?\b/i)
     if(length){duration=Number(length[1]);continue}
     const w=line.match(/^week\s+(\d+)\s*[:–—-]?\s*(.*)$/i)
@@ -73,7 +72,7 @@ export function parsePlan(text:string) {
     const load=weight?Number((Number(weight[1])*(/^k/i.test(weight[2])?1:0.45359237)).toFixed(3)):undefined
     const timed=/^[sm]/i.test(unit??'')
     const notes=tail.replace(weight?.[0]??'','').replace(rest?.[0]??'','').replace(/^[\s,@|():-]+|[\s,|():-]+$/g,'')
-    if(!name || !normalized(name) || name.includes('@') || name.length>100 || +n<1 || +n>50 || +lo<1 || +(hi||lo)<+lo || +(hi||lo)>1000 || (load??0)>1500 || (timed && hi) || notes.length>500) {warnings.push(line);continue}
+    if(/^(?:please\s+)?(?:perform|do|complete|repeat|use|rest|avoid|skip|create|make|keep|don't|never|instructions?|workout|superset|circuit|finisher)\b/i.test(name) || !name || !normalized(name) || name.includes('@') || name.length>100 || +n<1 || +n>50 || +lo<1 || +(hi||lo)<+lo || +(hi||lo)>1000 || (load??0)>1500 || (timed && hi) || notes.length>500) {warnings.push(line);continue}
     if(notes) warnings.push('Kept as a note: '+notes)
     current.moves.push({name,sets:+n,rest:pause,group,notes,load,weeks:[],
       ...(timed?{durationSeconds:seconds(lo,unit)}:{repsMin:+lo,repsMax:+(hi||lo)})})

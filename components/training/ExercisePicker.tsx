@@ -148,6 +148,7 @@ interface Props {
   onSelect: (exercise: ExerciseMeta) => void
   onClose: () => void
   selectedIds?: Set<string>
+  initialQuery?: string
   title?: string
   selectionMode?: 'add' | 'swap'
   /**
@@ -167,13 +168,14 @@ export default function ExercisePicker({
   onSelect,
   onClose,
   selectedIds,
+  initialQuery = '',
   title = 'Add exercise',
   selectionMode = 'add',
   activeEquipmentStrings,
 }: Props) {
   const isSwap = selectionMode === 'swap'
   const [ymoveMode, setYmoveMode] = useState<boolean | null>(null)
-  const [q, setQ] = useState('')
+  const [q, setQ] = useState(initialQuery)
 
   // ExerciseDB mode filters
   const [bodyPart, setBodyPart] = useState('all')
@@ -348,13 +350,13 @@ export default function ExercisePicker({
   useEffect(() => {
     if (ymoveMode === null) return
     const frame = requestAnimationFrame(() => {
-      if (ymoveMode) searchYmove('', 'all', null, 1, profileFilterActive)
-      else searchExdb('', 'all', null)
+      if (ymoveMode) searchYmove(initialQuery, 'all', null, 1, profileFilterActive)
+      else searchExdb(initialQuery, 'all', null)
     })
     return () => cancelAnimationFrame(frame)
     // profileFilterActive intentionally excluded — only the initial value matters here
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ymoveMode, searchYmove, searchExdb])
+  }, [ymoveMode, searchYmove, searchExdb, initialQuery])
 
   const handleQueryChange = (val: string) => {
     setQ(val)
@@ -416,6 +418,7 @@ export default function ExercisePicker({
         </button>
       </div>
 
+      {initialQuery && q && <button type="button" className="px-4 pt-2 text-sm text-emerald-600" onClick={()=>handleQueryChange('')}>Browse all exercises</button>}
       {/* Search */}
       <div className="px-4 py-3 shrink-0">
         <div className="relative">
