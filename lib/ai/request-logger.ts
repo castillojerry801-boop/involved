@@ -19,6 +19,7 @@ export type OperationType =
   | 'photo_analysis'
   | 'trainer_query'
   | 'chat_prose'
+  | 'workout_import'
   | 'chat_rate_limited'
 
 export interface PendingRequestLog {

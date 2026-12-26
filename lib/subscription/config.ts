@@ -127,6 +127,7 @@ export function hasFeatureAccess(tier: EffectiveTier, feature: FeatureKey): bool
 
 export type AiFeatureKey =
   | 'coach_message'
+  | 'workout_import'
   | 'workout_generation'
   | 'meal_photo'
   | 'label_scan'
@@ -147,6 +148,7 @@ function envInt(key: string, fallback: number): number {
 export const AI_LIMITS: Record<EffectiveTier, AiLimitRecord> = {
   free: {
     coach_message:       envInt('LIMIT_FREE_COACH',         20),
+    workout_import:       Math.max(1, envInt('LIMIT_FREE_WORKOUT_IMPORT', 20)),
     workout_generation:  envInt('LIMIT_FREE_WORKOUT',        5),
     meal_photo:          envInt('LIMIT_FREE_MEAL_PHOTO',     0),
     label_scan:          envInt('LIMIT_FREE_LABEL_SCAN',     0),
@@ -159,6 +161,7 @@ export const AI_LIMITS: Record<EffectiveTier, AiLimitRecord> = {
   },
   trial: {
     coach_message:       envInt('LIMIT_TRIAL_COACH',       100),
+    workout_import:       Math.max(1, envInt('LIMIT_TRIAL_WORKOUT_IMPORT', 50)),
     workout_generation:  envInt('LIMIT_TRIAL_WORKOUT',      20),
     meal_photo:          envInt('LIMIT_TRIAL_MEAL_PHOTO',   15),
     label_scan:          envInt('LIMIT_TRIAL_LABEL_SCAN',   20),
@@ -171,6 +174,7 @@ export const AI_LIMITS: Record<EffectiveTier, AiLimitRecord> = {
   },
   plus: {
     coach_message:       envInt('LIMIT_PLUS_COACH',       150),
+    workout_import:       Math.max(1, envInt('LIMIT_PLUS_WORKOUT_IMPORT', 100)),
     workout_generation:  null,
     meal_photo:          null,
     label_scan:          null,
@@ -184,6 +188,7 @@ export const AI_LIMITS: Record<EffectiveTier, AiLimitRecord> = {
   // Trainers get unlimited AI on their own account
   trainer: {
     coach_message:       null,
+    workout_import:       Math.max(1, envInt('LIMIT_TRAINER_WORKOUT_IMPORT', 200)),
     workout_generation:  null,
     meal_photo:          null,
     label_scan:          null,

@@ -80,7 +80,7 @@ export async function checkAndConsumeVUsage(
     })
     return { allowed: false, count: existing?.interactionCount ?? limit, limit }
   } catch {
-    if (feature === 'coach_message' && limit !== null) {
+    if ((feature === 'coach_message' || feature === 'workout_import') && limit !== null) {
       // Coach returns a retryable error when it cannot verify a capped allowance.
       return { allowed: false, count: 0, limit, dbError: true }
     }
