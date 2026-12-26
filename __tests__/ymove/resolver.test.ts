@@ -153,6 +153,19 @@ describe('ymvToMeta', () => {
 // ── verifyYmvIds ──────────────────────────────────────────────────────────────
 
 describe('verifyYmvIds', () => {
+
+  it('accepts repeated valid exercise IDs across a program', async () => {
+    const a = 'ymv:aaaa0000-0000-0000-0000-000000000001'
+    const b = 'ymv:aaaa0000-0000-0000-0000-000000000002'
+    expect(await verifyYmvIds([a, a, b, b, '0025'], prisma as never)).toBe(true)
+  })
+
+  it('still rejects missing catalog IDs when valid exercises repeat', async () => {
+    const a = 'ymv:aaaa0000-0000-0000-0000-000000000001'
+    const missing = 'ymv:ffff0000-0000-0000-0000-000000000099'
+    expect(await verifyYmvIds([a, a, missing, missing], prisma as never)).toBe(false)
+  })
+
   it('returns true when all ymv: IDs exist in catalog', async () => {
     const ok = await verifyYmvIds(
       ['ymv:aaaa0000-0000-0000-0000-000000000001', 'ymv:aaaa0000-0000-0000-0000-000000000002'],

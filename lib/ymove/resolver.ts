@@ -53,7 +53,8 @@ export function ymvToMeta(row: YmoveCatalogRow): ExerciseMeta {
 export async function verifyYmvIds(ids: string[], db: PrismaClient): Promise<boolean> {
   const ymvIds = ids.filter(isYmvId)
   if (ymvIds.length === 0) return true
-  const bareIds = ymvIds.map(id => parseYmvId(id)!)
+  // SQL IN returns each catalog row once, even when a workout repeats an exercise.
+  const bareIds = [...new Set(ymvIds.map(id => parseYmvId(id)!))]
   const found = await db.ymoveExerciseCatalog.findMany({
     where:  { ymoveId: { in: bareIds } },
     select: { ymoveId: true },
