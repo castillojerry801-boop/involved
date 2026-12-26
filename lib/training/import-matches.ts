@@ -4,6 +4,10 @@ export function catalogSearch(name: string) {
   const expanded = name.trim().replace(/\bdb\b/gi, 'dumbbell').replace(/\bbb\b/gi, 'barbell')
     .replace(/\b(curl|squat|raise|row|lunge|deadlift|extension|plank|pullup|pushup)s$/i, '$1')
     .replace(/\bpresses$/i, 'press').replace(/\b(?:flies|flyes|flye)$/i, 'fly')
+    .replace(/\b(?:dumbell|dumbelll|dumb bell)\b/gi,'Dumbbell')
+    .replace(/\b(?:pallof|palof|palloff) press$/i,'Pallof Press')
+    .replace(/^rdls?$/i,'Romanian Deadlift')
+    .replace(/\b(?:flys)$/i,'Fly')
   const key = normalized(expanded)
   if (/^(dumbbell)?hammercurl$/.test(key)) return 'Hammer Curl'
   if (/^cable(biceps?)?curl$/.test(key)) return 'Cable Bicep Curl'
@@ -24,7 +28,12 @@ export function catalogMatches<T extends Entry>(name:string, list:T[]) {
     return normalized(catalogSearch(e.name))===normalized(query)
   })
   if(equivalent.length===1) return {match:equivalent[0],options:[]}
+  const tokens=query.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
+  const relevant=list.filter(row=>{
+    const key=normalized(catalogSearch(row.name))
+    return tokens.length>0 && tokens.every(t=>key.includes(t))
+  })
   const preferred=['Standing Cable Fly','Flat Cable Fly','Cable Fly - High to Low','Cable Fly Low to High']
   const rank=(row:T)=>preferred.indexOf(row.name)<0?100:preferred.indexOf(row.name)
-  return {match:undefined,options:[...list].sort((a,b)=>rank(a)-rank(b)).slice(0,4)}
+  return {match:undefined,options:relevant.sort((a,b)=>rank(a)-rank(b)).slice(0,4)}
 }
