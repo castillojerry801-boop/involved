@@ -21,14 +21,16 @@ export async function GET() {
       prisma.shirtPromotion.findUnique({ where: { id: PROMOTION_ID } }),
       prisma.shirtClaim.findMany({
         select: {
-          id: true, email: true, fullName: true, shirtSize: true, addressLine1: true, addressLine2: true,
+          id: true, purchaseKey: true, email: true, fullName: true, shirtSize: true, addressLine1: true, addressLine2: true,
           city: true, state: true, zip: true, country: true, status: true, createdAt: true,
         },
         orderBy: { createdAt: 'desc' },
       }),
     ])
     if (!promotion) return privateJson({ error: 'Promotion database setup is incomplete.' }, 503)
-    return privateJson({ promotion, claims })
+    return privateJson({ promotion, claims: claims.map(({ purchaseKey, ...claim }) => ({
+      ...claim, test: purchaseKey.startsWith('TEST:'),
+    })) })
   } catch {
     return privateJson({ error: 'Unable to load the promotion.' }, 503)
   }

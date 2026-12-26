@@ -123,3 +123,18 @@ describe('Shirt promotion authorization and data minimization', () => {
     expect(mocks.findClaims).toHaveBeenCalled()
   })
 })
+
+it('limits the temporary shirt grant to one account while active', async () => {
+  try {
+    for (const [grant, expected] of [
+      ['other|' + (Date.now()+60000), 'not_eligible'],
+      [user.id + '|1', 'not_eligible'],
+      [user.id + '|' + (Date.now()+60000), 'eligible'],
+    ]) {
+      vi.stubEnv('SHIRT_TEST_GRANT', grant)
+      expect((await (await claimGet()).json()).state).toBe(expected)
+    }
+    mocks.findPromo.mockResolvedValue({ ...promo, enabled: false })
+    expect((await (await claimGet()).json()).state).toBe('not_eligible')
+  } finally { vi.unstubAllEnvs() }
+})

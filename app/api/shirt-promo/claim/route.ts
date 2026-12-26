@@ -8,6 +8,12 @@ import { SHIRT_SIZES, SHIPPING_STATES } from '@/lib/shirt-promo/shared'
 
 export const dynamic = 'force-dynamic'
 
+function testGrant(id: string, enabled: boolean) {
+  const [account, expiry, extra] = (process.env.SHIRT_TEST_GRANT ?? '').split('|')
+  return enabled && !!id && account === id && extra === undefined &&
+    Number.isSafeInteger(Number(expiry)) && Date.now() < Number(expiry)
+}
+
 const claimSchema = z.object({
   fullName: z.string().trim().min(1).max(100),
   shirtSize: z.enum(SHIRT_SIZES),
@@ -28,6 +34,7 @@ export async function GET() {
     if (existing) return privateJson({ state: 'claimed', claim: existing })
     const promo = await prisma.shirtPromotion.findUnique({ where: { id: PROMOTION_ID } })
     if (!promo?.openedAt || promo.claimedCount >= promo.capacity) return privateJson({ state: 'closed' })
+    if (testGrant(user.id, promo.enabled)) return privateJson({ state: 'eligible' })
     const paid = await verifyPurchase(user.id, promo)
     return privateJson({ state: paid ? 'eligible' : 'not_eligible' })
   } catch {
@@ -53,9 +60,10 @@ export async function POST(request: Request) {
     if (!promo?.openedAt || promo.claimedCount >= promo.capacity) {
       return privateJson({ error: 'The shirt promotion is currently unavailable.' }, 409)
     }
-    const paid = await verifyPurchase(user.id, promo)
-    if (!paid) return privateJson({ error: 'A qualifying new paid Involved+ subscription has not been verified yet.' }, 403)
-    const purchaseKey = paid.store + ':' + paid.transactionId
+    const test = testGrant(user.id, promo.enabled)
+    const paid = test ? null : await verifyPurchase(user.id, promo)
+    if (!paid && !test) return privateJson({ error: 'A qualifying new paid Involved+ subscription has not been verified yet.' }, 403)
+    const purchaseKey = paid ? paid.store + ':' + paid.transactionId : 'TEST:' + user.id
 
     // Serialize changes with the admin stock/activation update using the same
     // row lock; no two claims can reserve the final available shirt.
@@ -66,7 +74,7 @@ export async function POST(request: Request) {
         where: { userId: user.id }, select: { status: true, createdAt: true },
       })
       if (duplicate) return { state: 'claimed' as const, claim: duplicate }
-      if (!current?.openedAt || !withinPurchaseWindow(paid.purchasedAt, current) ||
+      if (!current?.openedAt || (paid ? !withinPurchaseWindow(paid.purchasedAt, current) : !testGrant(user.id, current.enabled)) ||
           current.claimedCount >= current.capacity) return { state: 'closed' as const }
       if (await tx.shirtClaim.findUnique({ where: { purchaseKey }, select: { id: true } })) return { state: 'duplicate_purchase' as const }
       const fields = parsed.data

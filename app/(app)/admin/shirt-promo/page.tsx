@@ -6,7 +6,7 @@ import { FULFILLMENT_LABELS, FULFILLMENT_STATUSES } from '@/lib/shirt-promo/shar
 type Fulfillment = keyof typeof FULFILLMENT_LABELS
 type Promotion = { enabled: boolean; capacity: number; claimedCount: number; openedAt: string | null; closedAt: string | null }
 type Claim = {
-  id: string; email: string | null; fullName: string; shirtSize: string;
+  id: string; test: boolean; email: string | null; fullName: string; shirtSize: string;
   addressLine1: string; addressLine2: string | null; city: string; state: string;
   zip: string; country: string; status: Fulfillment; createdAt: string;
 }
@@ -127,6 +127,7 @@ export default function ShirtPromoAdminPage() {
                 <article key={claim.id} className="space-y-3 rounded-xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
+                      {claim.test && <p className="text-sm font-bold text-amber-600">Test claim · Do not ship</p>}
                       <h3 className="font-bold">{claim.fullName}</h3>
                       <p className="break-all text-xs text-zinc-500">{claim.email || 'No account email'}</p>
                       <p className="mt-1 text-xs text-zinc-500">Claimed {new Date(claim.createdAt).toLocaleDateString()}</p>
