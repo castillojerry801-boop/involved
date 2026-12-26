@@ -1,3 +1,4 @@
+import { ShirtPromoBanner } from '@/components/marketing/ShirtPromoBanner'
 import { ToolLinks } from '@/components/marketing/ToolLinks'
 import type { Metadata } from 'next'
 import Link from 'next/link'
@@ -184,6 +185,8 @@ export default function LandingPage() {
             <StoreDownloads />
           </div>
         </section>
+
+        <ShirtPromoBanner />
 
         <ToolLinks />
 

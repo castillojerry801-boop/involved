@@ -6,6 +6,7 @@ import Link from 'next/link'
 import Image from 'next/image'
 import { User, Settings, ChevronRight, Trophy, Target, LogOut, Sparkles, Camera, Plus, Trash2, Loader2, X, Lock, FileText, HelpCircle, Shield, RotateCcw } from 'lucide-react'
 import { Card } from '@/components/ui/card'
+import { ShirtPromoProfileLink } from '@/components/marketing/ShirtPromoProfileLink'
 import { Badge } from '@/components/ui/badge'
 import { createClient } from '@/lib/supabase/client'
 import { Capacitor } from '@capacitor/core'
@@ -391,6 +392,8 @@ export default function ProfilePage() {
           </Card>
         </div>
       ))}
+
+      <ShirtPromoProfileLink />
 
       {/* Subscription management */}
       {(entitlement?.isPlus || Capacitor.isNativePlatform()) && (

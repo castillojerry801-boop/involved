@@ -7,6 +7,7 @@ import type { AdminNavIcon } from './AdminNavLink'
 
 const ADMIN_NAV: Array<{ href: string; label: string; icon: AdminNavIcon }> = [
   { href: '/admin',                 label: 'Access',    icon: 'shield'     },
+  { href: '/admin/shirt-promo',     label: 'Shirt Promo', icon: 'shirt'      },
   { href: '/admin/ymove-mapping',   label: 'Mapping',   icon: 'git-merge'  },
   { href: '/admin/ymove-hierarchy', label: 'Hierarchy', icon: 'layers'     },
   { href: '/admin/ymove-catalog',   label: 'Catalog',   icon: 'book-open'  },
