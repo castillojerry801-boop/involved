@@ -1,9 +1,11 @@
+import { tools } from '@/lib/calculators/public-tools'
 import type { MetadataRoute } from 'next'
 
 const BASE = 'https://www.involvedfit.com'
 
 export default function sitemap(): MetadataRoute.Sitemap {
   return [
+    ...tools.map(({ slug }) => ({ url: BASE + '/tools/' + slug })),
     {
       url: BASE,
       lastModified: new Date(),

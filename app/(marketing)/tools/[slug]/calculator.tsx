@@ -1,0 +1,147 @@
+'use client'
+
+import { useSyncExternalStore, useState, type FormEvent } from 'react'
+import type { ToolSlug } from '@/lib/calculators/public-tools'
+import { calcTDEE, calcBMR, ACTIVITY_LABELS, type ActivityLevel } from '@/lib/calculators/tdee'
+import { suggestMacros, MACRO_GOAL_LABELS, MACRO_SPLITS, type MacroGoal } from '@/lib/calculators/macros'
+import { calcOneRM, lbsToKg } from '@/lib/calculators/one-rm'
+import { calcPace, formatPace, MI_PER_KM } from '@/lib/calculators/pace'
+import { calcHRZonesFromAge } from '@/lib/calculators/heart-rate-zones'
+import { calcWeightGoalTimeline } from '@/lib/calculators/weight-goal'
+
+type Answer = { rows: [string, string][] } | { message: string }
+const field = 'mt-2 block w-full min-w-0 rounded-xl border border-zinc-700 bg-zinc-950 p-3 text-base text-white focus:border-emerald-400 focus:outline-none'
+
+function NumberField({ name, label, min = 1, max, step = 1, initial }: {
+  name: string; label: string; min?: number; max: number; step?: number; initial?: number
+}) {
+  return <label className="min-w-0">{label}
+    <input className={field} type="number" inputMode={step === 1 ? 'numeric' : 'decimal'}
+      required name={name} min={min} max={max} step={step} defaultValue={initial} />
+  </label>
+}
+
+function calculate(slug: ToolSlug, data: FormData, metric: boolean): Answer {
+  const num = (key: string) => Number(data.get(key))
+  const kg = (key: string) => metric ? num(key) : lbsToKg(num(key))
+  switch (slug) {
+    case 'bmr-calculator':
+    case 'tdee-calculator': {
+      const height = metric ? num('cm') : (num('feet') * 12 + num('inches')) * 2.54
+      const sex = data.get('sex') === 'male' ? 'male' : 'female'
+      if (slug === 'bmr-calculator') {
+        const r = calcBMR(kg('weight'), height, num('age'), sex)
+        return r.ok ? { rows: [['Resting energy', r.bmr + ' kcal/day']] } : r
+      }
+      const r = calcTDEE(kg('weight'), height, num('age'), sex, data.get('activity') as ActivityLevel)
+      return r.ok ? { rows: [['Daily energy use', r.tdee + ' kcal/day'], ['At rest', r.bmr + ' kcal/day']] } : r
+    }
+    case 'macro-calculator': {
+      const r = suggestMacros(num('calories'), data.get('goal') as MacroGoal)
+      if (!r.ok) return r
+      const { proteinG, carbohydrateG, fatG } = r.targets
+      return { rows: [['Protein', proteinG + ' g'], ['Carbohydrates', carbohydrateG + ' g'], ['Fat', fatG + ' g']] }
+    }
+    case 'one-rep-max-calculator': {
+      const r = calcOneRM({ weight: num('weight'), unit: metric ? 'kg' : 'lbs', reps: num('reps') })
+      return r.ok ? { rows: [['One rep max', metric ? r.oneRMKg.toFixed(1) + ' kg' : r.oneRMLbs.toFixed(1) + ' lb']] } : r
+    }
+    case 'heart-rate-zones': {
+      const r = calcHRZonesFromAge(num('age'))
+      if (!r.ok) return r
+      return { rows: [['Maximum', r.maxHR + ' bpm'], ...r.zones.map((z): [string,string] =>
+        [z.name, z.minBpm + '–' + z.maxBpm + ' bpm'])] }
+    }
+    case 'pace-calculator': {
+      const r = calcPace(num('distance') * 1000 / (metric ? 1 : MI_PER_KM), num('hours'), num('minutes'), num('seconds'))
+      return r.ok ? { rows: [['Per mile', formatPace(r.paceSecPerMi)], ['Per kilometer', formatPace(r.paceSecPerKm)]] } : r
+    }
+    case 'weight-goal-calculator': {
+      const r = calcWeightGoalTimeline(kg('weight'), kg('goal'), kg('rate'))
+      if (!r.ok) return r
+      // Avoid rounding an exact number of imperial weeks up after conversion.
+      const weeks = r.direction === 'maintain' ? 0 : Math.ceil(Math.abs(num('goal') - num('weight')) / num('rate') - 1e-9)
+      return { rows: [['Estimated time', weeks + (weeks === 1 ? ' week' : ' weeks')]] }
+    }
+  }
+}
+
+const subscribe = () => () => {}
+const client = () => true
+const server = () => false
+
+export function Calculator({ slug }: { slug: ToolSlug }) {
+  // Prevent a native form post before the client-side handler is ready.
+  const ready = useSyncExternalStore(subscribe, client, server)
+  const [metric, setMetric] = useState(false)
+  const [answer, setAnswer] = useState<Answer | null>(null)
+  const energy = slug === 'tdee-calculator' || slug === 'bmr-calculator'
+  const weight = slug === 'weight-goal-calculator'
+  const pace = slug === 'pace-calculator'
+  const unit = metric ? 'kg' : 'lb'
+
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setAnswer(calculate(slug, new FormData(event.currentTarget), metric))
+  }
+
+  return <form method="post" onSubmit={submit} onChange={() => setAnswer(null)}
+    className="my-8 space-y-5 rounded-3xl border border-white/15 bg-zinc-900 p-5 text-sm text-zinc-200 sm:p-7">
+    <noscript>Enable JavaScript to calculate on this device.</noscript>
+    <fieldset disabled={!ready} className="min-w-0 space-y-5">
+    {slug !== 'heart-rate-zones' && slug !== 'macro-calculator' &&
+      <div className="flex rounded-xl bg-black/60 p-1" role="group" aria-label="Units">
+        {['US', 'Metric'].map((name, i) => <button key={name} type="button" aria-pressed={metric === !!i}
+          className="flex-1 rounded-lg py-2.5 font-semibold aria-pressed:bg-zinc-700 aria-pressed:text-white"
+          onClick={() => { setMetric(!!i); setAnswer(null) }}>{name}</button>)}
+      </div>}
+    {(energy || slug === 'heart-rate-zones' || weight) &&
+      <NumberField name="age" label="Age in years (18+)" min={18} max={100} />}
+    {energy && <label className="block">Sex used in the formula
+      <select className={field} name="sex" required defaultValue="">
+        <option value="" disabled>Select one</option><option value="female">Female</option><option value="male">Male</option>
+      </select>
+    </label>}
+    <div key={String(metric)} className="grid grid-cols-2 gap-4">
+      {(energy || weight || slug === 'one-rep-max-calculator') &&
+        <NumberField name="weight" label={(weight ? 'Current weight' : 'Weight') + ' (' + unit + ')'} max={metric ? 500 : 1102} step={0.1} />}
+      {energy && (metric ? <NumberField name="cm" label="Height (cm)" max={300} step={0.1} /> :
+        <div className="grid grid-cols-2 gap-2"><NumberField name="feet" label="Feet" max={9} />
+          <NumberField name="inches" label="Inches" initial={0} min={0} max={11.9} step={0.1} /></div>)}
+      {slug === 'one-rep-max-calculator' && <NumberField name="reps" label="Reps (1–12)" max={12} />}
+      {weight && <>
+        <NumberField name="goal" label={'Goal (' + unit + ')'} max={metric ? 500 : 1102} step={0.1} />
+        <div className="col-span-2"><NumberField name="rate" label={'Weekly change (' + unit + ')'} min={0.05} max={metric ? 0.5 : 1} step={0.05} /></div>
+      </>}
+      {pace && <>
+        <div className="col-span-2"><NumberField name="distance" label={metric ? 'Distance (km)' : 'Distance (miles)'} min={0.001} max={metric ? 1000 : 621} step={0.001} /></div>
+        <div className="col-span-2 grid grid-cols-3 gap-3">{['Hours','Minutes','Seconds'].map(label =>
+          <NumberField key={label} name={label.toLowerCase()} label={label} min={0} initial={0} max={label === 'Hours' ? 999 : 59} />)}</div>
+      </>}
+      {slug === 'macro-calculator' && <>
+        <div className="col-span-2"><NumberField name="calories" label="Daily calories (kcal)" min={1200} max={10000} /></div>
+        <label className="col-span-2">Split (protein / carbs / fat)
+          <select className={field} name="goal" defaultValue="maintenance">
+            {Object.entries(MACRO_SPLITS).map(([key, s]) => <option key={key} value={key}>
+              {MACRO_GOAL_LABELS[key as MacroGoal]} · {s.proteinPct}% / {s.carbPct}% / {s.fatPct}%
+            </option>)}
+          </select>
+        </label>
+      </>}
+    </div>
+    {slug === 'tdee-calculator' && <label className="block">Activity level
+      <select name="activity" className={field} defaultValue="" required><option value="" disabled>Select your typical activity</option>
+        {Object.entries(ACTIVITY_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+      </select>
+    </label>}
+    <button className="w-full rounded-xl bg-emerald-400 py-3 text-base font-bold text-black hover:bg-emerald-300" type="submit">Calculate</button>
+    </fieldset>
+    <div aria-live="polite">
+      {answer && ('message' in answer ? <p className="text-amber-200">{answer.message}</p> :
+        <dl className="space-y-3">{answer.rows.map(([name, value]) => <div key={name} className="flex flex-wrap items-baseline justify-between gap-2">
+          <dt>{name}</dt><dd className="text-xl font-bold tabular-nums text-emerald-400">{value}</dd>
+        </div>)}</dl>)}
+    </div>
+    <p className="text-center text-xs text-zinc-400">Estimates for adults. No account required.</p>
+  </form>
+}
