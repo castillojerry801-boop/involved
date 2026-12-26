@@ -5,9 +5,10 @@ import { Loader2, ChefHat } from 'lucide-react'
 import { HealthyRecipeCard } from './healthy-recipe-card'
 import { HealthyRecipeFilters } from './healthy-recipe-filters'
 import { RecipeCard, type RecipeCardData } from './recipe-card'
-import type { YMoveRecipeSummary, RecipePagination } from '@/lib/ymove/recipes'
+import type { YMoveRecipeSummary } from '@/lib/ymove/recipes'
 
 interface Filters {
+  cuisine: string
   q: string
   mealType: string
   diet: string
@@ -15,8 +16,8 @@ interface Filters {
   minProtein: string
 }
 
-const DEFAULT_FILTERS: Filters = { q: '', mealType: '', diet: '', maxCalories: '', minProtein: '' }
-const DEFAULT_PAGINATION: RecipePagination = { page: 1, pageSize: 20, total: 0, totalPages: 1 }
+const DEFAULT_FILTERS: Filters = { cuisine: 'everyday', q: '', mealType: '', diet: '', maxCalories: '', minProtein: '' }
+type Cursor = { page: number; other: boolean }
 
 function RecipeSkeleton() {
   return (
@@ -41,8 +42,8 @@ export function DiscoverTab({ currentUserId }: DiscoverTabProps) {
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const [ymoveRecipes, setYmoveRecipes] = useState<YMoveRecipeSummary[]>([])
-  const [pagination, setPagination] = useState<RecipePagination>(DEFAULT_PAGINATION)
-  const [ymovePage, setYmovePage] = useState(1)
+  const [next, setNext] = useState<Cursor | null>(null)
+  const activeRequest = useRef<AbortController | null>(null)
   const [ymoveLoading, setYmoveLoading] = useState(true)
   const [ymoveLoadingMore, setYmoveLoadingMore] = useState(false)
   const [ymoveError, setYmoveError] = useState(false)
@@ -84,50 +85,66 @@ export function DiscoverTab({ currentUserId }: DiscoverTabProps) {
     return () => { if (debounceRef.current) clearTimeout(debounceRef.current) }
   }, [filters.q])
 
-  const buildUrl = useCallback((f: Filters, p: number, q: string) => {
+  const buildUrl = useCallback((f: Filters, cursor: Cursor, q: string) => {
     const sp = new URLSearchParams()
     if (q) sp.set('q', q)
     if (f.mealType) sp.set('mealType', f.mealType)
     if (f.diet) sp.set('diet', f.diet)
     if (f.maxCalories) sp.set('maxCalories', f.maxCalories)
     if (f.minProtein) sp.set('minProtein', f.minProtein)
-    sp.set('page', String(p))
+    sp.set('page', String(cursor.page))
+    sp.set('cuisine', f.cuisine)
+    if (cursor.other) sp.set('other','1')
     return `/api/ymove/recipes?${sp.toString()}`
   }, [])
 
-  const fetchYMove = useCallback(async (f: Filters, p: number, q: string, append: boolean) => {
-    if (append) setYmoveLoadingMore(true)
-    else setYmoveLoading(true)
+  const fetchYMove = useCallback(async (f: Filters, cursor: Cursor, q: string, append: boolean) => {
+    activeRequest.current?.abort()
+    const controller = new AbortController()
+    activeRequest.current = controller
+    setYmoveLoadingMore(append)
+    setYmoveLoading(!append)
     setYmoveError(false)
+    if (!append) setNext(null)
     try {
-      const res = await fetch(buildUrl(f, p, q))
+      const res = await fetch(buildUrl(f, cursor, q), { signal: controller.signal })
       if (!res.ok) throw new Error()
-      const data = await res.json() as { recipes: YMoveRecipeSummary[]; pagination: RecipePagination }
-      setYmoveRecipes((prev) => append ? [...prev, ...data.recipes] : data.recipes)
-      setPagination(data.pagination)
+      const data = await res.json() as { recipes: YMoveRecipeSummary[]; next: Cursor | null }
+      if (controller.signal.aborted) return
+      setYmoveRecipes(prev => {
+        if (!append) return data.recipes
+        const seen = new Set(prev.map(r => r.id))
+        return [...prev, ...data.recipes.filter(r => !seen.has(r.id))]
+      })
+      setNext(data.next)
     } catch {
-      if (!append) { setYmoveRecipes([]); setYmoveError(true) }
+      if (controller.signal.aborted) return
+      if (!append) setYmoveRecipes([])
+      setYmoveError(true)
     } finally {
-      setYmoveLoading(false)
-      setYmoveLoadingMore(false)
+      if (!controller.signal.aborted) {
+        setYmoveLoading(false)
+        setYmoveLoadingMore(false)
+      }
     }
   }, [buildUrl])
 
-  // Initial load + filter changes reset to page 1
   useEffect(() => {
-    setYmovePage(1)
-    fetchYMove(filters, 1, debouncedQ, false)
+    // Coalesce quick filter changes before requesting multiple cuisines.
+    const timer = setTimeout(() => fetchYMove(filters, { page: 1, other: false }, debouncedQ, false), 150)
+    return () => {
+      clearTimeout(timer)
+      activeRequest.current?.abort()
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedQ, filters.mealType, filters.diet, filters.maxCalories, filters.minProtein])
+  }, [debouncedQ, filters.cuisine, filters.mealType, filters.diet, filters.maxCalories, filters.minProtein])
 
   function handleFilterChange(key: string, value: string) {
-    setFilters((prev) => ({ ...prev, [key]: value }))
+    setFilters(prev => ({ ...prev, [key]: value }))
   }
 
   function handleLoadMore() {
-    const next = ymovePage + 1
-    setYmovePage(next)
-    fetchYMove(filters, next, debouncedQ, true)
+    if (next) fetchYMove(filters, next, debouncedQ, true)
   }
 
   const handleSave = useCallback(async (recipe: YMoveRecipeSummary) => {
@@ -141,7 +158,8 @@ export function DiscoverTab({ currentUserId }: DiscoverTabProps) {
       if (res.ok) {
         setSavedIds((prev) => {
           const next = new Set(prev)
-          wantSave ? next.add(recipe.id) : next.delete(recipe.id)
+          if (wantSave) next.add(recipe.id)
+          else next.delete(recipe.id)
           return next
         })
       }
@@ -150,7 +168,7 @@ export function DiscoverTab({ currentUserId }: DiscoverTabProps) {
     }
   }, [savePending, savedIds])
 
-  const hasMore = pagination.page < pagination.totalPages
+  const hasMore = !!next
 
   return (
     <div>
@@ -162,7 +180,7 @@ export function DiscoverTab({ currentUserId }: DiscoverTabProps) {
       />
 
       {/* Community recipes — only shown when published ones exist */}
-      {communityRecipes.length > 0 && (
+      {communityRecipes.length > 0 && !debouncedQ && !filters.diet && !filters.mealType && !filters.maxCalories && !filters.minProtein && ['everyday','all'].includes(filters.cuisine) && (
         <section className="mb-6">
           <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-zinc-400">
             From the Community
@@ -176,9 +194,9 @@ export function DiscoverTab({ currentUserId }: DiscoverTabProps) {
       )}
 
       {/* YMove catalog count label */}
-      {!ymoveLoading && pagination.total > 0 && (
+      {!ymoveLoading && ymoveRecipes.length > 0 && (
         <p className="mb-3 text-xs font-semibold uppercase tracking-widest text-zinc-400">
-          {pagination.total.toLocaleString()} Recipes
+          {ymoveRecipes.length.toLocaleString()} recipes shown
         </p>
       )}
 
@@ -186,17 +204,17 @@ export function DiscoverTab({ currentUserId }: DiscoverTabProps) {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {Array.from({ length: 6 }).map((_, i) => <RecipeSkeleton key={i} />)}
         </div>
-      ) : ymoveError ? (
+      ) : ymoveError && !next ? (
         <div className="flex flex-col items-center gap-3 py-16 text-center">
-          <p className="text-sm text-red-500">Could not load recipes.</p>
+          <p className="text-sm text-red-500">Could not load recipes. Please try again in a moment.</p>
           <button
-            onClick={() => fetchYMove(filters, 1, debouncedQ, false)}
+            onClick={() => fetchYMove(filters, {page:1,other:false}, debouncedQ, false)}
             className="text-sm text-zinc-500 underline"
           >
             Retry
           </button>
         </div>
-      ) : ymoveRecipes.length === 0 ? (
+      ) : ymoveRecipes.length === 0 && !next ? (
         <div className="flex flex-col items-center gap-3 py-20 text-center">
           <ChefHat className="size-10 text-zinc-300 dark:text-zinc-700" />
           <p className="text-sm text-zinc-500">No recipes match your filters. Try adjusting your search.</p>
@@ -225,7 +243,7 @@ export function DiscoverTab({ currentUserId }: DiscoverTabProps) {
                 className="flex items-center gap-2 rounded-xl border border-zinc-200 dark:border-zinc-700 px-5 py-2.5 text-sm text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors"
               >
                 {ymoveLoadingMore && <Loader2 className="size-4 animate-spin" />}
-                Load more
+                {ymoveError ? "Retry loading more" : next?.other ? "Explore more cuisines" : "Load more"}
               </button>
             </div>
           )}

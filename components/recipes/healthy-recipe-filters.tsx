@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { Search, SlidersHorizontal, Target } from 'lucide-react'
+import { cuisineOptions } from '@/lib/ymove/cuisines'
 import { cn } from '@/lib/utils'
 
 const MEAL_TYPE_OPTIONS = [
@@ -24,6 +25,7 @@ const DIET_OPTIONS = [
 ]
 
 interface Filters {
+  cuisine: string
   q: string
   mealType: string
   diet: string
@@ -79,6 +81,17 @@ export function HealthyRecipeFilters({
           className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 pl-9 pr-4 py-2.5 text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none focus:border-emerald-500 dark:focus:border-emerald-500 transition-colors"
         />
       </div>
+
+      <label className="flex items-center justify-between gap-3 text-sm font-semibold">
+        Cuisine
+        <select className="min-w-0 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-900 dark:text-white"
+          value={filters.cuisine} onChange={e=>onChange('cuisine', e.target.value)}>
+          {cuisineOptions.map(([value,label])=><option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      {filters.cuisine === 'everyday' && <p className="text-xs text-zinc-500 dark:text-zinc-400">
+        American, Mexican and Italian favorites first. Search by name to find a specific dish.
+      </p>}
 
       {/* Meal type pills */}
       <div className="flex gap-1.5 overflow-x-auto pb-0.5 scrollbar-none">
