@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { Prisma } from '@prisma/client'
 import { prisma } from '@/lib/prisma'
 import { formatYmvId } from '@/lib/exercises/identity'
+import { exerciseAliasQueries } from '@/lib/exercises/workout-aliases'
 import { classifyYmoveExercise } from '@/lib/ymove/classify'
 
 // Reverse of YMOVE_EQ_MAP in lib/ymove/hierarchy-scorer.ts.
@@ -125,7 +126,9 @@ export async function GET(req: NextRequest) {
   }
 
   if (q) {
-    where.name = { contains: q, mode: 'insensitive' }
+    const queries=exerciseAliasQueries(q)
+    if(queries.length===1) where.name = { contains: q, mode: 'insensitive' }
+    else where.OR = queries.map(name=>({name:{contains:name,mode:'insensitive'}}))
   }
 
   if (equipment) {

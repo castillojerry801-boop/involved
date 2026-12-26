@@ -53,11 +53,12 @@ const MOCK_ROWS = [
 
 let _findManyResult = MOCK_ROWS
 let _countResult    = MOCK_ROWS.length
+const { captureWhere } = vi.hoisted(()=>({captureWhere:vi.fn()}))
 
 vi.mock('@/lib/prisma', () => ({
   prisma: {
     ymoveExerciseCatalog: {
-      findMany:   () => Promise.resolve(_findManyResult),
+      findMany:   (args:unknown) => { captureWhere(args); return Promise.resolve(_findManyResult) },
       count:      () => Promise.resolve(_countResult),
       findUnique: ({ where }: { where: { ymoveId: string } }) =>
         Promise.resolve(MOCK_ROWS.find(r => r.ymoveId === where.ymoveId) ?? null),
@@ -262,4 +263,15 @@ describe('GET .../media — native YMove bypass', () => {
     const res  = await getMedia('9999')
     expect(res.status).toBe(404)
   })
+})
+
+it('searches aliases in YMove without bypassing curation or equipment filters',async()=>{
+  const { GET } = await import('../app/api/training/exercises/ymove/route')
+  const res=await GET(makeRequest('/api/training/exercises/ymove',{q:'Isolation Curls',equipment:'dumbbell'}))
+  expect(res.status).toBe(200)
+  expect(captureWhere).toHaveBeenLastCalledWith(expect.objectContaining({where:expect.objectContaining({
+    NOT:{curationStatus:'duplicate'},
+    equipment:{equals:'dumbbell',mode:'insensitive'},
+    OR:expect.arrayContaining([{name:{contains:'Concentration Curl',mode:'insensitive'}}]),
+  })}))
 })

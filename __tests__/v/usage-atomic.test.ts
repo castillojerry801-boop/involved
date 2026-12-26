@@ -289,3 +289,11 @@ describe('Concurrent request safety', () => {
     expect(mockUpdateMany).not.toHaveBeenCalled()
   })
 })
+
+it('enforces the dedicated import cap independently of coach messages and fails closed',async()=>{
+  mockQueryRaw.mockResolvedValueOnce([{n:1}])
+  expect(await checkAndConsumeVUsage(USER_ID,'free','workout_import')).toMatchObject({allowed:true,count:1,limit:20})
+  expect(mockQueryRaw.mock.calls[0]).toContain('workout_import')
+  mockQueryRaw.mockRejectedValueOnce(new Error('db unavailable'))
+  expect(await checkAndConsumeVUsage(USER_ID,'free','workout_import')).toMatchObject({allowed:false,dbError:true})
+})

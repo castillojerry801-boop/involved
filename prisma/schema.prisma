@@ -1459,6 +1459,7 @@ enum BillingSource {
 
 enum AiFeature {
   coach_message
+  workout_import
   workout_generation
   meal_photo
   label_scan

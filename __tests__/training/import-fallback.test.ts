@@ -28,11 +28,11 @@ it('does not call the model for anonymous, oversized or blocked requests',async(
   expect((await send()).status).toBe(503)
   expect(mocks.create).not.toHaveBeenCalled()
 })
-it('charges one message and returns an editable draft',async()=>{
+it('charges one import credit (separate from chat) and returns an editable draft',async()=>{
   const draft='Squats 3x10\nRows 4x8'
   respond(draft)
   expect(await (await send()).json()).toEqual({draft})
-  expect(mocks.usage).toHaveBeenCalledExactlyOnceWith('test','free','coach_message')
+  expect(mocks.usage).toHaveBeenCalledExactlyOnceWith('test','free','workout_import')
   expect(mocks.log).toHaveBeenCalledTimes(1)
 })
 it('rejects new exercises, reversed order, prose and truncated drafts',async()=>{
@@ -42,4 +42,19 @@ it('rejects new exercises, reversed order, prose and truncated drafts',async()=>
   }
   respond('Squats 3x10','length')
   expect((await send()).status).toBe(422)
+})
+
+it('rejects omissions and altered targets when the original is fully parsed',async()=>{
+  const input='Superset 1\nSquats 3x10 rest 60s\nRows 3x10 rest 60s\nEnd'
+  for(const draft of ['Squats 3x10 rest 60s','Superset\nSquats 3x8 rest 60s\nRows 3x10 rest 60s\nEnd','Squats 3x10 rest 60s\nRows 3x10 rest 60s']){
+    respond(draft)
+    expect((await send(input)).status).toBe(422)
+  }
+  respond(input)
+  expect((await send(input)).status).toBe(200)
+})
+it('preserves repeated movements and nicknames in the translated draft',async()=>{
+  const input='Superset 1\nIsolation Curls 3x12 rest 60s\nPallof Press 3x12 rest 60s\nEnd\nIsolation Curls 3x12 rest 60s'
+  respond(input)
+  expect(await (await send(input)).json()).toEqual({draft:input})
 })

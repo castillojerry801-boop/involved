@@ -44,3 +44,19 @@ it('filters unrelated suggestions and handles spelling variants',()=>{
   const rows=['Broad Jump','Flat Cable Fly','Standing Cable Fly'].map(name=>({name,equipment:'cable'}))
   expect(catalogMatches('Cable flys',rows).options.map(r=>r.name)).toEqual(['Standing Cable Fly','Flat Cable Fly'])
 })
+
+it('matches the live concentration curl names without changing equipment or variant',()=>{
+  const rows=[
+    {name:'Concentration Curl',equipment:'dumbbell'},
+    {name:'Dumbbell Concentration Curl',equipment:'dumbbell'},
+    {name:'Cable Concentration Curl',equipment:'cable'},
+    {name:'Concentration Hammer Curl',equipment:'dumbbell'},
+  ]
+  expect(catalogSearch('Isolation Curls')).toBe('Concentration Curl')
+  expect(catalogMatches('Isolation curls',rows).match).toEqual(rows[0])
+  expect(catalogMatches('Concentration curl',rows).match).toEqual(rows[0])
+  expect(catalogMatches('DB isolation curls',rows).match).toEqual(rows[1])
+  expect(catalogMatches('Cable isolation curls',rows).match).toEqual(rows[2])
+  expect(catalogMatches('Isolation curl',rows.slice(2)).match).toBeUndefined()
+  expect(catalogSearch('Pull-off press')).toBe('Pallof Press')
+})
