@@ -24,6 +24,10 @@ function expandBlock(lines:string[], warnings:string[]) {
       out.push('End')
       if(/^finisher:?$/i.test(line)) continue
     }
+    // These exact import-control instructions do not describe a movement.
+    // Order, repeats and group boundaries are checked separately.
+    if(/^(?:keep all exercises in the exact order listed|do not remove repeated exercises or combine supersets)$/i.test(line)) continue
+    if(/^no rest between (?:the )?paired exercises$/i.test(line)){out.push(line);continue}
     const target=numbers(line).match(counts)
     if(target){
       const dose=target[1]+'x'+target[2]

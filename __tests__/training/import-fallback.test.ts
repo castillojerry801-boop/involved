@@ -1,4 +1,6 @@
 import {vi,it,expect,beforeEach} from 'vitest'
+import {parsePlan,importTitle} from '@/lib/training/import-plan'
+import {catalogMatches} from '@/lib/training/import-matches'
 import {POST} from '@/app/api/training/import/route'
 
 const mocks=vi.hoisted(()=>({auth:vi.fn(),usage:vi.fn(),create:vi.fn(),log:vi.fn()}))
@@ -58,3 +60,98 @@ it('preserves repeated movements and nicknames in the translated draft',async()=
   respond(input)
   expect(await (await send(input)).json()).toEqual({draft:input})
 })
+
+const prompt = `Create a workout called Chest, Biceps & Core.
+
+Superset 1:
+- Standing cable flies — 4 sets of 12
+- DB curls — 4 sets of 10
+
+Superset 2:
+- Pull-off press — 3 sets of 12 per side
+- Hammer curls — 3 sets of 12
+
+Superset 3:
+- Incline DB press — 4 sets of 10
+- Isolation curls — 4 sets of 12
+
+Superset 4:
+- Standing cable flies — 3 sets of 15
+- Cable isolation curls — 3 sets of 12
+
+Rest 60 seconds after each completed superset. No rest between paired exercises.
+
+Keep all exercises in the exact order listed. Do not remove repeated exercises or combine supersets.`
+
+const plausible = `Superset
+Standing cable flies 4x12 rest 60 seconds
+DB curls 4x10 rest 60 seconds
+End
+Superset
+Pull-off press 3x12 per side rest 60 seconds
+Hammer curls 3x12 rest 60 seconds
+End
+Superset
+Incline DB press 4x10 rest 60 seconds
+Isolation curls 4x12 rest 60 seconds
+End
+Superset
+Standing cable flies 3x15 rest 60 seconds
+Cable isolation curls 3x12 rest 60 seconds
+End`
+
+
+it('accepts the exact eight-exercise phone test with a per-side prescription',async()=>{
+  respond(plausible)
+  const response=await send(prompt)
+  expect(response.status).toBe(200)
+  const parsed=parsePlan((await response.json()).draft)
+  const moves=parsed.days[0].moves
+  expect(moves.map(m=>m.name)).toEqual(['Standing cable flies','DB curls','Pull-off press','Hammer curls','Incline DB press','Isolation curls','Standing cable flies','Cable isolation curls'])
+  expect(moves.reduce((sum,m)=>sum+m.sets,0)).toBe(28)
+  expect(new Set(moves.map(m=>m.group)).size).toBe(4)
+  expect(moves.map(m=>m.rest)).toEqual(Array(8).fill(60))
+  expect(moves[2]).toMatchObject({repsMin:12,repsMax:12,notes:'per side'})
+  expect(parsed.warnings).toEqual([])
+  expect(importTitle(prompt)).toBe('Chest, Biceps & Core')
+  const source=parsePlan(prompt)
+  expect(source.warnings).toEqual([])
+  expect(source.days[0].moves.map(m=>m.rest)).toEqual(Array(8).fill(60))
+  const names=[
+    ['Standing Cable Fly','cable'],['Dumbbell Curl','dumbbell'],['Pallof Press','cable'],
+    ['Hammer Curls','dumbbell'],['Incline Dumbbell Press','dumbbell'],['Concentration Curl','dumbbell'],
+    ['Dumbbell Concentration Curl','dumbbell'],['Cable Concentration Curl','cable'],
+  ].map(([name,equipment])=>({name,equipment}))
+  expect(moves.map(m=>catalogMatches(m.name,names).match?.name)).toEqual([
+    'Standing Cable Fly','Dumbbell Curl','Pallof Press','Hammer Curls','Incline Dumbbell Press','Concentration Curl','Standing Cable Fly','Cable Concentration Curl'
+  ])
+})
+it('accepts equivalent side wording, explicit title and shared group rest',async()=>{
+  const draft='Workout: Chest, Biceps & Core\n'+plausible
+    .replaceAll(' rest 60 seconds','')
+    .replace('per side','each side')
+    +'\nRest 60 seconds after each completed superset.\nNo rest between paired exercises.'
+  respond(draft)
+  expect((await send(prompt)).status).toBe(200)
+})
+it('rejects losing per-side information, changed reps, missing repeats and wrong group rest',async()=>{
+  for(const draft of [
+    plausible.replace(' per side',''),
+    plausible.replace('4x12','4x10'),
+    plausible.replace('Standing cable flies 3x15 rest 60 seconds\n',''),
+    plausible.replace('DB curls 4x10 rest 60 seconds','DB curls 4x10 rest 90 seconds')
+  ]){
+    respond(draft)
+    expect((await send(prompt)).status).toBe(422)
+  }
+})
+it('allows source-backed notes and rejects invented notes or unparsed lines',async()=>{
+  const input='Squats 3x10 slow eccentric'
+  respond(input)
+  expect((await send(input)).status).toBe(200)
+  respond('Squats 3x10 pause at bottom')
+  expect((await send(input)).status).toBe(422)
+  respond('Squats 3x10\nunknown line')
+  expect((await send(input)).status).toBe(422)
+})
+

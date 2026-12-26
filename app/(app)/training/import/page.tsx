@@ -5,7 +5,7 @@ import Link from 'next/link'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import { defaultSet, inferTrackingType, type ProgramDay } from '@/components/training/ProgramBuilder'
 import type { ExerciseMeta } from '@/lib/exercises'
-import { parsePlan, normalized } from '@/lib/training/import-plan'
+import { parsePlan, normalized, importTitle } from '@/lib/training/import-plan'
 import { catalogSearch, catalogMatches } from '@/lib/training/import-matches'
 import { cleanGroups, groupLabel } from '@/lib/training/groups'
 import NewProgramForm from '../programs/new/new-program-form'
@@ -95,7 +95,7 @@ export default function ImportWorkout(){
       setMatches(resultMatches.found)
       setChoices(resultMatches.choices)
       setDuration(String(result.duration))
-      setName(result.days.length===1?result.days[0].name:'Imported program')
+      setName(importTitle(text) ?? (result.days.length===1?result.days[0].name:'Imported program'))
       setTranslated(withCoach)
       setPlan(result)
     }catch(e){setError(e instanceof Error?e.message:'Unable to read this workout.')}
@@ -141,7 +141,7 @@ export default function ImportWorkout(){
               {groupLabel(members.length)} {String.fromCharCode(65+Array.from(new Set(day.moves.map(item=>item.group).filter(Boolean))).indexOf(m.group))}{members.indexOf(m)+1} · {members.at(-1)?.rest}s between rounds
             </p>}
             <button className="w-full text-left" onClick={()=>setPicker(m.name)}>
-            <strong>{m.name}</strong> · {m.sets} × {m.durationSeconds?m.durationSeconds+' sec':m.repsMin+(m.repsMax!==m.repsMin?'–'+m.repsMax:'')}{!grouped && ' · '+m.rest+'s rest'}
+            <strong>{m.name}</strong> · {m.sets} × {m.durationSeconds?m.durationSeconds+' sec':m.repsMin+(m.repsMax!==m.repsMin?'–'+m.repsMax:'')}{!grouped && ' · '+m.rest+'s rest'}{m.notes && <span className="block text-xs">{m.notes}</span>}
             <span className="block font-semibold text-emerald-600 dark:text-emerald-400">{Object.hasOwn(matches,key)?matches[key].name+' · Change':'Choose exercise →'}</span>
             </button>
             {!Object.hasOwn(matches,key) && !!choices[key]?.length && <div className="mt-2 flex flex-wrap gap-2">
