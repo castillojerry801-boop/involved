@@ -41,6 +41,7 @@ model Profile {
   aiRequestLogs       AiRequestLog[]
   subscriptions       UserSubscription[]
   entitlements        UserEntitlement[]
+  shirtClaim          ShirtClaim?
 
   // Training
   workouts            Workout[]
@@ -2257,4 +2258,40 @@ model CheckIn {
   @@index([clientId, dueDate])
   @@index([trainerId])
   @@map("check_ins")
+}
+
+ 
+// Limited-time shirt offer; one private claim per account and paid transaction.
+model ShirtPromotion {
+  id           String    @id @db.VarChar(32)
+  enabled      Boolean   @default(false)
+  capacity     Int       @default(15)
+  claimedCount Int       @default(0) @map("claimed_count")
+  openedAt     DateTime? @map("opened_at") @db.Timestamptz(3)
+  closedAt     DateTime? @map("closed_at") @db.Timestamptz(3)
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@map("shirt_promotions")
+}
+
+model ShirtClaim {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @unique @map("user_id") @db.Uuid
+  purchaseKey  String   @unique @map("purchase_key") @db.VarChar(255)
+  email        String?  @db.VarChar(254)
+  fullName     String   @map("full_name") @db.VarChar(100)
+  shirtSize    String   @map("shirt_size") @db.VarChar(8)
+  addressLine1 String   @map("address_line1") @db.VarChar(150)
+  addressLine2 String?  @map("address_line2") @db.VarChar(150)
+  city         String   @db.VarChar(100)
+  state        String   @db.VarChar(2)
+  zip          String   @db.VarChar(10)
+  country      String   @default("US") @db.VarChar(2)
+  status       String   @default("claimed") @db.VarChar(20)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  profile      Profile  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+  @@map("shirt_claims")
 }

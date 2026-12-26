@@ -2,10 +2,10 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { Shield, GitMerge, Layers, BookOpen, Eye } from 'lucide-react'
+import { Shield, GitMerge, Layers, BookOpen, Eye, Shirt } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
-const ICONS = { shield: Shield, 'git-merge': GitMerge, layers: Layers, 'book-open': BookOpen, eye: Eye } as const
+const ICONS = { shield: Shield, 'git-merge': GitMerge, layers: Layers, 'book-open': BookOpen, eye: Eye, shirt: Shirt } as const
 
 export type AdminNavIcon = keyof typeof ICONS
 

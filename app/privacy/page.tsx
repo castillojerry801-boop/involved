@@ -7,7 +7,7 @@ export const metadata: Metadata = {
   description: 'How Involved collects, uses, and protects your information.',
 }
 
-const UPDATED = 'October 9, 2026'
+const UPDATED = 'December 26, 2026'
 
 function Section({ id, title, children }: { id: string; title: string; children: React.ReactNode }) {
   return (
@@ -78,6 +78,11 @@ export default function PrivacyPage() {
             'Authentication and session data',
             'Fitness level, goals, and onboarding preferences',
           ]} />
+
+          <H3>Promotional Offers</H3>
+          <P>
+            If you choose to claim a physical promotional item, we collect the recipient name, shipping address, size or other fulfillment preferences, account email, and information needed to verify eligibility and track fulfillment. We use this information to administer and deliver the promotion, including sharing delivery information with shipping providers when necessary.
+          </P>
 
           <H3>Fitness &amp; Training Data</H3>
           <UL items={[
