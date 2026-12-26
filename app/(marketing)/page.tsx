@@ -1,3 +1,4 @@
+import { ToolLinks } from '@/components/marketing/ToolLinks'
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -183,6 +184,8 @@ export default function LandingPage() {
             <StoreDownloads />
           </div>
         </section>
+
+        <ToolLinks />
 
         {/* For whom */}
         <section className="bg-zinc-950 px-6 py-16">
