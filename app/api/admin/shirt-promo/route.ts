@@ -8,18 +8,14 @@ import { FULFILLMENT_STATUSES } from '@/lib/shirt-promo/shared'
 
 export const dynamic = 'force-dynamic'
 
-async function authorized() {
-  const user = await getUser()
-  return !!user && await isVerifiedAdmin(user.id)
-}
-
 const updateSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('promotion'), enabled: z.boolean(), capacity: z.number().int().min(0).max(10000) }).strict(),
   z.object({ action: z.literal('fulfillment'), claimId: z.string().uuid(), status: z.enum(FULFILLMENT_STATUSES) }).strict(),
 ])
 
 export async function GET() {
-  if (!await authorized()) return privateJson({ error: 'Forbidden' }, 403)
+  const user = await getUser()
+  if (!user || !(await isVerifiedAdmin(user.id))) return privateJson({ error: 'Forbidden' }, 403)
   try {
     const [promotion, claims] = await Promise.all([
       prisma.shirtPromotion.findUnique({ where: { id: PROMOTION_ID } }),
@@ -39,7 +35,8 @@ export async function GET() {
 }
 
 export async function PATCH(request: Request) {
-  if (!await authorized()) return privateJson({ error: 'Forbidden' }, 403)
+  const user = await getUser()
+  if (!user || !(await isVerifiedAdmin(user.id))) return privateJson({ error: 'Forbidden' }, 403)
   if (!request.headers.get('content-type')?.startsWith('application/json')) return privateJson({ error: 'Invalid request.' }, 400)
   const parsed = updateSchema.safeParse(await request.json().catch(() => null))
   if (!parsed.success) return privateJson({ error: 'Invalid update.' }, 400)
