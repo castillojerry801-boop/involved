@@ -1,4 +1,5 @@
 import 'server-only'
+import { conflicts } from './diet'
 import { favorites, broadSearch } from './cuisines'
 import { everydayFirst } from './discovery'
 
@@ -133,7 +134,9 @@ function mapSummary(r: RawRecipe): YMoveRecipeSummary | null {
     fat: r.fat ?? 0,
     carbs: r.carbs ?? 0,
     mealType: r.mealType ?? '',
-    dietTags: Array.isArray(r.dietTags) ? r.dietTags : [],
+    dietTags: Array.isArray(r.dietTags)
+      ? r.dietTags.filter(tag => typeof tag === 'string' && !conflicts(r, tag.trim().toLowerCase()))
+      : [],
     cuisineType: r.cuisineType ?? null,
     difficulty: r.difficulty ?? null,
     imageUrl: r.imageUrl ?? null,

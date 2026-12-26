@@ -1,3 +1,4 @@
+import { conflicts, ingredientText } from './diet'
 import { broadSearch, favorites } from './cuisines'
 
 interface DiscoveryItem {
@@ -16,26 +17,13 @@ const seasoning = /\b(dry rubs?|spice (?:blends?|mix(?:es)?)|seasoning(?: blends
 const condiment = /\b(sauce|dressing|vinaigrette|syrup|glaze|ketchup|mayonnaise|relish|chutney)$/i
 const asksForSeasoning = /\b(bbq|barbe[qc]ue|rubs?|spices?|seasonings?|marinades?|condiments?|sauces?|dressings?|vinaigrette|syrup|glaze|ketchup|mayonnaise|relish|chutney)\b/i
 
-// Provider tags occasionally contradict the ingredients. Catch clear conflicts,
-// allowing common meat substitutes, nut milks and plant-based alternatives.
-function conflicts(text: string, diet?: string) {
-  if (diet !== 'vegan' && diet !== 'vegetarian') return false
-  const food = text.toLowerCase().replace(/\b(?:vegan|plant[- ]based|vegetarian|mock|meatless) (?:ground )?(?:beef|chicken|pork|turkey|sausage|bacon|cheese|butter|milk|yogurt)\b/g, '')
-    .replace(/\b(?:peanut|almond|cashew|sunflower|apple|cocoa|seed|nut) butter\b|\b(?:coconut|almond|oat|soy|rice|cashew) (?:milk|cream|yogurt)\b|\b(?:beefsteak tomatoes?|egg replacer|butter beans?|oyster mushrooms?|steak seasoning|cream of tartar)\b/g,'')
-  return /\b(beef|steak|pork|chicken|turkey|bacon|ham|lamb|veal|venison|shrimp|salmon|tuna|tilapia|cod|fish|anchovies|sardines?|prosciutto|pepperoni|chorizo|lard)\b/.test(food)
-    || (diet === 'vegan' && /\b(eggs?|milk|butter|cheese|parmesan|mozzarella|yogurt|honey|whey|heavy cream)\b/.test(food))
-}
-
 function priority(item: DiscoveryItem, options: Options) {
   const title = item.title?.trim() ?? ''
-  const ingredients = Array.isArray(item.ingredients)
-    ? item.ingredients.map(i => i?.name).join(', ')
-    : item.ingredients ?? ''
-  const text = title + ', ' + ingredients
+  const text = title + ', ' + ingredientText(item)
   const q = options.q?.trim().toLowerCase() ?? ''
   const direct = !broadSearch(q)
   const exact = direct && title.toLowerCase().includes(q)
-  if (conflicts(text, options.diet)) return null
+  if (options.diet && conflicts(item, options.diet)) return null
   const extra = seasoning.test(title) || item.mealType === 'condiment'
     || (condiment.test(title) && !/\b(with|in|over)\b/i.test(title))
   if (extra && !asksForSeasoning.test(q) && title.toLowerCase() !== q) return null
