@@ -2,9 +2,11 @@
 
 import { useEffect, useState } from 'react'
 import { createClient } from '@/lib/supabase/client'
+import { authenticatorLabel, verifiedAuthenticators, type AuthenticatorFactor } from '@/lib/admin/authenticator'
 
 export default function VerifyAdmin() {
   const [factor, setFactor] = useState<string>()
+  const [factors, setFactors] = useState<AuthenticatorFactor[]>([])
   const [setup, setSetup] = useState<{ qr: string; secret: string }>()
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(true)
@@ -18,9 +20,11 @@ export default function VerifyAdmin() {
         const { data, error } = await createClient().auth.mfa.listFactors()
         if (!active) return
         if (error) throw error
-        setFactor(data.totp[0]?.id)
+        const verified = verifiedAuthenticators(data.all)
+        setFactors(verified)
+        setFactor(verified[0]?.id)
         setCanEnroll(data.all.every(f => f.status !== 'verified'))
-        if (!data.totp.length && data.all.some(f => f.status === 'verified')) {
+        if (!verified.length && data.all.some(f => f.status === 'verified')) {
           setError('Contact your account administrator to recover your authenticator.')
         }
       } catch {
@@ -73,6 +77,12 @@ export default function VerifyAdmin() {
         <img className="mx-auto bg-white p-3" src={setup.qr} alt="Authenticator setup QR code" width={220} height={220} />
         <details><summary>Enter the key manually</summary><code className="break-all">{setup.secret}</code></details>
       </>}
+      {factors.length > 1 && <label className="block text-sm font-medium">Authenticator
+        <select className="mt-2 w-full rounded-xl border bg-transparent p-3" value={factor ?? ''} disabled={busy}
+          onChange={e => { setFactor(e.target.value); setCode(''); setError('') }}>
+          {factors.map(f => <option key={f.id} value={f.id}>{authenticatorLabel(f)}</option>)}
+        </select>
+      </label>}
       {factor && <form className="space-y-4" onSubmit={e => { e.preventDefault(); void verify() }}>
         <label>Six-digit authenticator code
           <input className="mt-2 w-full rounded-xl border bg-transparent p-3 text-center text-xl tracking-widest" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={e => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))} />
