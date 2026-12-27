@@ -212,6 +212,16 @@ function FoodCard({
               {' · '}P {effectiveFood.coreNutrients.proteinG}g · C {effectiveFood.coreNutrients.carbohydrateG}g · F {effectiveFood.coreNutrients.fatG}g
             </p>
           )}
+          {allowServingOptions && !effectiveFood.incompleteData && (needsPreparationLabel(effectiveFood.name) || effectiveFood.servingSizeIsEstimated) && (
+            <div className="flex flex-wrap gap-x-2 gap-y-0.5 mt-1">
+              {needsPreparationLabel(effectiveFood.name) && (
+                <span className={cn('text-[11px] font-medium', prep ? 'text-zinc-500 dark:text-zinc-400' : 'text-amber-600 dark:text-amber-400')}>
+                  {prep === 'cooked' ? 'Cooked / prepared' : prep === 'uncooked' ? 'Dry / uncooked' : 'Cooked or dry not specified'}
+                </span>
+              )}
+              {effectiveFood.servingSizeIsEstimated && <span className="text-[11px] text-amber-600 dark:text-amber-400">Weight not provided · tap to check</span>}
+            </div>
+          )}
         </div>
         {expanded
           ? <ChevronUp className="size-4 text-zinc-300 shrink-0" />
@@ -259,7 +269,7 @@ function FoodCard({
               {prep === 'cooked' ? 'Cooked / prepared' : prep === 'uncooked' ? 'Dry / uncooked' : 'Preparation not specified — check cooked versus dry before logging.'}
             </p>
           )}
-          {isBulkPortion(effectiveFood) && <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">This serving is a whole item or package. Check the amount before adding.</p>}
+          {isBulkPortion(effectiveFood) && <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">Package-based or whole-item portion. Check the amount before adding.</p>}
           {/* DSLD: loading state */}
           {food.incompleteData && detailState === 'loading' && (
             <div className="mb-3 flex items-center gap-2 rounded-lg bg-violet-50 dark:bg-violet-900/20 px-3 py-2.5">
@@ -626,7 +636,7 @@ export function FoodSearchModal({ mealType, logDate, onLogged, onClose }: Props)
                       <span className="text-xs">Searching…</span>
                     </div>
                   )}
-                  {results.filter(food => !food.secondaryPortion || !results.some(r => !r.secondaryPortion)).map(food => (
+                  {results.filter(food => !food.secondaryPortion).map(food => (
                     <FoodCard
                       key={`${food.provider}:${food.externalId}:${food.servingSize}:${food.householdServingText}:${food.coreNutrients.calories}`}
                       food={food}
@@ -635,9 +645,12 @@ export function FoodSearchModal({ mealType, logDate, onLogged, onClose }: Props)
                       allowServingOptions
                     />
                   ))}
-                  {results.some(r => !r.secondaryPortion) && results.some(r => r.secondaryPortion) && (
+                  {results.every(r => r.secondaryPortion) && (
+                    <p className="text-xs text-zinc-500 pb-2">No verified individual portions found. Try a more specific search or open the other portions below.</p>
+                  )}
+                  {results.some(r => r.secondaryPortion) && (
                     <details key={results.map(r => r.externalId).join('|')} className="mt-3 border-t border-zinc-200 dark:border-zinc-700 pt-3">
-                      <summary className="cursor-pointer text-sm font-medium text-zinc-500">Whole items and package portions ({results.filter(r => r.secondaryPortion).length})</summary>
+                      <summary className="cursor-pointer text-sm font-medium text-zinc-500">Other portions and packages ({results.filter(r => r.secondaryPortion).length})</summary>
                       {results.filter(r => r.secondaryPortion).map(food => (
                         <FoodCard
                           key={`${food.provider}:${food.externalId}:${food.servingSize}:${food.householdServingText}:${food.coreNutrients.calories}`}

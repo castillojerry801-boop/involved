@@ -25,29 +25,34 @@ export function needsPreparationLabel(name: string): boolean {
   return /\b(?:rice|pasta|noodles?|spaghetti|macaroni|oats?|oatmeal|quinoa|couscous)\b/i.test(name)
 }
 
-const BULK_NOUN = '(?:pizzas?|chickens?|turkeys?|cakes?|pies?|loaves?|boxes?|bags?|packages?|packs?|containers?|tubs?|cartons?|trays?|jars?|bottles?|cans?|pouches?)'
+const BULK_NOUN = '(?:pizzas?|chickens?|turkeys?|cakes?|pies?|loaf|loaves|box(?:es)?|bags?|packages?|packs?|containers?|tubs?|cartons?|trays?|jars?|bottles?|cans?|pouch(?:es)?)'
 const BULK_MODIFIERS = '(?:(?:large|medium|small|family-size|rotisserie|roasted|frozen)\\s+){0,2}'
 const NOT_CUT = '(?!\\s+(?:breasts?|thighs?|legs?|wings?|tenders?|slices?|pieces?|fillets?))'
 // Explicit requests for whole items should keep those portions readily accessible;
 // "whole milk", "whole grain" and "whole wheat" are NOT package intent.
 export function wantsBulkPortion(query: string): boolean {
   return new RegExp('\\b(?:whole|entire|full)\\s+' + BULK_MODIFIERS + BULK_NOUN + '\\b' + NOT_CUT, 'i').test(query)
-    || /\b(?:box|bag|package|container|tub|carton|tray)\s+(?:of|size)\b/i.test(query)
+    || /\b(?:box(?:es)?|bags?|packages?|containers?|tubs?|cartons?|trays?|pouch(?:es)?)\b/i.test(query)
 }
 
 export function isBulkPortion(food: PortionBasis): boolean {
   const label = [food.householdServingText, food.householdUnit].filter(Boolean).join(' ').toLowerCase()
   if (!label) return false
-  // A stated single serving or fraction is not a whole package.
+  // A fraction of a package can be a manufacturer serving, but without a
+  // measured weight it is ambiguous. Group unverified package units (including
+  // "1 pouch" with FatSecret's placeholder 100g) before excluding fractions.
+  const packageUnit = /\b(?:box(?:es)?|bags?|packages?|packs?|containers?|tubs?|cartons?|trays?|jars?|bottles?|cans?|pouch(?:es)?)\b/
+  const knownWeight = hasKnownMeasure(food)
+  if (packageUnit.test(label) && !knownWeight) return true
   if (/^\s*(?:\d+\/\d+|0\.\d+)\s/.test(label)) return false
   if (new RegExp('\\b(?:whole|entire|full)\\s+' + BULK_MODIFIERS + BULK_NOUN + '\\b' + NOT_CUT).test(label)) return true
   // Explicit package quantities, not 1 slice, 1 cup, or a small single-serve
   // container. Keep metric-only portions of every size accessible.
-  const grams = food.servingUnit.toLowerCase() === 'g' && !food.servingSizeIsEstimated
+  const grams = food.servingUnit.toLowerCase() === 'g' && knownWeight
     ? food.servingSize : 0
   if (/^\s*1\s+(?:(?:large|medium|small|personal)\s+)?(?:pizza|chicken|turkey|cake|pie|loaf)\b(?!\s+(?:breasts?|thighs?|legs?|wings?|tenders?|slices?|pieces?|fillets?))/.test(label)
-      && grams >= 250) return true
-  if (/^\s*1\s+(?:(?:large|family|family.size)\s+)?(?:box|bag|package|pack|container|tub|carton|tray|jar|pouch)\b/.test(label)
+      && (grams >= 250 || !knownWeight)) return true
+  if (/^\s*1\s+(?:(?:large|family|family.size)\s+)?(?:box|bag|package|pack|container|tub|carton|tray|jar|pouch|can|bottle)\b/.test(label)
       && grams >= 250) return true
   return false
 }
