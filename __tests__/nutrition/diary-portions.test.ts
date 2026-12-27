@@ -226,3 +226,30 @@ describe('large default portions from Jerry’s second live Jasmine Rice test', 
     expect(preferredDiaryOption(larger, [larger, dry])).toBe(dry)
   })
 })
+
+describe('branded food descriptions must not be mistaken for complete meals', () => {
+  const bowlAndBasket: PortionBasis = {
+    name: 'Jasmine Rice (Bowl & Basket)', brand: 'Bowl & Basket',
+    servingSize: 250, servingUnit: 'g', householdServingText: '1 piece', householdUnit: 'piece', unitsPerServing: 1,
+    coreNutrients: { calories: 430, proteinG: 8, carbohydrateG: 94, fatG: 2.5 },
+  }
+  it('moves the exact 430 calorie Bowl & Basket rice result out of the main list without changing the food name or nutrition', () => {
+    const results = rankDiaryResults([result(bowlAndBasket, '430', 'library')], [
+      { ...result({ ...dry, name: 'Jasmine Rice', coreNutrients: { calories: 160, proteinG: 3, carbohydrateG: 36, fatG: 0 } }, '160'), provider: 'usda_fooddata', brand: 'HANNAFORD' },
+      result(bowlAndBasket, '430'),
+    ], 'Jasmine rice')
+    expect(results.map(r => [r.externalId, r.secondaryPortion])).toEqual([['160', false], ['430', true]])
+    expect(results[1]).toMatchObject({ ...bowlAndBasket })
+  })
+  it('does not exempt a staple just because the search names a brand containing meal words', () => {
+    expect(rankDiaryResults([], [result(bowlAndBasket, '430')], 'Jasmine Rice Bowl & Basket')[0].secondaryPortion).toBe(true)
+    expect(rankDiaryResults([], [result(bowlAndBasket, '430')], '250g Jasmine Rice Bowl & Basket')[0].secondaryPortion).toBe(false)
+  })
+  it('preserves actual rice bowls even if a separate brand is repeated', () => {
+    const realBowl = { ...bowlAndBasket, name: 'Chicken Rice Bowl (Bowl & Basket)' }
+    expect(isLargeStaplePortion(realBowl)).toBe(false)
+    expect(rankDiaryResults([], [result(realBowl, 'meal')], 'Chicken Rice Bowl')[0].secondaryPortion).toBe(false)
+    expect(isLargeStaplePortion({ ...bowlAndBasket, name: 'Jasmine Rice, Bowl & Basket' })).toBe(true)
+    expect(isLargeStaplePortion({ ...bowlAndBasket, brand: 'Unrelated Brand' })).toBe(false)
+  })
+})
