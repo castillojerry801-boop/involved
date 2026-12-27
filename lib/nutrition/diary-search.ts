@@ -1,6 +1,6 @@
 import type { ExternalFoodResult } from './providers/types'
 import { normBarcodeForDedup, normDedup, scoreResult } from './search-utils'
-import { hasKnownMeasure, isBulkPortion, isHouseholdPortion, needsPreparationLabel, preparationOf, wantsBulkPortion } from './diary-portions'
+import { hasKnownMeasure, isBulkPortion, isHouseholdPortion, isLargeStaplePortion, plainStapleFamily, preparationOf, requestsMeasuredPortion, wantsBulkPortion } from './diary-portions'
 
 type DiaryResult = ExternalFoodResult & { source: 'library' | 'external'; secondaryPortion?: boolean }
 
@@ -9,7 +9,16 @@ type DiaryResult = ExternalFoodResult & { source: 'library' | 'external'; second
 export function rankDiaryResults(cached: DiaryResult[], external: DiaryResult[], query: string): DiaryResult[] {
   const bulkRequested = wantsBulkPortion(query) || /^\d{8,14}$/.test(query)
   const requestedPrep = preparationOf(query)
-  const prepSensitive = needsPreparationLabel(query)
+  const measuredRequested = requestsMeasuredPortion(query)
+  const stapleSearch = plainStapleFamily(query)
+  // Compare like-named, measured food portions only. A high-calorie meal
+  // without a comparable smaller serving stays a normal result. The density
+  // guard prevents comparing a cooked entry against a dry weight basis.
+  const referencePortions = [...cached, ...external].filter(r =>
+    hasKnownMeasure(r) && r.servingUnit.toLowerCase() === 'g' && isHouseholdPortion(r)
+    && !isBulkPortion(r) && !isLargeStaplePortion(r)
+    && r.coreNutrients.calories > 0,
+  )
   const estimatedFatSecret = new Map(external.filter(r => r.provider === 'fatsecret' && r.servingSizeIsEstimated)
     .map(r => [r.externalId, r.householdServingText?.trim().toLowerCase()]))
   const scored = [...cached, ...external].map(record => {
@@ -33,10 +42,24 @@ export function rankDiaryResults(cached: DiaryResult[], external: DiaryResult[],
     // Search stubs with placeholder weights should never be presented as
     // verified typical portions. They remain available to open and resolve.
     const unverified = r.provider !== 'nih_dsld' && (r.servingSizeIsEstimated || (r.provider === 'fatsecret' && !hasKnownMeasure(r)))
-    const secondaryPortion = !bulkRequested && (bulk || !!unverified)
+    const largeStaple = !!stapleSearch && plainStapleFamily(r.name) === stapleSearch && isLargeStaplePortion(r)
+    const density = r.coreNutrients.calories / r.servingSize
+    const oversizedDefault = hasKnownMeasure(r) && r.servingUnit.toLowerCase() === 'g'
+      && r.coreNutrients.calories >= 300
+      && referencePortions.some(ref => {
+        if (normDedup(ref.name) !== normDedup(r.name)) return false
+        const refPrep = preparationOf(ref.name, ref.householdServingText)
+        if (prep && refPrep && prep !== refPrep) return false
+        const refDensity = ref.coreNutrients.calories / ref.servingSize
+        return r.servingSize >= ref.servingSize * 1.5
+          && r.coreNutrients.calories >= ref.coreNutrients.calories * 1.8
+          && Math.abs(density - refDensity) <= Math.max(density, refDensity) * 0.2
+      })
+    const larger = !measuredRequested && (largeStaple || oversizedDefault)
+    const secondaryPortion = !bulkRequested && (bulk || !!unverified || larger)
     const prepBonus = requestedPrep
       ? prep === requestedPrep ? 45 : prep ? -45 : 0
-      : prepSensitive ? prep === 'cooked' ? 40 : prep === 'uncooked' ? -8 : 0 : 0
+      : 0
     const score = scoreResult(r, query) + prepBonus
       + (isHouseholdPortion(r) && !bulk && !unverified ? 20 : 0)
       + (r.source === 'library' ? 12 : 0)

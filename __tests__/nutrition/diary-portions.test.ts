@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   amountForMultiplier, diaryMeasureChoices, diaryMultiplier, diaryNutrition,
-  formatServing, isBulkPortion, preparationOf, preferredDiaryOption, wantsBulkPortion,
+  formatServing, isBulkPortion, isLargeStaplePortion, preparationOf, preferredDiaryOption, wantsBulkPortion,
   type PortionBasis,
 } from '@/lib/nutrition/diary-portions'
 import { rankDiaryResults } from '@/lib/nutrition/diary-search'
@@ -153,13 +153,13 @@ describe('package results from the live Jasmine Rice screenshot', () => {
       result(dry, '5'),
       result(cooked, '6'),
     ], 'jasmine rice')
-    expect(results.filter(r => r.secondaryPortion).map(r => r.externalId).sort()).toEqual(['1', '2', '3'])
-    expect(results[0].externalId).toBe('6')
+    expect(results.filter(r => r.secondaryPortion).map(r => r.externalId).sort()).toEqual(['1', '2', '3', '4'])
+    expect(results.filter(r => !r.secondaryPortion).map(r => r.externalId).sort()).toEqual(['5', '6'])
     expect(results.find(r => r.externalId === '4')?.coreNutrients.calories).toBe(365)
   })
   it('can intentionally find a pouch and does not hide actually measured small packs', () => {
     expect(rankDiaryResults([], [result(pouch, '1')], 'jasmine rice pouch')[0].secondaryPortion).toBe(false)
-    expect(rankDiaryResults([], [result({ ...pouch, servingSize: 28, servingSizeIsEstimated: false }, '1')], 'rice')[0].secondaryPortion).toBe(false)
+    expect(rankDiaryResults([], [result({ ...pouch, servingSize: 28, servingSizeIsEstimated: false, coreNutrients: { calories: 100, proteinG: 2, carbohydrateG: 22, fatG: 0 } }, '1')], 'rice')[0].secondaryPortion).toBe(false)
   })
   it('keeps an older cached 100g pouch placeholder from bypassing the live estimated-weight flag', () => {
     const cached = result({ ...pouch, servingSizeIsEstimated: undefined }, '1', 'library')
@@ -172,5 +172,57 @@ describe('package results from the live Jasmine Rice screenshot', () => {
     const unresolved = { ...base, householdServingText: '1 cup', servingSize: 100, servingSizeIsEstimated: true }
     expect(rankDiaryResults([], [result(unresolved, '1')], 'rice')[0].secondaryPortion).toBe(true)
     expect(rankDiaryResults([], [result(dry, '2')], 'rice')[0].secondaryPortion).toBe(false)
+  })
+})
+
+describe('large default portions from Jerry’s second live Jasmine Rice test', () => {
+  const hannaford: PortionBasis = {
+    ...dry, name: 'Jasmine Rice', coreNutrients: { calories: 160, proteinG: 3, carbohydrateG: 36, fatG: 0 },
+  }
+  const wegmans: PortionBasis = {
+    ...cooked, name: 'Steamables, Jasmine Rice, Jasmine', servingSize: 142,
+    householdServingText: '1 cup', unitsPerServing: 1,
+    coreNutrients: { calories: 210, proteinG: 4, carbohydrateG: 46, fatG: 0.7 },
+  }
+  const woolworths: PortionBasis = {
+    ...dry, name: 'Jasmine Rice (Woolworths)', servingSize: 70,
+    householdServingText: '0.333 cup', unitsPerServing: 0.333,
+    coreNutrients: { calories: 237, proteinG: 4.9, carbohydrateG: 51.8, fatG: 1 },
+  }
+  it('keeps the 160, 210 and 237 calorie choices primary; moves exact 365 calorie 111g entry to larger portions without changing it', () => {
+    const results = rankDiaryResults([result(base, '365', 'library')], [
+      result(base, '365'),
+      { ...result(hannaford, '160'), provider: 'usda_fooddata', brand: 'HANNAFORD' },
+      { ...result(wegmans, '210'), provider: 'usda_fooddata', brand: 'WEGMANS' },
+      { ...result(woolworths, '237'), brand: 'Woolworths' },
+    ], 'Jasmine rice')
+    expect(results.filter(r => !r.secondaryPortion).map(r => r.externalId).sort()).toEqual(['160', '210', '237'])
+    expect(results.filter(r => r.secondaryPortion)).toHaveLength(1)
+    expect(results.at(-1)).toMatchObject({ externalId: '365', servingSize: 111, coreNutrients: base.coreNutrients })
+  })
+  it('keeps larger explicit amount searches accessible and does not impose a universal calorie limit', () => {
+    expect(rankDiaryResults([], [result(base, '1')], '111g jasmine rice')[0].secondaryPortion).toBe(false)
+    const bowl = { ...base, name: 'Chicken Rice Bowl', servingSize: 400, coreNutrients: { calories: 680, proteinG: 40, carbohydrateG: 75, fatG: 24 } }
+    expect(isLargeStaplePortion(bowl)).toBe(false)
+    expect(rankDiaryResults([], [result(bowl, '1')], 'chicken rice bowl')[0].secondaryPortion).toBe(false)
+    const burger = { ...bowl, name: 'Hamburger' }
+    expect(rankDiaryResults([], [result(burger, '1')], 'hamburger')[0].secondaryPortion).toBe(false)
+  })
+  it('identifies disproportionate same-food defaults from measured reference portions, not arbitrary calories', () => {
+    const normal: PortionBasis = {
+      name: 'Chicken Breast', servingSize: 100, servingUnit: 'g', householdServingText: '1 serving',
+      coreNutrients: { calories: 165, proteinG: 31, carbohydrateG: 0, fatG: 3.6 },
+    }
+    const large: PortionBasis = {
+      ...normal, servingSize: 500, householdServingText: '500g',
+      coreNutrients: { calories: 825, proteinG: 155, carbohydrateG: 0, fatG: 18 },
+    }
+    const results = rankDiaryResults([], [{ ...result(normal, '1'), brand: 'A' }, { ...result(large, '2'), brand: 'B' }], 'chicken breast')
+    expect(results.map(r => [r.externalId, r.secondaryPortion])).toEqual([['1', false], ['2', true]])
+    expect(rankDiaryResults([], [result(large, '2')], '500g chicken breast')[0].secondaryPortion).toBe(false)
+  })
+  it('prefers a compatible smaller portion when the intentionally opened larger rice entry supplies one', () => {
+    const larger = { ...base, householdServingText: '1 cup', servingSize: 111 }
+    expect(preferredDiaryOption(larger, [larger, dry])).toBe(dry)
   })
 })

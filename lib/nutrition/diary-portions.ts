@@ -21,8 +21,28 @@ export function preparationOf(name: string, portion = ''): Preparation | undefin
   return uncooked === cooked ? undefined : uncooked ? 'uncooked' : 'cooked'
 }
 
-export function needsPreparationLabel(name: string): boolean {
-  return /\b(?:rice|pasta|noodles?|spaghetti|macaroni|oats?|oatmeal|quinoa|couscous)\b/i.test(name)
+// A sorting heuristic only, never a nutrition limit or a statement about how
+// much someone should eat. Demote oversized defaults for simple grain/starch
+// ingredients, not complete meals (e.g. fried rice, rice bowls, or pasta dishes).
+export function plainStapleFamily(name: string): string | undefined {
+  if (/\b(?:fried|bowl|bowls|meal|meals|dinner|lunch|salad|soup|burrito|sushi|pudding|cake|cakes|flour|milk|vinegar|risotto|pilaf|sauce|cheese|chicken|beef|pork|shrimp|with|bar|bars|cookies?|sandwich|casserole|stew|lasagna|alfredo|bolognese|granola)\b/i.test(name)) return undefined
+  if (/\b(?:pasta|noodles?|spaghetti|macaroni|penne|fettuccine|linguine)\b/i.test(name)) return 'pasta'
+  if (/\brice\b/i.test(name)) return 'rice'
+  if (/\b(?:oats?|oatmeal)\b/i.test(name)) return 'oats'
+  if (/\bquinoa\b/i.test(name)) return 'quinoa'
+  if (/\bcouscous\b/i.test(name)) return 'couscous'
+  return undefined
+}
+
+export function isLargeStaplePortion(food: PortionBasis): boolean {
+  // A 365-calorie/111g Jasmine Rice entry can be valid for the amount it
+  // describes. Keep that exact basis available under other portions.
+  return !!plainStapleFamily(food.name) && hasKnownMeasure(food)
+    && food.servingUnit.toLowerCase() === 'g' && food.coreNutrients.calories >= 300
+}
+
+export function requestsMeasuredPortion(query: string): boolean {
+  return /\b\d+(?:[./]\d+)?\s*(?:g|grams?|kg|oz|ounces?|lb|lbs|pounds?|ml|cups?|slices?|servings?)\b/i.test(query)
 }
 
 const BULK_NOUN = '(?:pizzas?|chickens?|turkeys?|cakes?|pies?|loaf|loaves|box(?:es)?|bags?|packages?|packs?|containers?|tubs?|cartons?|trays?|jars?|bottles?|cans?|pouch(?:es)?)'
@@ -136,7 +156,7 @@ export function preferredDiaryOption<T extends PortionBasis>(
   // An exact label and matching macros can correct an old cached placeholder
   // weight without ever changing what the user meant by one serving.
   const label = original.householdServingText?.trim().toLowerCase()
-  if (label && !isBulkPortion(original)) {
+  if (label && !isBulkPortion(original) && !isLargeStaplePortion(original)) {
     const same = options.find(p => hasKnownMeasure(p)
       && p.householdServingText?.trim().toLowerCase() === label
       && preparationOf(p.name, p.householdServingText) === originalPrep
@@ -146,9 +166,9 @@ export function preferredDiaryOption<T extends PortionBasis>(
       && Math.abs(p.coreNutrients.fatG - original.coreNutrients.fatG) <= 0.2)
     if (same) return same
   }
-  if (hasKnownMeasure(original) && isHouseholdPortion(original) && !isBulkPortion(original)) return undefined
+  if (hasKnownMeasure(original) && isHouseholdPortion(original) && !isBulkPortion(original) && !isLargeStaplePortion(original)) return undefined
   const candidates = options.filter(p => {
-    if (!hasKnownMeasure(p) || isBulkPortion(p)) return false
+    if (!hasKnownMeasure(p) || isBulkPortion(p) || isLargeStaplePortion(p)) return false
     const prep = preparationOf(p.name, p.householdServingText)
     if (originalPrep && prep !== originalPrep) return false
     if (hasKnownMeasure(original)) {
@@ -164,5 +184,5 @@ export function preferredDiaryOption<T extends PortionBasis>(
   if (original.servingSizeIsEstimated && !originalPrep
       && new Set(candidates.map(p => preparationOf(p.name, p.householdServingText))).size > 1) return undefined
   // Preserve provider order within the same class, but prefer a household portion.
-  return candidates.find(isHouseholdPortion) ?? (original.servingSizeIsEstimated || isBulkPortion(original) ? candidates[0] : undefined)
+  return candidates.find(isHouseholdPortion) ?? (original.servingSizeIsEstimated || isBulkPortion(original) || isLargeStaplePortion(original) ? candidates[0] : undefined)
 }
