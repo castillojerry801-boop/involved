@@ -2,6 +2,7 @@
 // substitute a different food's nutrients, or fabricate a cup-to-gram conversion.
 export interface PortionBasis {
   name: string
+  brand?: string
   servingSize: number
   servingUnit: string
   householdServingText?: string
@@ -24,7 +25,23 @@ export function preparationOf(name: string, portion = ''): Preparation | undefin
 // A sorting heuristic only, never a nutrition limit or a statement about how
 // much someone should eat. Demote oversized defaults for simple grain/starch
 // ingredients, not complete meals (e.g. fried rice, rice bowls, or pasta dishes).
-export function plainStapleFamily(name: string): string | undefined {
+// Provider/cache names sometimes repeat the brand in parentheses or in a
+// delimited suffix. Use the separately supplied brand only for classification;
+// retain the complete original display name, brand, and nutrient basis.
+export function foodNameWithoutBrand(name: string, brand?: string): string {
+  const original = name.trim()
+  if (!brand?.trim()) return original
+  const normalizedBrand = brand.trim().toLowerCase().replace(/\s+/g, ' ')
+  // Only remove explicitly delimited text that matches the actual brand.
+  // Do not remove "bowl", "chicken" etc. from an actual food description.
+  const suffix = original.match(/(?:\s*\(([^()]*)\)|\s*[,–—-]\s*([^,–—-]+))$/)
+  const suffixBrand = (suffix?.[1] ?? suffix?.[2])?.trim().toLowerCase().replace(/\s+/g, ' ')
+  if (suffix && suffixBrand === normalizedBrand) return original.slice(0, suffix.index).trim()
+  return original
+}
+
+export function plainStapleFamily(name: string, brand?: string): string | undefined {
+  name = foodNameWithoutBrand(name, brand)
   if (/\b(?:fried|bowl|bowls|meal|meals|dinner|lunch|salad|soup|burrito|sushi|pudding|cake|cakes|flour|milk|vinegar|risotto|pilaf|sauce|cheese|chicken|beef|pork|shrimp|with|bar|bars|cookies?|sandwich|casserole|stew|lasagna|alfredo|bolognese|granola)\b/i.test(name)) return undefined
   if (/\b(?:pasta|noodles?|spaghetti|macaroni|penne|fettuccine|linguine)\b/i.test(name)) return 'pasta'
   if (/\brice\b/i.test(name)) return 'rice'
@@ -37,7 +54,7 @@ export function plainStapleFamily(name: string): string | undefined {
 export function isLargeStaplePortion(food: PortionBasis): boolean {
   // A 365-calorie/111g Jasmine Rice entry can be valid for the amount it
   // describes. Keep that exact basis available under other portions.
-  return !!plainStapleFamily(food.name) && hasKnownMeasure(food)
+  return !!plainStapleFamily(food.name, food.brand) && hasKnownMeasure(food)
     && food.servingUnit.toLowerCase() === 'g' && food.coreNutrients.calories >= 300
 }
 

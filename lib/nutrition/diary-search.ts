@@ -1,6 +1,6 @@
 import type { ExternalFoodResult } from './providers/types'
 import { normBarcodeForDedup, normDedup, scoreResult } from './search-utils'
-import { hasKnownMeasure, isBulkPortion, isHouseholdPortion, isLargeStaplePortion, plainStapleFamily, preparationOf, requestsMeasuredPortion, wantsBulkPortion } from './diary-portions'
+import { foodNameWithoutBrand, hasKnownMeasure, isBulkPortion, isHouseholdPortion, isLargeStaplePortion, preparationOf, requestsMeasuredPortion, wantsBulkPortion } from './diary-portions'
 
 type DiaryResult = ExternalFoodResult & { source: 'library' | 'external'; secondaryPortion?: boolean }
 
@@ -10,7 +10,6 @@ export function rankDiaryResults(cached: DiaryResult[], external: DiaryResult[],
   const bulkRequested = wantsBulkPortion(query) || /^\d{8,14}$/.test(query)
   const requestedPrep = preparationOf(query)
   const measuredRequested = requestsMeasuredPortion(query)
-  const stapleSearch = plainStapleFamily(query)
   // Compare like-named, measured food portions only. A high-calorie meal
   // without a comparable smaller serving stays a normal result. The density
   // guard prevents comparing a cooked entry against a dry weight basis.
@@ -42,12 +41,12 @@ export function rankDiaryResults(cached: DiaryResult[], external: DiaryResult[],
     // Search stubs with placeholder weights should never be presented as
     // verified typical portions. They remain available to open and resolve.
     const unverified = r.provider !== 'nih_dsld' && (r.servingSizeIsEstimated || (r.provider === 'fatsecret' && !hasKnownMeasure(r)))
-    const largeStaple = !!stapleSearch && plainStapleFamily(r.name) === stapleSearch && isLargeStaplePortion(r)
+    const largeStaple = isLargeStaplePortion(r)
     const density = r.coreNutrients.calories / r.servingSize
     const oversizedDefault = hasKnownMeasure(r) && r.servingUnit.toLowerCase() === 'g'
       && r.coreNutrients.calories >= 300
       && referencePortions.some(ref => {
-        if (normDedup(ref.name) !== normDedup(r.name)) return false
+        if (normDedup(foodNameWithoutBrand(ref.name, ref.brand)) !== normDedup(foodNameWithoutBrand(r.name, r.brand))) return false
         const refPrep = preparationOf(ref.name, ref.householdServingText)
         if (prep && refPrep && prep !== refPrep) return false
         const refDensity = ref.coreNutrients.calories / ref.servingSize
