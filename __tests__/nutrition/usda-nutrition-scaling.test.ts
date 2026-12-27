@@ -271,3 +271,18 @@ describe('USDA nutrition scaling — edge cases', () => {
     expect(result!.extendedNutrients?.fiberG).toBeCloseTo(0.88, 2)
   })
 })
+
+it('never attaches a different household portion label to generic USDA 100g nutrition', async () => {
+  mockFetch.mockResolvedValueOnce({
+    ok: true,
+    json: async () => ({
+      ...makeUsdaFood({ dataType: 'SR Legacy', description: 'Rice, cooked', servingSize: 158, kcalPer100g: 130 }),
+      householdServingFullText: '1 cup',
+    }),
+  })
+  const food = await provider.getById('9999')
+  expect(food?.servingSize).toBe(100)
+  expect(food?.coreNutrients.calories).toBe(130)
+  expect(food?.householdServingText).toBeUndefined()
+  expect(food?.householdUnit).toBeUndefined()
+})

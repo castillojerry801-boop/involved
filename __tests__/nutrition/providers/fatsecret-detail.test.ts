@@ -360,3 +360,25 @@ describe('FatSecretProvider.getById()', () => {
     expect(detail!.householdUnit).toBe('strip')
   })
 })
+
+describe('FatSecret diary serving options', () => {
+  it('returns all complete options from one detail request, keeping weight and nutrients paired', async () => {
+    setupDetailMock({
+      ...BACON_DETAIL,
+      servings: { serving: [
+        ...BACON_DETAIL.servings.serving,
+        { serving_id: 'bad-weight', serving_description: '1 box', calories: '1000' },
+        { serving_id: 'bad-macros', serving_description: '1 piece', metric_serving_amount: '40', metric_serving_unit: 'g', calories: '100' },
+      ] },
+    })
+    const detail = await new FatSecretProvider().getById('1517', { includeServingOptions: true })
+    expect(detail?.servingOptions).toHaveLength(2)
+    expect(detail?.servingOptions?.[0]).toMatchObject({ servingId: '1', servingSize: 8, coreNutrients: { calories: 43 } })
+    expect(detail?.servingOptions?.[1]).toMatchObject({ servingId: '2', servingSize: 100, coreNutrients: { calories: 541 } })
+    expect(mockFetch.mock.calls.filter(([url]) => String(url).startsWith(API_URL))).toHaveLength(1)
+  })
+  it('does not add the alternate-serving payload to standard barcode/matching detail calls', async () => {
+    setupDetailMock(BACON_DETAIL)
+    expect((await new FatSecretProvider().getById('1517'))?.servingOptions).toBeUndefined()
+  })
+})

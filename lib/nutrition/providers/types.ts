@@ -75,7 +75,14 @@ export interface ExternalFoodResult {
   servingSizeIsEstimated?: boolean
 }
 
+export interface FoodServingOption extends ExternalFoodResult {
+  servingId: string
+  extendedNutrients?: ExtendedNutrients
+}
+
 export interface ExternalFoodDetail extends ExternalFoodResult {
+  /** Verified alternative serving bases, requested only for a selected diary food. */
+  servingOptions?: FoodServingOption[]
   servingsPerContainer?: number
   extendedNutrients?: ExtendedNutrients
   ingredientsText?: string
@@ -94,7 +101,7 @@ export interface FoodProvider {
   readonly name: string
   readonly providerId: string
   search(query: string, options?: { limit?: number }): Promise<ExternalFoodResult[]>
-  getById(externalId: string): Promise<ExternalFoodDetail | null>
+  getById(externalId: string, options?: { includeServingOptions?: boolean }): Promise<ExternalFoodDetail | null>
   searchByBarcode(barcode: string): Promise<ExternalFoodDetail | null>
   autocomplete?(query: string, options?: { limit?: number }): Promise<AutocompleteResult[]>
 }
