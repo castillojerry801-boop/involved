@@ -128,3 +128,49 @@ describe('diary serving math', () => {
     expect(preferredDiaryOption(original, [{ ...slice, coreNutrients: { ...slice.coreNutrients, calories: 999 } }])).toBeUndefined()
   })
 })
+
+describe('package results from the live Jasmine Rice screenshot', () => {
+  const pouch: PortionBasis = {
+    ...base, householdServingText: '1 pouch', householdUnit: 'pouch',
+    servingSize: 100, servingSizeIsEstimated: true,
+    coreNutrients: { calories: 400, proteinG: 9, carbohydrateG: 76, fatG: 7 },
+  }
+  const halfPackage: PortionBasis = {
+    ...base, householdServingText: '1/2 package', householdUnit: 'package',
+    servingSize: 100, servingSizeIsEstimated: true,
+    coreNutrients: { calories: 170, proteinG: 3, carbohydrateG: 36, fatG: 1.5 },
+  }
+  it('treats full and fractional package labels with missing weights as secondary', () => {
+    expect(isBulkPortion(pouch)).toBe(true)
+    expect(isBulkPortion(halfPackage)).toBe(true)
+    expect(isBulkPortion({ ...pouch, servingSize: 28, servingSizeIsEstimated: false })).toBe(false)
+    expect(isBulkPortion({ ...halfPackage, servingSize: 45, servingSizeIsEstimated: false })).toBe(false)
+    const results = rankDiaryResults([], [
+      { ...result(pouch, '1'), brand: 'Seeds of Change' },
+      { ...result({ ...pouch, coreNutrients: { calories: 380, proteinG: 7, carbohydrateG: 78, fatG: 5 } }, '2'), brand: 'Wellsley Farms' },
+      { ...result(halfPackage, '3'), brand: 'Thai Hom Mali' },
+      result(base, '4'),
+      result(dry, '5'),
+      result(cooked, '6'),
+    ], 'jasmine rice')
+    expect(results.filter(r => r.secondaryPortion).map(r => r.externalId).sort()).toEqual(['1', '2', '3'])
+    expect(results[0].externalId).toBe('6')
+    expect(results.find(r => r.externalId === '4')?.coreNutrients.calories).toBe(365)
+  })
+  it('can intentionally find a pouch and does not hide actually measured small packs', () => {
+    expect(rankDiaryResults([], [result(pouch, '1')], 'jasmine rice pouch')[0].secondaryPortion).toBe(false)
+    expect(rankDiaryResults([], [result({ ...pouch, servingSize: 28, servingSizeIsEstimated: false }, '1')], 'rice')[0].secondaryPortion).toBe(false)
+  })
+  it('keeps an older cached 100g pouch placeholder from bypassing the live estimated-weight flag', () => {
+    const cached = result({ ...pouch, servingSizeIsEstimated: undefined }, '1', 'library')
+    const live = result(pouch, '1')
+    const results = rankDiaryResults([cached], [live, result(cooked, '2')], 'jasmine rice')
+    expect(results.find(r => r.externalId === '1')).toMatchObject({ secondaryPortion: true, servingSizeIsEstimated: true })
+    expect(results[0].externalId).toBe('2')
+  })
+  it('demotes any weight-estimated food even if it uses a household label', () => {
+    const unresolved = { ...base, householdServingText: '1 cup', servingSize: 100, servingSizeIsEstimated: true }
+    expect(rankDiaryResults([], [result(unresolved, '1')], 'rice')[0].secondaryPortion).toBe(true)
+    expect(rankDiaryResults([], [result(dry, '2')], 'rice')[0].secondaryPortion).toBe(false)
+  })
+})
