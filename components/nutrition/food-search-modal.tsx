@@ -7,6 +7,11 @@ import { cn } from '@/lib/utils'
 import { BarcodeScanner } from './barcode-scanner'
 import { PhotoAnalyzer } from './photo-analyzer'
 import { FoodSearchController, isSearchable } from '@/lib/nutrition/food-search-controller'
+import {
+  amountForMultiplier, diaryMeasureChoices, diaryMultiplier, diaryNutrition,
+  formatServing, hasKnownMeasure, isBulkPortion, needsPreparationLabel,
+  preparationOf, preferredDiaryOption,
+} from '@/lib/nutrition/diary-portions'
 
 type Tab = 'search' | 'barcode' | 'photo'
 type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack'
@@ -33,6 +38,9 @@ interface FoodResult {
   nutriScore?: string
   novaGroup?: number
   incompleteData?: boolean
+  servingSizeIsEstimated?: boolean
+  secondaryPortion?: boolean
+  servingOptions?: (FoodResult & { servingId: string })[]
 }
 
 interface Props {
@@ -83,61 +91,107 @@ function FoodCard({
   food,
   onLog,
   logging,
+  allowServingOptions = false,
 }: {
   food: FoodResult
   onLog: (food: FoodResult, multiplier: number) => void
   logging: boolean
+  allowServingOptions?: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
-  const [servings, setServings] = useState(1)
-
-  // DSLD supplement detail fetch state
+  const [quantity, setQuantity] = useState('1')
+  const [measureId, setMeasureId] = useState('serving')
   const [detailState, setDetailState] = useState<DetailState>('idle')
   const [detailedFood, setDetailedFood] = useState<FoodResult | null>(null)
+  const [servingOptions, setServingOptions] = useState<(FoodResult & { servingId: string })[]>([])
+  const [servingId, setServingId] = useState('original')
+  const needsSupplementDetail = food.incompleteData && food.provider === 'nih_dsld'
+  // Only a selected FatSecret search card requests extra portions. Recent food
+  // snapshots and barcode/photo logging retain their existing behavior.
+  const canLoadPortions = allowServingOptions && food.provider === 'fatsecret' && /^\d+$/.test(food.externalId)
+  const selectedOption = servingOptions.find(p => p.servingId === servingId)
+  const effectiveFood: FoodResult = selectedOption
+    ? {
+      ...food, ...selectedOption,
+      // Undefined fields disappear in JSON. Explicitly clear the old portion's
+      // label/household conversion when the selected option doesn't provide one.
+      householdServingText: selectedOption.householdServingText,
+      householdUnit: selectedOption.householdUnit,
+      unitsPerServing: selectedOption.unitsPerServing,
+      extendedNutrients: selectedOption.extendedNutrients,
+      servingSizeIsEstimated: false,
+    }
+    : detailedFood ?? food
+  const hasVerifiedNutrition = !effectiveFood.incompleteData && !effectiveFood.servingSizeIsEstimated
+    && (!canLoadPortions || detailState !== 'loading')
 
-  // The food record to use for display and logging — enriched from DSLD detail if available
-  const effectiveFood: FoodResult = detailedFood ?? food
-
-  // Auto-fetch DSLD detail when the card is first expanded
-  useEffect(() => {
-    if (!expanded || !food.incompleteData || food.provider !== 'nih_dsld') return
-    if (detailState !== 'idle') return
-
+  async function loadDetail() {
+    if ((!needsSupplementDetail && !canLoadPortions) || detailState === 'loading') return
     setDetailState('loading')
-    fetch(`/api/nutrition/food?provider=nih_dsld&id=${encodeURIComponent(food.externalId)}`)
-      .then(r => r.ok ? r.json() as Promise<{ food: FoodResult }> : Promise.reject(r.status))
-      .then(data => {
-        setDetailedFood(data.food)
-        setDetailState('loaded')
-      })
-      .catch(() => setDetailState('failed'))
-  }, [expanded, food.incompleteData, food.provider, food.externalId, detailState])
+    try {
+      const url = `/api/nutrition/food?provider=${encodeURIComponent(food.provider!)}&id=${encodeURIComponent(food.externalId)}${canLoadPortions ? '&portions=1' : ''}`
+      const res = await fetch(url)
+      if (!res.ok) throw new Error('Food detail unavailable')
+      const { food: detail } = await res.json() as { food: FoodResult }
+      if (!detail || detail.externalId !== food.externalId || detail.provider !== food.provider) throw new Error('Invalid food detail')
+      if (canLoadPortions) {
+        const options = detail.servingOptions ?? []
+        setServingOptions(options)
+        const explicitlyRequestedBulk = food.secondaryPortion === false && isBulkPortion(food) && !food.servingSizeIsEstimated
+        const preferred = explicitlyRequestedBulk ? undefined : preferredDiaryOption(food, options)
+        if (preferred) setServingId(preferred.servingId)
+      } else {
+        setDetailedFood(detail)
+      }
+      setDetailState('loaded')
+    } catch {
+      setDetailState('failed')
+    }
+  }
 
-  // True when there is trustworthy nutrition available (real values, not placeholder zeros).
-  // DSLD stubs start with placeholder zeros; after a successful detail fetch we check whether
-  // the label actually contains parseable caloric/macro data. Other providers are trusted.
-  // True when nutrition is trustworthy and logging is safe.
-  // For DSLD: effectiveFood starts as the stub (incompleteData=true → false).
-  // Once detail loads with real macros, detailedFood.incompleteData is undefined → true.
-  // If detail loads but has no parseable macros, incompleteData stays true → false (blocked).
-  // For non-DSLD: incompleteData is always undefined → true.
-  const hasVerifiedNutrition = !effectiveFood.incompleteData
+  function toggleExpanded() {
+    setExpanded(!expanded)
+    if (!expanded && detailState === 'idle') void loadDetail()
+  }
 
-  const cal  = Math.round(effectiveFood.coreNutrients.calories * servings)
-  const pro  = Math.round(effectiveFood.coreNutrients.proteinG * servings * 10) / 10
-  const carb = Math.round(effectiveFood.coreNutrients.carbohydrateG * servings * 10) / 10
-  const fat  = Math.round(effectiveFood.coreNutrients.fatG * servings * 10) / 10
+  const measures = diaryMeasureChoices(effectiveFood)
+  const measure = measures.find(m => m.id === measureId) ?? measures[0]
+  const multiplier = diaryMultiplier(quantity, measure)
+  const macros = diaryNutrition(effectiveFood, multiplier ?? 0)
+  const cal = macros.calories
+  const pro = macros.proteinG
+  const carb = macros.carbohydrateG
+  const fat = macros.fatG
+  const displayServing = formatServing(effectiveFood)
+  const prep = preparationOf(effectiveFood.name, effectiveFood.householdServingText)
+  const standardOptions = servingOptions.filter(p => !isBulkPortion(p))
+  const packageOptions = servingOptions.filter(isBulkPortion)
+  const roundedQuantity = Number(quantity)
 
-  const displayServing = effectiveFood.householdServingText
-    ? `${effectiveFood.householdServingText} (${effectiveFood.servingSize}${effectiveFood.servingUnit})`
-    : `${effectiveFood.servingSize}${effectiveFood.servingUnit}`
+  function changeServing(id: string) {
+    setServingId(id)
+    setMeasureId('serving')
+    setQuantity('1')
+  }
+
+  function changeMeasure(id: string) {
+    const next = measures.find(m => m.id === id)
+    if (!next) return
+    setQuantity(amountForMultiplier(multiplier ?? 1, next))
+    setMeasureId(next.id)
+  }
+
+  function stepQuantity(direction: number) {
+    const current = Number.isFinite(roundedQuantity) && roundedQuantity > 0 ? roundedQuantity : 0
+    setQuantity(String(Math.max(measure.step, Math.round((current + direction * measure.step) * 10000) / 10000)))
+  }
 
   return (
     <div className="flex flex-col border-b border-zinc-100 dark:border-zinc-800 last:border-0">
       {/* Row */}
       <button
         className="flex items-center gap-3 py-3 text-left w-full"
-        onClick={() => setExpanded(v => !v)}
+        onClick={toggleExpanded}
       >
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
@@ -154,7 +208,7 @@ function FoodCard({
             </p>
           ) : (
             <p className="text-xs text-zinc-500 mt-0.5">
-              {effectiveFood.coreNutrients.calories} cal · {displayServing}
+              {effectiveFood.coreNutrients.calories} cal per {displayServing}
               {' · '}P {effectiveFood.coreNutrients.proteinG}g · C {effectiveFood.coreNutrients.carbohydrateG}g · F {effectiveFood.coreNutrients.fatG}g
             </p>
           )}
@@ -168,6 +222,44 @@ function FoodCard({
       {/* Expanded: serving editor + add button */}
       {expanded && (
         <div className="pb-3 pl-0">
+          {canLoadPortions && detailState === 'loading' && (
+            <p className="mb-3 flex items-center gap-2 text-xs text-zinc-500"><Loader2 className="size-4 animate-spin" /> Loading serving sizes…</p>
+          )}
+          {canLoadPortions && detailState === 'failed' && (
+            <div className="mb-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 px-3 py-2.5 text-xs text-amber-600 dark:text-amber-400">
+              Could not load alternative portions.
+              <button onClick={() => void loadDetail()} className="ml-1 underline">Retry</button>
+            </div>
+          )}
+          {canLoadPortions && !hasVerifiedNutrition && detailState !== 'loading' && food.servingSizeIsEstimated && (
+            <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">
+              {servingOptions.length > 0 ? 'Choose a verified serving size below.' : 'This entry has no verified serving weight. Choose a different result.'}
+            </p>
+          )}
+          {servingOptions.length > 0 && (
+            <label className="mb-3 block text-xs font-medium text-zinc-500">
+              Serving size
+              <select
+                value={servingId}
+                onChange={e => changeServing(e.target.value)}
+                className="mt-1 block w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-2 text-sm text-zinc-900 dark:text-white"
+              >
+                <option value="original" disabled={food.servingSizeIsEstimated}>Search result: {formatServing(food)} · {food.coreNutrients.calories} cal</option>
+                {standardOptions.length > 0 && <optgroup label="Individual portions">
+                  {standardOptions.map(p => <option key={p.servingId} value={p.servingId}>{formatServing(p)} · {p.coreNutrients.calories} cal</option>)}
+                </optgroup>}
+                {packageOptions.length > 0 && <optgroup label="Whole items / packages">
+                  {packageOptions.map(p => <option key={p.servingId} value={p.servingId}>{formatServing(p)} · {p.coreNutrients.calories} cal</option>)}
+                </optgroup>}
+              </select>
+            </label>
+          )}
+          {needsPreparationLabel(effectiveFood.name) && (
+            <p className={cn('mb-3 text-xs', prep ? 'text-zinc-500' : 'text-amber-600 dark:text-amber-400')}>
+              {prep === 'cooked' ? 'Cooked / prepared' : prep === 'uncooked' ? 'Dry / uncooked' : 'Preparation not specified — check cooked versus dry before logging.'}
+            </p>
+          )}
+          {isBulkPortion(effectiveFood) && <p className="mb-3 text-xs text-amber-600 dark:text-amber-400">This serving is a whole item or package. Check the amount before adding.</p>}
           {/* DSLD: loading state */}
           {food.incompleteData && detailState === 'loading' && (
             <div className="mb-3 flex items-center gap-2 rounded-lg bg-violet-50 dark:bg-violet-900/20 px-3 py-2.5">
@@ -181,7 +273,7 @@ function FoodCard({
             <div className="mb-3 rounded-lg bg-amber-50 dark:bg-amber-900/20 px-3 py-2.5">
               <p className="text-xs text-amber-700 dark:text-amber-300 font-medium">Could not load nutrition data.</p>
               <button
-                onClick={() => setDetailState('idle')}
+                onClick={() => void loadDetail()}
                 className="mt-1 text-xs text-amber-600 dark:text-amber-400 underline"
               >
                 Tap to retry
@@ -203,40 +295,49 @@ function FoodCard({
           {/* Serving multiplier — only show when nutrition is verified */}
           {hasVerifiedNutrition && (
             <>
-              <div className="mb-3 flex items-center gap-3">
-                <span className="text-xs font-medium text-zinc-500">Servings</span>
+              <div className="mb-3 flex flex-wrap items-center gap-2">
+                <p className="w-full text-xs font-medium text-zinc-500">Amount · {displayServing} per serving</p>
+                {measures.length > 1 ? (
+                  <select
+                    aria-label="Measurement unit"
+                    value={measure.id}
+                    onChange={e => changeMeasure(e.target.value)}
+                    className="max-w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-sm text-zinc-900 dark:text-white"
+                  >
+                    {measures.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}
+                  </select>
+                ) : <span className="text-xs text-zinc-500">Servings</span>}
                 <div className="flex items-center gap-2">
                   <button
-                    onClick={() => setServings(s => Math.max(0.5, Math.round((s - 0.5) * 10) / 10))}
+                    aria-label="Decrease amount"
+                    onClick={() => stepQuantity(-1)}
                     className="flex size-7 items-center justify-center rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                   >
                     <Minus className="size-3" />
                   </button>
                   <input
+                    aria-label="Amount"
                     type="number"
-                    min={0.5}
-                    max={20}
-                    step={0.5}
-                    value={servings}
-                    onChange={e => {
-                      const v = parseFloat(e.target.value)
-                      if (!isNaN(v) && v > 0) setServings(Math.round(v * 10) / 10)
-                    }}
-                    className="w-14 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-center text-sm text-zinc-900 dark:text-white focus:outline-none"
+                    inputMode="decimal"
+                    min={0}
+                    step="any"
+                    value={quantity}
+                    onChange={e => setQuantity(e.target.value)}
+                    className="w-20 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-center text-sm text-zinc-900 dark:text-white focus:outline-none"
                   />
                   <button
-                    onClick={() => setServings(s => Math.round((s + 0.5) * 10) / 10)}
+                    aria-label="Increase amount"
+                    onClick={() => stepQuantity(1)}
                     className="flex size-7 items-center justify-center rounded-full border border-zinc-200 dark:border-zinc-700 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
                   >
                     <Plus className="size-3" />
                   </button>
                 </div>
-                <span className="text-xs text-zinc-400">
-                  = {Math.round(servings * effectiveFood.servingSize * 10) / 10}{effectiveFood.servingUnit}
-                  {effectiveFood.householdServingText && servings === 1 && (
-                    <> · {effectiveFood.householdServingText}</>
-                  )}
-                </span>
+                {multiplier !== null && hasKnownMeasure(effectiveFood) && (
+                  <span className="text-xs text-zinc-400">
+                    ≈ {Math.round(multiplier * effectiveFood.servingSize * 10) / 10} {effectiveFood.servingUnit}
+                  </span>
+                )}
               </div>
 
               {/* Calculated macros */}
@@ -260,14 +361,14 @@ function FoodCard({
               </div>
 
               {/* Quick serving presets */}
-              <div className="mb-3 flex gap-1.5">
+              {measure.id === 'serving' && <div className="mb-3 flex gap-1.5">
                 {[0.5, 1, 1.5, 2, 3].map(n => (
                   <button
                     key={n}
-                    onClick={() => setServings(n)}
+                    onClick={() => setQuantity(String(n))}
                     className={cn(
                       'rounded-lg px-2.5 py-1 text-xs font-medium transition-colors',
-                      servings === n
+                      Number(quantity) === n
                         ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900'
                         : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-200 dark:hover:bg-zinc-700'
                     )}
@@ -275,15 +376,21 @@ function FoodCard({
                     {n}x
                   </button>
                 ))}
-              </div>
+              </div>}
 
               <button
-                onClick={() => onLog(effectiveFood, servings)}
-                disabled={logging}
+                onClick={() => {
+                  if (multiplier === null) return
+                  const logFood = allowServingOptions && prep && !preparationOf(effectiveFood.name)
+                    ? { ...effectiveFood, name: `${effectiveFood.name} (${prep})` }
+                    : effectiveFood
+                  onLog(logFood, multiplier)
+                }}
+                disabled={logging || multiplier === null}
                 className="w-full flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-sm font-semibold text-white hover:bg-emerald-600 disabled:opacity-50 transition-colors"
               >
                 {logging ? <Loader2 className="size-4 animate-spin" /> : <Plus className="size-4" />}
-                Add {cal} cal to meal
+                {multiplier === null ? 'Enter a valid amount' : `Add ${cal} cal to meal`}
               </button>
             </>
           )}
@@ -331,11 +438,13 @@ export function FoodSearchModal({ mealType, logDate, onLogged, onClose }: Props)
   // Cancel any in-flight request on unmount
   useEffect(() => {
     const ctrl = searchCtrl.current
-    return () => ctrl.cancel()
+    return () => { ctrl.cancel(); if (searchTimeout.current) clearTimeout(searchTimeout.current) }
   }, [])
 
   const search = useCallback(async (q: string) => {
     if (!isSearchable(q)) {
+      searchCtrl.current.cancel()
+      setSearching(false)
       setResults([])
       setSearchWarning(null)
       setSearchError(null)
@@ -353,6 +462,7 @@ export function FoodSearchModal({ mealType, logDate, onLogged, onClose }: Props)
 
       if (!res.ok) throw new Error(`Search failed (${res.status})`)
       const data = await res.json() as { results: FoodResult[]; warning?: string }
+      if (!searchCtrl.current.isCurrent(seq)) return
       setResults(data.results ?? [])
       setSearchWarning(data.warning ?? null)
     } catch (err) {
@@ -371,31 +481,10 @@ export function FoodSearchModal({ mealType, logDate, onLogged, onClose }: Props)
     searchTimeout.current = setTimeout(() => search(q), 400)
   }
 
-  const handleNaturalSearch = async () => {
-    if (!query.trim()) return
-    const { signal, seq } = searchCtrl.current.begin()
-    setSearching(true)
-    setSearchWarning(null)
-    setSearchError(null)
-    try {
-      const res = await fetch('/api/nutrition/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query }),
-        signal,
-      })
-      if (!searchCtrl.current.isCurrent(seq)) return
-      if (!res.ok) throw new Error(`Search failed (${res.status})`)
-      const data = await res.json() as { results: FoodResult[]; warning?: string }
-      setResults(data.results ?? [])
-      setSearchWarning(data.warning ?? null)
-    } catch (err) {
-      if ((err as Error).name === 'AbortError') return
-      if (!searchCtrl.current.isCurrent(seq)) return
-      setSearchError('Search failed. Tap to retry.')
-    } finally {
-      if (searchCtrl.current.isCurrent(seq)) setSearching(false)
-    }
+  // Go/Enter and debounced typing now use the same multi-provider results.
+  const handleNaturalSearch = () => {
+    if (searchTimeout.current) clearTimeout(searchTimeout.current)
+    void search(query)
   }
 
   const logFood = async (food: FoodResult, servingMultiplier = 1) => {
@@ -537,14 +626,29 @@ export function FoodSearchModal({ mealType, logDate, onLogged, onClose }: Props)
                       <span className="text-xs">Searching…</span>
                     </div>
                   )}
-                  {results.map(food => (
+                  {results.filter(food => !food.secondaryPortion || !results.some(r => !r.secondaryPortion)).map(food => (
                     <FoodCard
-                      key={`${food.provider}:${food.externalId}`}
+                      key={`${food.provider}:${food.externalId}:${food.servingSize}:${food.householdServingText}:${food.coreNutrients.calories}`}
                       food={food}
                       onLog={logFood}
                       logging={logging === food.externalId}
+                      allowServingOptions
                     />
                   ))}
+                  {results.some(r => !r.secondaryPortion) && results.some(r => r.secondaryPortion) && (
+                    <details key={results.map(r => r.externalId).join('|')} className="mt-3 border-t border-zinc-200 dark:border-zinc-700 pt-3">
+                      <summary className="cursor-pointer text-sm font-medium text-zinc-500">Whole items and package portions ({results.filter(r => r.secondaryPortion).length})</summary>
+                      {results.filter(r => r.secondaryPortion).map(food => (
+                        <FoodCard
+                          key={`${food.provider}:${food.externalId}:${food.servingSize}:${food.householdServingText}:${food.coreNutrients.calories}`}
+                          food={food}
+                          onLog={logFood}
+                          logging={logging === food.externalId}
+                          allowServingOptions
+                        />
+                      ))}
+                    </details>
+                  )}
                   {results.some(r => r.provider === 'fatsecret') && (
                     <p className="pt-2 text-[10px] text-zinc-400 text-center">
                       Powered by FatSecret

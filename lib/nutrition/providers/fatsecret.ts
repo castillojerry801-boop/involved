@@ -170,7 +170,7 @@ function scoreServing(s: FatSecretServing, inputUnit?: string): number {
 
   if (isMetric100) return 0
 
-  let score = 10 // non-100g serving baseline
+  const score = 10 // non-100g serving baseline
 
   if (!inputUnit) return score
 
@@ -271,6 +271,12 @@ function mapFoodDetail(food: FatSecretFood, inputUnit?: string): ExternalFoodDet
   const serving = food.servings?.serving
     ? pickServing(food.servings.serving, inputUnit)
     : null
+  return mapServing(food, serving)
+}
+
+// Keep the original detail default for barcode and ingredient matching. Diary
+// expansion can explicitly request all verified portions from the same API call.
+function mapServing(food: FatSecretFood, serving: FatSecretServing | null): ExternalFoodDetail {
 
   const servingSize = serving?.metric_serving_amount
     ? parseFloat(serving.metric_serving_amount)
@@ -445,7 +451,7 @@ export class FatSecretProvider implements FoodProvider {
     return results
   }
 
-  async getById(externalId: string): Promise<ExternalFoodDetail | null> {
+  async getById(externalId: string, options?: { includeServingOptions?: boolean }): Promise<ExternalFoodDetail | null> {
     const start = Date.now()
     const data = await this.request<{ food?: FatSecretFood }>({
       method: 'food.get.v4',
@@ -464,7 +470,27 @@ export class FatSecretProvider implements FoodProvider {
       return null
     }
     emit({ kind: 'provider_detail', provider: 'fatsecret', status: 'ok', latencyMs: Date.now() - start })
-    return mapFoodDetail(data.food)
+    const detail = mapFoodDetail(data.food)
+    if (!options?.includeServingOptions) return detail
+    // All option fields (including nutrients) must come from ONE provider
+    // serving. Never attach another serving's calories to a new gram weight.
+    const food = data.food
+    const raw = food.servings?.serving
+    const servings = raw ? (Array.isArray(raw) ? raw : [raw]) : []
+    const seen = new Set<string>()
+    const servingOptions = servings.flatMap(s => {
+      const size = Number(s.metric_serving_amount)
+      const unit = s.metric_serving_unit?.toLowerCase()
+      const valid = !!s.serving_id && !!s.serving_description?.trim()
+        && Number.isFinite(size) && size > 0 && (unit === 'g' || unit === 'ml')
+        && [s.calories, s.protein, s.carbohydrate, s.fat].every(
+          n => typeof n === 'string' && n.trim() !== '' && Number.isFinite(Number(n)) && Number(n) >= 0,
+        )
+      if (!valid || seen.has(s.serving_id)) return []
+      seen.add(s.serving_id)
+      return [{ ...mapServing(food, s), servingId: s.serving_id }]
+    })
+    return { ...detail, servingOptions }
   }
 
   // Like getById but passes inputUnit to pickServing() for semantically-aware

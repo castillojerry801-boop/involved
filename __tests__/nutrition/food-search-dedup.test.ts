@@ -393,3 +393,31 @@ describe('Search route — EAN-13/UPC-A barcode dedup (cross-provider)', () => {
     expect(external.length).toBe(0)
   })
 })
+
+describe('Diary serving search', () => {
+  it('ranks individual portions before full packages, even for a cached whole-package item', async () => {
+    const bulk = {
+      ...TORTILLA_DB, name: 'Pizza, pepperoni', householdServingText: '1 whole pizza', householdUnit: 'pizza',
+      servingSize: 800, calories: 2000, proteinG: 80, carbohydrateG: 240, fatG: 80,
+      barcode: null, externalId: '111', sourceProvider: 'fatsecret', brand: null,
+    }
+    mockPrisma.foodItem.findMany.mockResolvedValue([bulk])
+    mockProviders[0].search.mockResolvedValue([
+      { ...bulk, name: 'Pizza', externalId: '222', provider: 'fatsecret', servingSize: 100, servingUnit: 'g',
+        householdServingText: '1 slice', householdUnit: 'slice', brand: undefined,
+        coreNutrients: { calories: 250, proteinG: 10, carbohydrateG: 30, fatG: 10 } },
+    ])
+    const res = await searchGet(makeSearchReq('pizza'))
+    const { results } = await res.json()
+    expect(results.map((p: { externalId: string; secondaryPortion: boolean }) => [p.externalId, p.secondaryPortion]))
+      .toEqual([['222', false], ['111', true]])
+    expect(mockProviders[0].search).toHaveBeenCalledTimes(1)
+  })
+  it('keeps recipe search separate from diary portion ranking', async () => {
+    mockPrisma.foodItem.findMany.mockResolvedValue([TORTILLA_DB])
+    const res = await searchGet(new NextRequest('http://localhost/api/nutrition/search?q=tortilla&context=recipe'))
+    const { results } = await res.json()
+    expect(results[0].source).toBe('library')
+    expect(results[0]).not.toHaveProperty('secondaryPortion')
+  })
+})

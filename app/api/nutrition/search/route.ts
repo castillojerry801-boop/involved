@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { FOOD_PROVIDERS } from '@/lib/nutrition/providers'
 import { prisma } from '@/lib/prisma'
+import { rankDiaryResults } from '@/lib/nutrition/diary-search'
 import { isSensitiveQuery, PRIVACY_REJECTION_MESSAGE } from '@/lib/nutrition/privacy-guard'
 import {
   passesQualityGate,
@@ -95,6 +96,7 @@ export async function GET(req: NextRequest) {
     servingSize: Number(f.servingSize),
     servingUnit: f.servingUnit,
     householdServingText: f.householdServingText ?? undefined,
+    fdcDataType: f.fdcDataType ?? undefined,
     householdUnit: f.householdUnit ?? undefined,
     unitsPerServing: f.unitsPerServing != null ? Number(f.unitsPerServing) : undefined,
     coreNutrients: {
@@ -137,6 +139,15 @@ export async function GET(req: NextRequest) {
     const n = r.coreNutrients
     return n.calories > 0 || n.proteinG > 0 || n.carbohydrateG > 0 || n.fatG > 0
   })
+
+  // Diary search ranks across both cache and providers before deduplication.
+  // Preserve recipe search semantics (whole-ingredient relevance and existing
+  // identifiers) and avoid extra detail calls until the user opens a food.
+  if (!isRecipeContext) {
+    const external = withNutrition.filter(r => passesQualityGate(r, query))
+      .map(r => ({ ...r, source: 'external' as const }))
+    return NextResponse.json({ results: rankDiaryResults(cachedResults, external, query) })
+  }
 
   // 4. Score and sort
   // In recipe context: boost unbranded USDA SR Legacy/Foundation (+8) and FatSecret
@@ -219,5 +230,5 @@ export async function POST(req: NextRequest) {
   }
 
   const results = await FOOD_PROVIDERS[0].search(query, { limit: 20 })
-  return NextResponse.json({ results })
+  return NextResponse.json({ results: rankDiaryResults([], results.map(r => ({ ...r, source: 'external' as const })), query) })
 }

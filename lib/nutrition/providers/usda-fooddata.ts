@@ -120,7 +120,7 @@ function mapFood(food: UsdaFood): ExternalFoodDetail {
     barcode:     food.gtinUpc ?? undefined,
     servingSize,
     servingUnit,
-    householdServingText: rawHousehold || undefined,
+    householdServingText: isBranded ? rawHousehold || undefined : undefined,
     householdUnit,
     unitsPerServing,
     fdcDataType: food.dataType,

@@ -128,8 +128,8 @@ describe('USDA mapFood — household unit extraction', () => {
     const results = await provider.search('egg')
     expect(results[0].householdUnit).toBeUndefined()
     expect(results[0].unitsPerServing).toBeUndefined()
-    // householdServingText is still shown as a label, just not used for unit conversion
-    expect(results[0].householdServingText).toBe('1 large')
+    // The label refers to a different portion, so it must not describe 100g.
+    expect(results[0].householdServingText).toBeUndefined()
   })
 
   it('branded food with no householdServingFullText → no household unit', async () => {

@@ -6,6 +6,7 @@ import { getProvider } from '@/lib/nutrition/providers'
 // GET /api/nutrition/food?provider=nih_dsld&id=12345
 // Fetches full food detail from the named provider. Used by the UI to load
 // DSLD nutrition data (not available in search stubs) before allowing logging.
+// The selected FatSecret diary food can also request its alternative serving bases.
 export async function GET(req: NextRequest) {
   const supabase = await createClient()
   const { data: { user } } = await supabase.auth.getUser()
@@ -23,7 +24,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: `Unknown provider: ${providerId}` }, { status: 400 })
   }
 
-  const detail = await provider.getById(foodId).catch(() => null)
+  const includeServingOptions = providerId === 'fatsecret' && req.nextUrl.searchParams.get('portions') === '1'
+  const detail = await provider.getById(foodId, { includeServingOptions }).catch(() => null)
   if (!detail) {
     return NextResponse.json({ error: 'Food not found' }, { status: 404 })
   }
