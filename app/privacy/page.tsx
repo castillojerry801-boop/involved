@@ -251,6 +251,15 @@ export default function PrivacyPage() {
             items.
           </P>
 
+          <H3>Partner promotions</H3>
+          <P>
+            Involved may display clearly labeled partner promotions. We count banner views and link
+            clicks in aggregate to evaluate these placements, without storing account identifiers
+            with those counts. We do not use health, workout, or nutrition data to target promotions,
+            and we do not send account or health information to partners when you open a link.
+            Partner websites have their own privacy policies.
+          </P>
+
           <H3>Email</H3>
           <UL items={[
             'Resend — transactional email delivery (e.g., trainer invitations, support confirmations)',

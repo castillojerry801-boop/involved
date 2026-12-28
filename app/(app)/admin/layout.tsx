@@ -9,6 +9,7 @@ const ADMIN_NAV: Array<{ href: string; label: string; icon: AdminNavIcon }> = [
   { href: '/admin',                 label: 'Access',    icon: 'shield'     },
   { href: '/admin/authenticator', label: 'Authenticator', icon: 'shield' },
   { href: '/admin/shirt-promo',     label: 'Shirt Promo', icon: 'shirt'      },
+  { href: '/admin/partners',        label: 'Partners', icon: 'handshake' },
   { href: '/admin/ymove-mapping',   label: 'Mapping',   icon: 'git-merge'  },
   { href: '/admin/ymove-hierarchy', label: 'Hierarchy', icon: 'layers'     },
   { href: '/admin/ymove-catalog',   label: 'Catalog',   icon: 'book-open'  },

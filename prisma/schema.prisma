@@ -2296,3 +2296,26 @@ model ShirtClaim {
   @@index([status, createdAt])
   @@map("shirt_claims")
 }
+
+// Server-managed partner promotion with aggregate counts only (no account tracking).
+model PartnerPromotion {
+  id           String   @id @db.Uuid
+  name         String   @db.VarChar(80)
+  headline     String   @db.VarChar(100)
+  description  String   @default("") @db.VarChar(180)
+  url          String   @db.VarChar(2048)
+  buttonText   String   @default("Visit website") @map("button_text") @db.VarChar(40)
+  discountCode String   @default("") @map("discount_code") @db.VarChar(40)
+  artwork      String?  @db.Text
+  active       Boolean  @default(false)
+  today        Boolean  @default(false)
+  nutrition    Boolean  @default(false)
+  perks        Boolean  @default(true)
+  impressions  Int      @default(0)
+  clicks       Int      @default(0)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime @default(now()) @map("updated_at") @db.Timestamptz(3)
+
+  // Partial unique indexes and RLS are managed by the accompanying SQL migration.
+  @@map("partner_promotions")
+}
