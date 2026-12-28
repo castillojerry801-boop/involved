@@ -7,19 +7,16 @@ import { isPartnerJsonRequest, isPlacementConflict, listAdminPartners, normalize
 
 export const dynamic = 'force-dynamic'
 
-async function authorized() {
-  const user = await getUser()
-  return !!user && await isVerifiedAdmin(user.id)
-}
-
 export async function GET() {
-  if (!(await authorized())) return partnerJson({ error: 'Forbidden' }, 403)
+  const user = await getUser()
+  if (!user || !(await isVerifiedAdmin(user.id))) return partnerJson({ error: 'Forbidden' }, 403)
   try { return partnerJson({ partners: await listAdminPartners() }) }
   catch { return partnerJson({ error: 'Unable to load partners.' }, 503) }
 }
 
 export async function POST(request: Request) {
-  if (!(await authorized())) return partnerJson({ error: 'Forbidden' }, 403)
+  const user = await getUser()
+  if (!user || !(await isVerifiedAdmin(user.id))) return partnerJson({ error: 'Forbidden' }, 403)
   if (!isPartnerJsonRequest(request)) return partnerJson({ error: 'Invalid request.' }, 400)
   const size = Number(request.headers.get('content-length') || 0)
   if (size > MAX_ARTWORK_DATA_LENGTH + 10_000) return partnerJson({ error: 'Image or request is too large.' }, 413)
@@ -44,7 +41,8 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
-  if (!(await authorized())) return partnerJson({ error: 'Forbidden' }, 403)
+  const user = await getUser()
+  if (!user || !(await isVerifiedAdmin(user.id))) return partnerJson({ error: 'Forbidden' }, 403)
   if (!isPartnerJsonRequest(request)) return partnerJson({ error: 'Invalid request.' }, 400)
   if (Number(request.headers.get('content-length') || 0) > 1024) return partnerJson({ error: 'Request too large.' }, 413)
   const text = await request.text().catch(() => '')
