@@ -4,6 +4,7 @@ import Image from 'next/image'
 import Link from 'next/link'
 import { headers, cookies } from 'next/headers'
 import { Card } from '@/components/ui/card'
+import { PartnerPlacement } from '@/components/partners/PartnerPlacement'
 import { Button } from '@/components/ui/button'
 import { getUser } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
@@ -407,6 +408,7 @@ export default async function TodayPage() {
         </div>
       </div>
 
+      <PartnerPlacement placement="today" />
     </div>
   )
 }

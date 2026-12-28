@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback, Suspense } from 'react'
 import { useRouter, useSearchParams, usePathname } from 'next/navigation'
 import { Plus, Trash2, Search, ChevronLeft, ChevronRight, Pencil, Minus, Loader2 } from 'lucide-react'
 import { Card } from '@/components/ui/card'
+import { PartnerPlacement } from '@/components/partners/PartnerPlacement'
 import { Button } from '@/components/ui/button'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { FoodSearchModal } from '@/components/nutrition/food-search-modal'
@@ -388,6 +389,8 @@ function NutritionContent() {
           })}
         </div>
       </div>
+
+      <PartnerPlacement placement="nutrition" />
 
       {/* Modals */}
       {addingTo && (

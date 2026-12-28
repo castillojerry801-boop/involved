@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname, useRouter } from 'next/navigation'
-import { Sun, Utensils, Dumbbell, TrendingUp, User, Target, Activity, Users, ChefHat, MoreHorizontal, X, Settings, Calculator, Sparkles } from 'lucide-react'
+import { Sun, Utensils, Dumbbell, TrendingUp, User, Target, Activity, Users, ChefHat, MoreHorizontal, X, Settings, Calculator, Sparkles, Handshake } from 'lucide-react'
 import Image from 'next/image'
 import { cn } from '@/lib/utils'
 import { ThemeToggle } from '@/components/theme-toggle'
@@ -20,6 +20,7 @@ const BASE_NAV_ITEMS = [
   { href: '/progress',     label: 'Progress',             icon: TrendingUp },
   { href: '/calculators',  label: 'Fitness Calculators',  icon: Calculator },
   { href: '/profile',      label: 'Profile',              icon: User },
+  { href: '/partners',     label: 'Partner Perks',        icon: Handshake },
 ]
 
 // 5-item mobile bottom bar: Today, Training, Nutrition, Recipes, More
@@ -39,6 +40,7 @@ const MORE_SECONDARY = [
   { href: '/profile',      label: 'Profile',              icon: User },
   { href: '/settings',     label: 'Settings',             icon: Settings },
   { href: '/plus',         label: 'Involved Plus',        icon: Sparkles },
+  { href: '/partners',     label: 'Partner Perks',        icon: Handshake },
 ]
 
 export function AppNav({ isTrainer = false }: { isTrainer?: boolean }) {
@@ -59,7 +61,7 @@ export function AppNav({ isTrainer = false }: { isTrainer?: boolean }) {
   return (
     <>
       {/* Desktop sidebar */}
-      <aside className="hidden md:flex flex-col w-64 min-h-screen border-r border-zinc-200/50 dark:border-zinc-700/50 bg-white/80 dark:bg-zinc-950/80 backdrop-blur-md px-4 py-8 fixed top-0 left-0 z-40">
+      <aside className="hidden md:flex flex-col w-64 h-screen overflow-y-auto border-r border-zinc-200/50 dark:border-zinc-700/50 bg-white/80 dark:bg-zinc-950/80 backdrop-blur-md px-4 py-8 fixed top-0 left-0 z-40">
         <div className="mb-10 -mx-2">
           <div className="rounded-xl bg-zinc-950 px-3 py-2.5">
             <Image
@@ -144,7 +146,7 @@ export function AppNav({ isTrainer = false }: { isTrainer?: boolean }) {
             className="fixed inset-0 z-40 bg-black/50 backdrop-blur-[2px]"
             onClick={() => setMoreOpen(false)}
           />
-          <div className="fixed bottom-0 left-0 right-0 z-50 rounded-t-2xl border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 pb-safe">
+          <div className="fixed bottom-0 left-0 right-0 z-50 max-h-[90dvh] overflow-y-auto rounded-t-2xl border-t border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-950 pb-safe">
 
             {/* Sheet header */}
             <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-100 dark:border-zinc-800">
