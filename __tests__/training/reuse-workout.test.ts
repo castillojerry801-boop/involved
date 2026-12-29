@@ -89,3 +89,15 @@ describe('reusing workouts', () => {
     expect(prisma.workout.create).not.toHaveBeenCalled()
   })
 })
+
+it('retains explicit rep ranges and individual rest when repeating a session', async () => {
+  vi.mocked(prisma.workout.findFirst).mockResolvedValue({
+    title:'Push', exercises:[{exerciseId:'0025',trackingType:'strength',sets:[
+      {setNumber:1,setType:'working',completed:true,targetRepsMin:8,targetRepsMax:12,actualReps:10,actualWeightKg:55,restSeconds:0},
+    ]}],
+  } as never)
+  expect((await POST(request({kind:'recent',id}))).status).toBe(201)
+  expect(vi.mocked(prisma.workout.create).mock.calls[0][0].data).toMatchObject({
+    exercises:{create:[{sets:{create:[{targetRepsMin:8,targetRepsMax:12,targetWeightKg:55,restSeconds:0}]}}]},
+  })
+})

@@ -319,3 +319,27 @@ describe('API validation hardening', () => {
     expect(res.status).toBe(201)
   })
 })
+
+describe('release review payload shape', () => {
+  it.each([
+    { sets: [null] },
+    { sets: [false] },
+    { sets: [[]] },
+    { exerciseId: 25 },
+    { exerciseId: null },
+    { trackingType: '' },
+    { targetSets: -1 },
+    { order: -1 },
+    { sets: [{ setNumber: 1, setType: '' }] },
+    { sets: [{ setNumber: 1, targetWeightKg: 100000 }] },
+    { sets: [{ setNumber: 1, restSeconds: 2147483648 }] },
+  ])('rejects invalid exercise data without writing (%j)', async (override) => {
+    const res = await POST(request({title:'T', exercises:[{...baseExercise,...override}]}))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+  })
+  it('rejects invalid calendar dates', async () => {
+    expect((await POST(request({title:'T',scheduledDate:'2026-02-30'}))).status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+  })
+})

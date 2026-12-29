@@ -6,10 +6,11 @@ import Link from 'next/link'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Plus, X, Loader2, Calendar, Dumbbell, Sparkles, Link2, Unlink, ChevronDown, ChevronUp } from 'lucide-react'
 import { ExerciseMedia } from '@/components/training/ExerciseMedia'
-import { addGroupedExercise, cleanGroups, groupId, groupLabel, toggleLink } from '@/lib/training/groups'
+import { addGroupedExercise, cleanGroups, groupId, groupLabel, toggleLink, syncGroupedRest } from '@/lib/training/groups'
 import { GenerateWorkoutModal } from '@/components/v/GenerateWorkoutModal'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
+import { replacementTrackingType } from '@/lib/training/exercise-alternatives'
 import type { ExerciseMeta } from '@/lib/exercises'
 
 type TrackingType = 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals'
@@ -40,9 +41,7 @@ interface SelectedExercise {
 
 function inferTrackingType(ex: ExerciseMeta): TrackingType {
   if (ex.trackingType) return ex.trackingType as TrackingType
-  if (ex.bodyPart?.toLowerCase() === 'cardio') return 'cardio'
-  if (ex.equipment?.toLowerCase().includes('body weight')) return 'bodyweight'
-  return 'strength'
+  return replacementTrackingType(ex)
 }
 
 const DEFAULT_REST = 90
@@ -77,7 +76,10 @@ function LogWorkoutForm() {
   const isPlanMode = searchParams.get('mode') === 'plan'
 
   const [title, setTitle] = useState('')
-  const [scheduledDate, setScheduledDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [scheduledDate, setScheduledDate] = useState(() => {
+    const now = new Date()
+    return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
+  })
   const [selected, setSelected] = useState<SelectedExercise[]>([])
   const [pairWith, setPairWith] = useState<string | null>(null)
   const [showPicker, setShowPicker] = useState(false)
@@ -117,7 +119,7 @@ function LogWorkoutForm() {
     setSelected(prev => {
       if (prev.some(row => row.exerciseId === ex.id)) return prev
       const index = prev.findIndex(row => row.exerciseId === pairWith)
-      return pairWith && index >= 0 ? addGroupedExercise(prev, index, item, newId) : [...prev, item]
+      return pairWith && index >= 0 ? syncGroupedRest(addGroupedExercise(prev, index, item, newId)) : [...prev, item]
     })
   }
 
@@ -210,7 +212,7 @@ function LogWorkoutForm() {
           scheduledDate,
           startNow: !isPlanMode,
           source: 'manual',
-          exercises: selected.map((ex, idx) => ({
+          exercises: syncGroupedRest(selected).map((ex, idx) => ({
             exerciseId: ex.exerciseId,
             order: idx,
             sequencingGroup: groupId(ex),
@@ -393,7 +395,7 @@ function LogWorkoutForm() {
                       <label className="flex items-center gap-1 text-xs text-zinc-500">
                         <input
                           type="number" min={0} step={0.5}
-                          value={toDisplay(firstSet?.targetWeightKg ?? null)}
+                          value={toDisplay(ex.sets.find(s => s.setType !== 'warmup')?.targetWeightKg ?? null)}
                           placeholder="—"
                           onChange={e => updateWeight(ex.exerciseId, fromInput(e.target.value) ?? null)}
                           className={`w-14 ${inputCls}`}
@@ -518,7 +520,7 @@ function LogWorkoutForm() {
                       disabled={saving}
                       onClick={() => {
                         const id = 'fit-' + crypto.randomUUID()
-                        setSelected(current => toggleLink(current, idx, id))
+                        setSelected(current => syncGroupedRest(toggleLink(current, idx, id)))
                       }}
                       className="flex items-center gap-1.5 px-1 py-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400"
                     >

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { addGroupedExercise, cleanGroups, groupId, toggleLink, nextInGroup, validWorkoutGroups } from '@/lib/training/groups'
+import { addGroupedExercise, cleanGroups, groupId, toggleLink, nextInGroup, validWorkoutGroups, groupedRoundRest, syncGroupedRest } from '@/lib/training/groups'
 import { NextRequest } from 'next/server'
 import { POST } from '@/app/api/workouts/route'
 import { GET } from '@/app/api/workouts/[id]/route'
@@ -129,5 +129,31 @@ describe('persisted grouping through the workout lifecycle', () => {
     expect(f.templateCreate.mock.calls[0][0].data.exercises.create.map(groupId)).toEqual([group,group,null])
     expect((await startTemplate(request({}),params)).status).toBe(201)
     expect(f.create.mock.calls[0][0].data.exercises.create.map(groupId)).toEqual([group,group,null])
+  })
+})
+
+describe('grouped round timer and linked prescriptions', () => {
+  it('uses the actual round interval, including zero and unequal set counts', () => {
+    const r = [a,b].map((row, i) => ({
+      ...row, sequencingGroup:group, restSeconds:90,
+      sets:[{setNumber:1,completed:false,restSeconds:45},{setNumber:2,completed:false,restSeconds:0},
+        ...(i===0?[{setNumber:3,completed:false,restSeconds:30}]:[])],
+    }))
+    r[0].sets[0].completed=true
+    expect(groupedRoundRest(r,r[0],1)).toBeNull()
+    r[1].sets[0].completed=true
+    expect(groupedRoundRest(r,r[1],1)).toBe(45)
+    r[0].sets[1].completed=true
+    r[1].sets[1].completed=true
+    expect(groupedRoundRest(r,r[1],2)).toBe(0)
+    r[0].sets[2].completed=true
+    expect(groupedRoundRest(r,r[0],3)).toBeNull()
+  })
+  it('synchronizes newly linked partners while retaining explicit zero', () => {
+    const r = [a,b].map((row, i) => ({
+      ...row, sequencingGroup:group, restSeconds:i===0?60:90,
+      sets:[{setNumber:1,restSeconds:i===0?0:90},{setNumber:2,restSeconds:i===0?45:90}],
+    }))
+    expect(syncGroupedRest(r).map(ex=>[ex.restSeconds,...ex.sets.map(s=>s.restSeconds)])).toEqual([[60,0,45],[60,0,45]])
   })
 })

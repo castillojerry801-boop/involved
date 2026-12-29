@@ -20,7 +20,7 @@ import ExercisePicker from '@/components/training/ExercisePicker'
 import { GymSelector } from '@/components/training/GymSelector'
 import { isRepTracking } from '@/lib/training/exercise-alternatives'
 import type { ExerciseMeta } from '@/lib/exercises'
-import { groupId, groupLabel, nextInGroup } from '@/lib/training/groups'
+import { groupId, groupLabel, nextInGroup, groupedRoundRest } from '@/lib/training/groups'
 import { readRestCountdown, saveRestCountdown, startRestCountdown, type RestCountdown } from '@/lib/training/rest-countdown'
 import {
   isLiveActivityCapable,
@@ -1237,11 +1237,20 @@ export default function WorkoutPage() {
           }
           return
         }
-        const last=exercises.filter(item=>groupId(item)===groupId(current)).at(-1)
-        restSeconds=last?.restSeconds ?? 90
+        restSeconds = groupedRoundRest(exercises, current, round) ?? 0
       }
     }
     setCompletedSets(c => c + 1)
+    if (restSeconds === 0 && workout?.status === 'in_progress') {
+      if (restTimer) dismissRest()
+      if (liveActivityStartedRef.current && current && round != null) {
+        const exercises = workout.exercises.map(item => item.id !== current.id ? item : {
+          ...item, sets: item.sets.map(s => s.setNumber === round ? {...s, completed: true} : s),
+        })
+        const state = buildActiveSetState(workout, exercises as unknown as LAExercise[])
+        if (state) void updateLiveActivity(state)
+      }
+    }
     if (restSeconds && workout?.status === 'in_progress') {
       const countdown = restartRest(restSeconds)
       if (!liveActivityStartedRef.current) return

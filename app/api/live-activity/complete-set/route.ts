@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { prisma } from '@/lib/prisma'
 import { resolveExerciseMeta } from '@/lib/ymove/resolver'
 import { findNextSet, formatPrescribed, hasSpecificTarget, computeLogDescription } from '@/lib/training/live-activity-state'
+import { groupId, groupedRoundRest } from '@/lib/training/groups'
 import type { LAExercise, LASet } from '@/lib/training/live-activity-state'
 
 // Called exclusively by CompleteSetIntent (iOS Lock Screen button).
@@ -156,13 +157,14 @@ async function buildActivityState(
       id: true,
       restSeconds: true,
       trackingType: true,
+      sequencingGroup: true,
       exerciseId: true,
       sets: {
         orderBy: { setNumber: 'asc' },
         select: {
           id: true, setNumber: true, completed: true,
           targetReps: true, targetRepsMin: true, targetRepsMax: true,
-          targetWeightKg: true, targetDurationSeconds: true,
+          targetWeightKg: true, targetDurationSeconds: true, restSeconds: true,
         },
       },
     },
@@ -175,6 +177,7 @@ async function buildActivityState(
   const laExercises: LAExercise[] = dbExercises.map((ex, i) => ({
     id:           ex.id,
     exerciseId:   ex.exerciseId,
+    sequencingGroup: ex.sequencingGroup,
     trackingType: ex.trackingType ?? 'strength',
     restSeconds:  ex.restSeconds,
     exercise:     metas[i] ? { id: ex.exerciseId, name: metas[i]!.name } : null,
@@ -186,6 +189,7 @@ async function buildActivityState(
       targetRepsMax:          s.targetRepsMax,
       targetWeightKg:         s.targetWeightKg ? Number(s.targetWeightKg) : null,
       targetDurationSeconds:  s.targetDurationSeconds,
+      restSeconds:            s.restSeconds,
       completed:              s.completed,
     })) as LASet[],
   }))
@@ -194,6 +198,16 @@ async function buildActivityState(
   if (restingOpts) {
     const { workoutExerciseId, justCompletedSetNumber, restEndsAtSec } = restingOpts
     const next = findNextSet(laExercises, workoutExerciseId, justCompletedSetNumber)
+    const completedExercise = laExercises.find(ex => ex.id === workoutExerciseId)
+    const completedSet = completedExercise?.sets.find(set => set.setNumber === justCompletedSetNumber)
+    // Use the persisted prescription whenever present, not the stale timer
+    // sent by the widget. Legacy clients without a prescription keep their
+    // existing fallback. Group transitions use the same round rule as the UI.
+    const actualRest = completedExercise && groupId(completedExercise)
+      ? groupedRoundRest(laExercises, completedExercise, justCompletedSetNumber) ?? 0
+      : completedSet?.restSeconds ?? restSeconds
+    const deadline = restEndsAtSec - restSeconds + actualRest
+    const shouldRest = actualRest > 0
 
     if (!next) {
       // Last set of workout — resting with no next action
@@ -203,8 +217,8 @@ async function buildActivityState(
         prescribedDisplay: '', logDescription: '',
         workoutExerciseId, currentSetId: '', hasSpecificTarget: false,
         actualReps: 0, actualWeightKg: 0, actualDurationSeconds: 0,
-        restSeconds, restEndsAt: restEndsAtSec,
-        isResting: true, isFinished: false,
+        restSeconds: actualRest, restEndsAt: shouldRest ? deadline : undefined,
+        isResting: shouldRest, isFinished: false,
       }
     }
 
@@ -226,8 +240,8 @@ async function buildActivityState(
       actualWeightKg:        canLog ? (next.set.targetWeightKg ?? 0) : 0,
       actualDurationSeconds: canLog ? (next.set.targetDurationSeconds ?? 0) : 0,
       restSeconds:           next.restSeconds,
-      restEndsAt:            restEndsAtSec,
-      isResting: true, isFinished: false,
+      restEndsAt:            shouldRest ? deadline : undefined,
+      isResting: shouldRest, isFinished: false,
     }
   }
 
@@ -255,7 +269,7 @@ async function buildActivityState(
       actualReps:            canLog ? (nextSet.targetReps ?? nextSet.targetRepsMin ?? 0) : 0,
       actualWeightKg:        canLog ? (nextSet.targetWeightKg ?? 0) : 0,
       actualDurationSeconds: canLog ? (nextSet.targetDurationSeconds ?? 0) : 0,
-      restSeconds:           ex.restSeconds ?? restSeconds,
+      restSeconds:           nextSet.restSeconds ?? ex.restSeconds ?? restSeconds,
       restEndsAt:            undefined,
       isResting: false, isFinished: false,
     }

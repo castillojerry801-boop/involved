@@ -49,8 +49,8 @@ export async function POST(req: NextRequest, { params }: Params) {
               create: ex.sets.map(s => ({
                 setNumber: s.setNumber,
                 setType: s.setType,
-                targetRepsMin: s.targetRepsMin ?? s.targetReps ?? s.actualReps ?? null,
-                targetRepsMax: s.targetRepsMax ?? s.targetReps ?? s.actualReps ?? null,
+                targetRepsMin: s.targetRepsMin ?? s.targetRepsMax ?? s.targetReps ?? s.actualReps ?? null,
+                targetRepsMax: s.targetRepsMax ?? s.targetRepsMin ?? s.targetReps ?? s.actualReps ?? null,
                 targetWeightKg: s.targetWeightKg ?? s.actualWeightKg ?? null,
                 targetDurationSeconds: s.targetDurationSeconds ?? s.actualDurationSeconds ?? null,
                 targetDistanceM: s.targetDistanceM ?? s.actualDistanceM ?? null,

@@ -6,16 +6,19 @@ import { Plus, Trash2, Loader2, X } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { cn } from '@/lib/utils'
 import ExercisePicker from '@/components/training/ExercisePicker'
-import { cleanGroups, groupId, groupLabel, toggleLink } from '@/lib/training/groups'
+import { cleanGroups, groupId, groupLabel, toggleLink, syncGroupedRest } from '@/lib/training/groups'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 
 interface TemplateSet {
   setNumber: number
-  setType: 'warmup' | 'working' | 'amrap'
+  setType: 'warmup' | 'working' | 'amrap' | 'drop' | 'failure'
   targetRepsMin: number | null
   targetRepsMax: number | null
   targetWeightKg: number | null
+  targetDurationSeconds?: number | null
+  targetDistanceM?: number | null
+  notes?: string | null
   restSeconds: number | null
 }
 
@@ -26,6 +29,7 @@ interface TemplateExercise {
   exercise: ExerciseMeta | null
   trackingType: 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals'
   restSeconds: number | null
+  notes?: string | null
   sets: TemplateSet[]
 }
 
@@ -47,6 +51,8 @@ function SetEditor({ sets, onChange, trackingType }: {
 }) {
   const showWeight = ['strength', 'assisted', 'carry'].includes(trackingType)
   const showReps = ['strength', 'bodyweight', 'assisted'].includes(trackingType)
+  const showDuration = ['cardio', 'carry', 'isometric', 'intervals'].includes(trackingType)
+  const cols = showWeight && (showReps || showDuration) ? 'grid-cols-[20px_minmax(0,1fr)_minmax(0,1fr)_48px_20px]' : 'grid-cols-[20px_minmax(0,1fr)_48px_20px]'
   const { unit, toDisplay, fromInput } = useWeightUnit()
 
   const update = (i: number, field: keyof TemplateSet, value: unknown) => {
@@ -56,16 +62,17 @@ function SetEditor({ sets, onChange, trackingType }: {
   return (
     <div className="mt-2 space-y-1">
       {/* Column headers */}
-      <div className={`flex items-center gap-1.5 text-[10px] font-semibold uppercase text-zinc-400 ${showWeight && showReps ? 'grid grid-cols-[20px_1fr_1fr_48px_20px]' : showWeight ? 'grid grid-cols-[20px_1fr_48px_20px]' : 'grid grid-cols-[20px_1fr_48px_20px]'}`}>
+      <div className={`grid items-center gap-1.5 text-[10px] font-semibold uppercase text-zinc-400 ${cols}`}>
         <span className="text-center">#</span>
         {showWeight && <span className="text-center">{unit.toUpperCase()}</span>}
         {showReps && <span className="text-center">Reps</span>}
+        {showDuration && <span className="text-center">Sec</span>}
         <span className="text-center">Rest</span>
         <span />
       </div>
       {sets.map((s, i) => (
-        <div key={i} className={`flex items-center gap-1.5 ${showWeight && showReps ? 'grid grid-cols-[20px_1fr_1fr_48px_20px]' : showWeight ? 'grid grid-cols-[20px_1fr_48px_20px]' : 'grid grid-cols-[20px_1fr_48px_20px]'}`}>
-          <span className="text-xs text-zinc-400 text-center">{s.setNumber}</span>
+        <div key={i} className={`grid items-center gap-1.5 ${cols}`}>
+          <span className="text-xs text-zinc-400 text-center" title={s.setType}>{s.setNumber}{s.setType !== 'working' && <small className="block">{s.setType.slice(0,1).toUpperCase()}</small>}</span>
           {showWeight && (
             <input type="number"
               value={toDisplay(s.targetWeightKg)}
@@ -81,6 +88,8 @@ function SetEditor({ sets, onChange, trackingType }: {
                 placeholder="hi" className="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-1 py-1 text-xs text-center text-zinc-900 dark:text-white focus:outline-none" />
             </div>
           )}
+          {showDuration && <input type="number" min={0} value={s.targetDurationSeconds ?? ''} onChange={e => update(i, 'targetDurationSeconds', e.target.value ? Number(e.target.value) : null)}
+            placeholder="sec" className="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1 text-xs text-center text-zinc-900 dark:text-white focus:outline-none" />}
           <input type="number" value={s.restSeconds ?? ''} onChange={e => update(i, 'restSeconds', e.target.value ? parseInt(e.target.value) : null)}
             placeholder="s" className="w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1 text-xs text-center text-zinc-900 dark:text-white focus:outline-none" />
           <button onClick={() => onChange(sets.filter((_, idx) => idx !== i).map((s2, idx2) => ({ ...s2, setNumber: idx2 + 1 })))}
@@ -114,7 +123,7 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
 
   useEffect(() => {
     Promise.all([
-      fetch(`/api/templates/${id}`).then(r => r.json() as Promise<{ template: { name: string; description: string | null; equipmentProfileId: string | null; exercises: Array<{ id: string; exerciseId: string; sequencingGroup?: string | null; trackingType: string; restSeconds: number | null; exercise: ExerciseMeta | null; sets: Array<{ setNumber: number; setType: string; targetRepsMin: number | null; targetRepsMax: number | null; targetWeightKg: number | null; restSeconds: number | null }> }> } }>),
+      fetch(`/api/templates/${id}`).then(r => r.json() as Promise<{ template: { name: string; description: string | null; equipmentProfileId: string | null; exercises: Array<{ id: string; exerciseId: string; sequencingGroup?: string | null; trackingType: string; restSeconds: number | null; notes?: string | null; exercise: ExerciseMeta | null; sets: TemplateSet[] }> } }>),
       fetch('/api/equipment-profiles').then(r => r.ok ? r.json() as Promise<{ profiles: EquipmentProfile[] }> : { profiles: [] as EquipmentProfile[] }),
     ]).then(([td, ed]) => {
       const t = td.template
@@ -128,8 +137,9 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
         exercise: ex.exercise,
         trackingType: ex.trackingType as TemplateExercise['trackingType'],
         restSeconds: ex.restSeconds,
+        notes: ex.notes,
         sets: ex.sets.length > 0
-          ? ex.sets.map(s => ({ ...s, setType: s.setType as 'warmup' | 'working' | 'amrap' }))
+          ? ex.sets.map(s => ({ ...s }))
           : [defaultSet(1), defaultSet(2), defaultSet(3)],
       })))
       const list = ed.profiles ?? []
@@ -156,7 +166,17 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
   }
 
   const removeExercise = (key: string) => setExercises(prev => cleanGroups(prev.filter(e => e.key !== key)))
-  const updateSets = (key: string, sets: TemplateSet[]) => setExercises(prev => prev.map(e => e.key === key ? { ...e, sets } : e))
+  const updateSets = (key: string, sets: TemplateSet[]) => setExercises(prev => {
+    const source = prev.find(e => e.key === key)
+    const group = groupId(source)
+    const changed = source && source.sets.length === sets.length
+      ? sets.find((set, index) => set.restSeconds !== source.sets[index]?.restSeconds)
+      : undefined
+    return prev.map(e => e.key === key ? { ...e, sets } :
+      group && changed && groupId(e) === group ? {
+        ...e, sets: e.sets.map(set => set.setNumber === changed.setNumber ? { ...set, restSeconds: changed.restSeconds } : set),
+      } : e)
+  })
 
   const handleSave = async () => {
     if (!name.trim()) { setError('Name is required'); return }
@@ -167,18 +187,22 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
         name: name.trim(),
         description: description.trim() || null,
         equipmentProfileId: equipmentProfileId || null,
-        exercises: exercises.map((ex, ei) => ({
+        exercises: syncGroupedRest(exercises).map((ex, ei) => ({
           exerciseId: ex.exerciseId,
           sortOrder: ei,
           sequencingGroup: groupId(ex),
           trackingType: ex.trackingType,
           restSeconds: ex.restSeconds ?? undefined,
+          notes: ex.notes ?? undefined,
           sets: ex.sets.map(s => ({
             setNumber: s.setNumber,
             setType: s.setType,
             targetRepsMin: s.targetRepsMin ?? undefined,
             targetRepsMax: s.targetRepsMax ?? undefined,
             targetWeightKg: s.targetWeightKg ?? undefined,
+            targetDurationSeconds: s.targetDurationSeconds ?? undefined,
+            targetDistanceM: s.targetDistanceM ?? undefined,
+            notes: s.notes ?? undefined,
             restSeconds: s.restSeconds ?? undefined,
           })),
         })),
@@ -248,7 +272,7 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
             <div key={ex.key} className={`border rounded-xl p-3 ${groupId(ex) ? 'border-emerald-500/50' : 'border-zinc-100 dark:border-zinc-800'}`}>
               {groupId(ex) && <p className="mb-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">{groupLabel(exercises.filter(row => groupId(row) === groupId(ex)).length)}</p>}
               {index > 0 && <button type="button" className="mb-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400" disabled={saving}
-                onClick={() => { const id = 'fit-' + crypto.randomUUID(); setExercises(current => toggleLink(current, index, id)) }}>
+                onClick={() => { const id = 'fit-' + crypto.randomUUID(); setExercises(current => syncGroupedRest(toggleLink(current, index, id))) }}>
                 {groupId(ex) && groupId(ex) === groupId(exercises[index - 1]) ? 'Unlink from previous' : '+ Superset with previous'}
               </button>}
               <div className="flex items-start justify-between gap-2 mb-1">

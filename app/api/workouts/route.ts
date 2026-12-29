@@ -7,6 +7,7 @@ import { isCustomExerciseId, isYmvId } from '@/lib/exercises/identity'
 import { validWorkoutGroups } from '@/lib/training/groups'
 import { resolveExerciseMeta, verifyYmvIds } from '@/lib/ymove/resolver'
 import { verifyCustomExerciseIds } from '@/lib/training/custom-exercises'
+import { parseCalendarDate } from '@/lib/checkins/schedule'
 
 // ─── GET: list workouts ───────────────────────────────────────────────────────
 
@@ -103,42 +104,32 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'exercises must be an array' }, { status: 400 })
   }
 
-  if (!validWorkoutGroups(body.exercises ?? [])) return Response.json({ error: 'Exercise groups must be contiguous and contain at least two exercises.' }, { status: 400 })
-
-  // Validate exercise IDs — syntax + ExerciseDB catalog + custom exercise ownership
-  for (const ex of body.exercises ?? []) {
-    if (!isYmvId(ex.exerciseId) && !isCustomExerciseId(ex.exerciseId) && !getExerciseById(ex.exerciseId)) {
-      return Response.json(
-        { error: `Exercise ID "${ex.exerciseId}" not found in library` },
-        { status: 400 }
-      )
-    }
-  }
-  // DB-validate ymv: IDs against catalog (syntax check is not enough)
-  const ymvIds = (body.exercises ?? []).map(e => e.exerciseId).filter(isYmvId)
-  if (ymvIds.length > 0 && !(await verifyYmvIds(ymvIds, prisma))) {
-    return Response.json({ error: 'One or more YMove exercise IDs not found in catalog' }, { status: 400 })
-  }
-  // Verify ownership of custom exercise IDs
-  const customIds = (body.exercises ?? []).map(e => e.exerciseId).filter(isCustomExerciseId)
-  if (customIds.length > 0 && !(await verifyCustomExerciseIds(customIds, user.id))) {
-    return Response.json({ error: 'One or more custom exercise IDs not found or not owned by user' }, { status: 403 })
-  }
-
-  // Payload limits
   const MAX_EXERCISES = 50
   const MAX_SETS_PER_EXERCISE = 50
   if ((body.exercises ?? []).length > MAX_EXERCISES) {
     return Response.json({ error: `Workout cannot have more than ${MAX_EXERCISES} exercises` }, { status: 400 })
   }
+  if (body.title.trim().length > 200 || (body.notes != null && typeof body.notes !== 'string') ||
+      (body.startNow !== undefined && typeof body.startNow !== 'boolean') ||
+      (body.source !== undefined && !['manual', 'coach_generated', 'trainer_assigned'].includes(body.source)) ||
+      (body.scheduledDate !== undefined && (typeof body.scheduledDate !== 'string' || !parseCalendarDate(body.scheduledDate)))) {
+    return Response.json({ error: 'Invalid workout details' }, { status: 400 })
+  }
+  if (!validWorkoutGroups(body.exercises ?? [])) return Response.json({ error: 'Exercise groups must be contiguous and contain at least two exercises.' }, { status: 400 })
 
   // Validate enum values and numeric constraints
   for (const ex of body.exercises ?? []) {
-    if (ex.trackingType && !VALID_TRACKING_TYPES.has(ex.trackingType)) {
+    if (typeof ex.exerciseId !== 'string' || !ex.exerciseId || ex.exerciseId.length > 100 ||
+        (ex.notes != null && (typeof ex.notes !== 'string' || ex.notes.length > 500)) ||
+        (ex.order != null && (!Number.isSafeInteger(ex.order) || ex.order < 0 || ex.order > 2147483647)) ||
+        (ex.targetSets != null && (!Number.isSafeInteger(ex.targetSets) || ex.targetSets < 0 || ex.targetSets > MAX_SETS_PER_EXERCISE))) {
+      return Response.json({ error: 'Invalid exercise details' }, { status: 400 })
+    }
+    if (ex.trackingType != null && !VALID_TRACKING_TYPES.has(ex.trackingType)) {
       return Response.json({ error: `Invalid tracking type: ${ex.trackingType}` }, { status: 400 })
     }
     if (ex.restSeconds !== undefined && ex.restSeconds !== null &&
-        (typeof ex.restSeconds !== 'number' || !Number.isFinite(ex.restSeconds) || !Number.isInteger(ex.restSeconds) || ex.restSeconds < 0)) {
+        (typeof ex.restSeconds !== 'number' || !Number.isFinite(ex.restSeconds) || !Number.isInteger(ex.restSeconds) || (ex.restSeconds < 0 || ex.restSeconds > 2147483647))) {
       return Response.json({ error: 'restSeconds must be a non-negative integer' }, { status: 400 })
     }
     if (ex.sets !== undefined && !Array.isArray(ex.sets)) {
@@ -149,10 +140,13 @@ export async function POST(req: NextRequest) {
     }
     const seenSetNumbers = new Set<number>()
     for (const s of ex.sets ?? []) {
-      if (s.setType && !VALID_SET_TYPES.has(s.setType)) {
+      if (!s || typeof s !== 'object' || Array.isArray(s)) {
+        return Response.json({ error: 'Invalid set details' }, { status: 400 })
+      }
+      if (s.setType != null && !VALID_SET_TYPES.has(s.setType)) {
         return Response.json({ error: `Invalid set type: ${s.setType}` }, { status: 400 })
       }
-      if (typeof s.setNumber !== 'number' || !Number.isFinite(s.setNumber) || !Number.isInteger(s.setNumber) || s.setNumber < 1) {
+      if (typeof s.setNumber !== 'number' || !Number.isFinite(s.setNumber) || !Number.isInteger(s.setNumber) || s.setNumber < 1 || s.setNumber > 2147483647) {
         return Response.json({ error: 'setNumber must be a positive integer' }, { status: 400 })
       }
       if (seenSetNumbers.has(s.setNumber)) {
@@ -160,36 +154,51 @@ export async function POST(req: NextRequest) {
       }
       seenSetNumbers.add(s.setNumber)
       if (s.targetWeightKg !== undefined && s.targetWeightKg !== null &&
-          (typeof s.targetWeightKg !== 'number' || !Number.isFinite(s.targetWeightKg) || s.targetWeightKg < 0)) {
+          (typeof s.targetWeightKg !== 'number' || !Number.isFinite(s.targetWeightKg) || (s.targetWeightKg < 0 || s.targetWeightKg > 99999.99))) {
         return Response.json({ error: 'targetWeightKg must be a non-negative finite number' }, { status: 400 })
       }
       if (s.targetReps !== undefined && s.targetReps !== null &&
-          (typeof s.targetReps !== 'number' || !Number.isFinite(s.targetReps) || !Number.isInteger(s.targetReps) || s.targetReps < 0)) {
+          (typeof s.targetReps !== 'number' || !Number.isFinite(s.targetReps) || !Number.isInteger(s.targetReps) || (s.targetReps < 0 || s.targetReps > 2147483647))) {
         return Response.json({ error: 'targetReps must be a non-negative integer' }, { status: 400 })
       }
       if (s.targetRepsMin !== undefined && s.targetRepsMin !== null &&
-          (typeof s.targetRepsMin !== 'number' || !Number.isFinite(s.targetRepsMin) || !Number.isInteger(s.targetRepsMin) || s.targetRepsMin < 0)) {
+          (typeof s.targetRepsMin !== 'number' || !Number.isFinite(s.targetRepsMin) || !Number.isInteger(s.targetRepsMin) || (s.targetRepsMin < 0 || s.targetRepsMin > 2147483647))) {
         return Response.json({ error: 'targetRepsMin must be a non-negative integer' }, { status: 400 })
       }
       if (s.targetRepsMax !== undefined && s.targetRepsMax !== null &&
-          (typeof s.targetRepsMax !== 'number' || !Number.isFinite(s.targetRepsMax) || !Number.isInteger(s.targetRepsMax) || s.targetRepsMax < 0)) {
+          (typeof s.targetRepsMax !== 'number' || !Number.isFinite(s.targetRepsMax) || !Number.isInteger(s.targetRepsMax) || (s.targetRepsMax < 0 || s.targetRepsMax > 2147483647))) {
         return Response.json({ error: 'targetRepsMax must be a non-negative integer' }, { status: 400 })
       }
       if (s.targetRepsMin != null && s.targetRepsMax != null && s.targetRepsMin > s.targetRepsMax) {
         return Response.json({ error: 'targetRepsMin cannot exceed targetRepsMax' }, { status: 400 })
       }
       if (s.targetDurationSeconds !== undefined && s.targetDurationSeconds !== null &&
-          (typeof s.targetDurationSeconds !== 'number' || !Number.isFinite(s.targetDurationSeconds) || !Number.isInteger(s.targetDurationSeconds) || s.targetDurationSeconds < 0)) {
+          (typeof s.targetDurationSeconds !== 'number' || !Number.isFinite(s.targetDurationSeconds) || !Number.isInteger(s.targetDurationSeconds) || (s.targetDurationSeconds < 0 || s.targetDurationSeconds > 2147483647))) {
         return Response.json({ error: 'targetDurationSeconds must be a non-negative integer' }, { status: 400 })
       }
       if (s.restSeconds !== undefined && s.restSeconds !== null &&
-          (typeof s.restSeconds !== 'number' || !Number.isFinite(s.restSeconds) || !Number.isInteger(s.restSeconds) || s.restSeconds < 0)) {
+          (typeof s.restSeconds !== 'number' || !Number.isFinite(s.restSeconds) || !Number.isInteger(s.restSeconds) || (s.restSeconds < 0 || s.restSeconds > 2147483647))) {
         return Response.json({ error: 'restSeconds must be a non-negative integer' }, { status: 400 })
       }
     }
   }
 
+  // Validate identity only after the complete shape/size checks above.
+  const ids = (body.exercises ?? []).map(ex => ex.exerciseId)
+  for (const id of ids) {
+    if (!isYmvId(id) && !isCustomExerciseId(id) && !getExerciseById(id)) {
+      return Response.json({ error: `Exercise ID "${id}" not found in library` }, { status: 400 })
+    }
+  }
   try {
+    const ymvIds = ids.filter(isYmvId)
+    if (ymvIds.length && !(await verifyYmvIds(ymvIds, prisma))) {
+      return Response.json({ error: 'One or more YMove exercise IDs not found in catalog' }, { status: 400 })
+    }
+    const customIds = ids.filter(isCustomExerciseId)
+    if (customIds.length && !(await verifyCustomExerciseIds(customIds, user.id))) {
+      return Response.json({ error: 'One or more custom exercise IDs not found or not owned by user' }, { status: 403 })
+    }
     const now = new Date()
     const isStarting = body.startNow || (!body.scheduledDate)
 

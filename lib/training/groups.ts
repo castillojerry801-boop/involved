@@ -28,7 +28,7 @@ export function toggleLink<T extends Member>(items: T[], index: number, newId: s
     return row
   }))
 }
-type SessionRow = Member & {id:string; sets:{setNumber:number; completed:boolean}[]}
+type SessionRow = Member & {id:string; restSeconds?:number|null; sets:{setNumber:number; completed:boolean; restSeconds?:number|null}[]}
 export function nextInGroup<T extends SessionRow>(items:T[], current:T) {
   const members = items.filter(row => groupId(row) === groupId(current))
   if (!groupId(current) || members.length < 2) return null
@@ -62,4 +62,34 @@ export function validWorkoutGroups(items: ReadonlyArray<{ sequencingGroup?: unkn
   const positions = new Map<unknown, number[]>()
   ordered.forEach((row, index) => { if (row.id != null) positions.set(row.id, [...(positions.get(row.id) ?? []), index]) })
   return [...positions.values()].every(indices => indices.length >= 2 && indices.at(-1)! - indices[0] + 1 === indices.length)
+}
+
+// Group rounds have one rest interval, chosen from the completed round, never
+// from the next set. For old groups with no explicit set-rest, retain the
+// last exercise's default. Null means inherit; zero means deliberately skip.
+export function groupedRoundRest<T extends SessionRow>(items: T[], current: T, round: number): number | null {
+  const flow = nextInGroup(items, current)
+  if (!flow || !flow.rest) return null
+  const members = items.filter(item => groupId(item) === groupId(current))
+  const prescribed = members.map(item => item.sets.find(set => set.setNumber === round)?.restSeconds)
+    .find(seconds => seconds != null)
+  return prescribed ?? members.at(-1)?.restSeconds ?? 90
+}
+
+// Normalize when joining/editing groups, taking the first member as canonical.
+export function syncGroupedRest<T extends Member & {restSeconds:number|null; sets: {setNumber:number;restSeconds:number|null}[]}>(items: T[]): T[] {
+  return items.map(item => {
+    const id = groupId(item)
+    if (!id) return item
+    const members = items.filter(row => groupId(row) === id)
+    const leader = members[0]
+    return {
+      ...item,
+      restSeconds: leader.restSeconds,
+      sets: item.sets.map(set => ({
+        ...set,
+        restSeconds: members.find(row => row.sets.some(s => s.setNumber === set.setNumber))?.sets.find(s => s.setNumber === set.setNumber)?.restSeconds ?? leader.restSeconds,
+      })),
+    }
+  })
 }
