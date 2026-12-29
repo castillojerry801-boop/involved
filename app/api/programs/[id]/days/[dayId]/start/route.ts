@@ -2,6 +2,7 @@ import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import { groupId } from '@/lib/training/groups'
 import {
   resolveExercisePrescriptionForWeek,
   buildResolvedSetSpecs,
@@ -83,6 +84,7 @@ export async function POST(req: NextRequest, { params }: Params) {
             return {
               exerciseId: ex.exerciseId,
               order: idx,
+              sequencingGroup: groupId(ex),
               notes: ex.notes,
               targetSets: specs.length || null,
               trackingType: ex.trackingType,

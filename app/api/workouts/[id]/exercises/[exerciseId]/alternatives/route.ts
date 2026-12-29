@@ -24,7 +24,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     if (!['planned', 'in_progress'].includes(exercise.workout.status) || exercise.sets.length) {
       return Response.json({ error: 'This exercise has logged sets. Add a new exercise to keep your history accurate.' }, { status: 409 })
     }
-    if (!isRepTracking(exercise.trackingType) || isCustomExerciseId(exercise.exerciseId)) return Response.json({ substitutes: [], gymName: null })
+    if (exercise.sequencingGroup || !isRepTracking(exercise.trackingType) || isCustomExerciseId(exercise.exerciseId)) return Response.json({ substitutes: [], gymName: null })
     const original = await resolveExerciseMeta(exercise.exerciseId, user.id, prisma)
     if (!original || !movementForSwap(original.name)) return Response.json({ substitutes: [], gymName: null })
     const [profile, preferences] = await Promise.all([

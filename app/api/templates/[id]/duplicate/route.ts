@@ -2,6 +2,7 @@ import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import { cleanGroups, groupId } from '@/lib/training/groups'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -30,8 +31,9 @@ export async function POST(_req: NextRequest, { params }: Params) {
         description: source.description,
         equipmentProfileId: source.equipmentProfileId,
         exercises: {
-          create: source.exercises.map(ex => ({
+          create: cleanGroups(source.exercises).map(ex => ({
             exerciseId: ex.exerciseId,
+            sequencingGroup: groupId(ex),
             sortOrder: ex.sortOrder,
             trackingType: ex.trackingType,
             notes: ex.notes,

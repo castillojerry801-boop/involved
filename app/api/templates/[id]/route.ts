@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { getExerciseById, isCustomExerciseId } from '@/lib/exercises'
 import { isYmvId } from '@/lib/exercises/identity'
+import { validWorkoutGroups } from '@/lib/training/groups'
 import { verifyCustomExerciseIds } from '@/lib/training/custom-exercises'
 import { resolveExerciseMeta as resolveExMeta, verifyYmvIds } from '@/lib/ymove/resolver'
 
@@ -64,6 +65,7 @@ interface SetInput {
 interface ExerciseInput {
   exerciseId: string
   sortOrder?: number
+  sequencingGroup?: string | null
   trackingType?: string
   notes?: string
   restSeconds?: number
@@ -90,6 +92,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (!existing) return Response.json({ error: 'Not found' }, { status: 404 })
 
     if (body.exercises !== undefined) {
+      if (!validWorkoutGroups(body.exercises)) return Response.json({ error: 'Invalid exercise grouping' }, { status: 400 })
       const exerciseIds = body.exercises.map(e => e.exerciseId)
       for (const eid of exerciseIds) {
         if (!isYmvId(eid) && !isCustomExerciseId(eid) && !getExerciseById(eid)) {
@@ -121,6 +124,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
               templateId: id,
               exerciseId: ex.exerciseId,
               sortOrder: ex.sortOrder ?? ei,
+              sequencingGroup: ex.sequencingGroup ?? null,
               trackingType: (ex.trackingType as 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals') ?? 'strength',
               notes: ex.notes ?? null,
               restSeconds: ex.restSeconds ?? null,

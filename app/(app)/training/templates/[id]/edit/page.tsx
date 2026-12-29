@@ -6,6 +6,7 @@ import { Plus, Trash2, Loader2, X } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { cn } from '@/lib/utils'
 import ExercisePicker from '@/components/training/ExercisePicker'
+import { cleanGroups, groupId, groupLabel, toggleLink } from '@/lib/training/groups'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 
@@ -20,6 +21,7 @@ interface TemplateSet {
 
 interface TemplateExercise {
   key: string
+  sequencingGroup?: string | null
   exerciseId: string
   exercise: ExerciseMeta | null
   trackingType: 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals'
@@ -112,7 +114,7 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
 
   useEffect(() => {
     Promise.all([
-      fetch(`/api/templates/${id}`).then(r => r.json() as Promise<{ template: { name: string; description: string | null; equipmentProfileId: string | null; exercises: Array<{ id: string; exerciseId: string; trackingType: string; restSeconds: number | null; exercise: ExerciseMeta | null; sets: Array<{ setNumber: number; setType: string; targetRepsMin: number | null; targetRepsMax: number | null; targetWeightKg: number | null; restSeconds: number | null }> }> } }>),
+      fetch(`/api/templates/${id}`).then(r => r.json() as Promise<{ template: { name: string; description: string | null; equipmentProfileId: string | null; exercises: Array<{ id: string; exerciseId: string; sequencingGroup?: string | null; trackingType: string; restSeconds: number | null; exercise: ExerciseMeta | null; sets: Array<{ setNumber: number; setType: string; targetRepsMin: number | null; targetRepsMax: number | null; targetWeightKg: number | null; restSeconds: number | null }> }> } }>),
       fetch('/api/equipment-profiles').then(r => r.ok ? r.json() as Promise<{ profiles: EquipmentProfile[] }> : { profiles: [] as EquipmentProfile[] }),
     ]).then(([td, ed]) => {
       const t = td.template
@@ -121,6 +123,7 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
       setEquipmentProfileId(t.equipmentProfileId ?? '')
       setExercises(t.exercises.map(ex => ({
         key: ex.id,
+        sequencingGroup: ex.sequencingGroup ?? null,
         exerciseId: ex.exerciseId,
         exercise: ex.exercise,
         trackingType: ex.trackingType as TemplateExercise['trackingType'],
@@ -152,7 +155,7 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
     }])
   }
 
-  const removeExercise = (key: string) => setExercises(prev => prev.filter(e => e.key !== key))
+  const removeExercise = (key: string) => setExercises(prev => cleanGroups(prev.filter(e => e.key !== key)))
   const updateSets = (key: string, sets: TemplateSet[]) => setExercises(prev => prev.map(e => e.key === key ? { ...e, sets } : e))
 
   const handleSave = async () => {
@@ -167,6 +170,7 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
         exercises: exercises.map((ex, ei) => ({
           exerciseId: ex.exerciseId,
           sortOrder: ei,
+          sequencingGroup: groupId(ex),
           trackingType: ex.trackingType,
           restSeconds: ex.restSeconds ?? undefined,
           sets: ex.sets.map(s => ({
@@ -240,8 +244,13 @@ export default function EditTemplatePage({ params }: { params: Promise<{ id: str
         </div>
         <div className="px-4 py-3 space-y-4">
           {exercises.length === 0 && <p className="text-xs text-zinc-400 text-center py-2">No exercises</p>}
-          {exercises.map(ex => (
-            <div key={ex.key} className="border border-zinc-100 dark:border-zinc-800 rounded-xl p-3">
+          {exercises.map((ex, index) => (
+            <div key={ex.key} className={`border rounded-xl p-3 ${groupId(ex) ? 'border-emerald-500/50' : 'border-zinc-100 dark:border-zinc-800'}`}>
+              {groupId(ex) && <p className="mb-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">{groupLabel(exercises.filter(row => groupId(row) === groupId(ex)).length)}</p>}
+              {index > 0 && <button type="button" className="mb-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400" disabled={saving}
+                onClick={() => { const id = 'fit-' + crypto.randomUUID(); setExercises(current => toggleLink(current, index, id)) }}>
+                {groupId(ex) && groupId(ex) === groupId(exercises[index - 1]) ? 'Unlink from previous' : '+ Superset with previous'}
+              </button>}
               <div className="flex items-start justify-between gap-2 mb-1">
                 <div>
                   <div className="flex items-center gap-1.5">

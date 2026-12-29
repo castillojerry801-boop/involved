@@ -57,7 +57,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
           },
           include: { sets: true, workout: { select: { programDayId: true } } },
         })
-        if (!current) return null
+        if (!current || current.sequencingGroup) return null
         if (current.workout.programDayId && await tx.programExercise.findFirst({
           where: { programDayId: current.workout.programDayId, programDay: { program: { userId: user.id } }, sortOrder: current.order, exerciseId: current.exerciseId, sequencingGroup: { startsWith: 'fit-' } }, select: { id: true },
         })) return null
