@@ -48,7 +48,7 @@ function inferTrackingType(ex: ExerciseMeta): TrackingType {
 const DEFAULT_REST = 90
 
 function makeDefaultSets(count: number, trackingType: TrackingType): WorkoutSetDraft[] {
-  const noReps = ['cardio', 'isometric'].includes(trackingType)
+  const noReps = ['cardio', 'carry', 'isometric', 'intervals'].includes(trackingType)
   return Array.from({ length: count }, (_, i) => ({
     setNumber: i + 1,
     setType: 'working' as SetType,
@@ -299,12 +299,12 @@ function LogWorkoutForm() {
             const groupMembers = group ? selected.filter(row => groupId(row) === group) : []
             const linked = !!group && group === groupId(selected[idx - 1])
             const showWeight = ['strength', 'assisted', 'carry'].includes(ex.trackingType)
-            const showReps = !['cardio', 'isometric'].includes(ex.trackingType)
-            const showDuration = ['cardio', 'isometric', 'intervals'].includes(ex.trackingType)
+            const showReps = ['strength', 'bodyweight', 'assisted'].includes(ex.trackingType)
+            const showDuration = ['cardio', 'carry', 'isometric', 'intervals'].includes(ex.trackingType)
             const firstSet = ex.sets[0]
 
             // Grid classes for the per-set editor
-            const gridCols = showWeight && showReps
+            const gridCols = showWeight
               ? 'grid-cols-[18px_52px_80px_60px_50px_18px]'
               : 'grid-cols-[18px_52px_80px_50px_18px]'
 

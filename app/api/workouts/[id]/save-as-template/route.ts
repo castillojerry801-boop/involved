@@ -46,19 +46,17 @@ export async function POST(req: NextRequest, { params }: Params) {
             notes: ex.notes,
             restSeconds: ex.restSeconds,
             sets: {
-              create: ex.sets
-                .filter(s => s.completedAt !== null)
-                .map(s => ({
-                  setNumber: s.setNumber,
-                  setType: s.setType,
-                  targetRepsMin: s.actualReps,
-                  targetRepsMax: s.actualReps,
-                  targetWeightKg: s.actualWeightKg,
-                  targetDurationSeconds: s.actualDurationSeconds,
-                  targetDistanceM: s.actualDistanceM,
-                  restSeconds: ex.restSeconds,
-                  notes: null,
-                })),
+              create: ex.sets.map(s => ({
+                setNumber: s.setNumber,
+                setType: s.setType,
+                targetRepsMin: s.targetRepsMin ?? s.actualReps ?? null,
+                targetRepsMax: s.targetRepsMax ?? s.actualReps ?? null,
+                targetWeightKg: s.targetWeightKg ?? s.actualWeightKg ?? null,
+                targetDurationSeconds: s.targetDurationSeconds ?? s.actualDurationSeconds ?? null,
+                targetDistanceM: s.targetDistanceM ?? s.actualDistanceM ?? null,
+                restSeconds: s.restSeconds ?? ex.restSeconds ?? null,
+                notes: null,
+              })),
             },
           })),
         },

@@ -3,10 +3,13 @@ import { NextRequest } from 'next/server'
 import { POST } from '@/app/api/workouts/route'
 
 const f = vi.hoisted(() => ({ auth: vi.fn(), create: vi.fn() }))
+const fCustom = vi.hoisted(() => vi.fn(async (_ids: string[], _userId: string): Promise<boolean> => true))
+
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser: f.auth } }) }))
 vi.mock('@/lib/prisma', () => ({ prisma: { workout: { create: f.create } } }))
 vi.mock('@/lib/ymove/resolver', () => ({ resolveExerciseMeta: vi.fn(async () => null), verifyYmvIds: vi.fn(async () => true) }))
 vi.mock('@/lib/health/link-workout', () => ({ linkOrCreateHealthActivity: vi.fn() }))
+vi.mock('@/lib/training/custom-exercises', () => ({ verifyCustomExerciseIds: fCustom }))
 
 const request = (body: unknown) =>
   new NextRequest('http://localhost/api/workouts', { method: 'POST', body: JSON.stringify(body) })
@@ -24,10 +27,13 @@ const baseExercise = {
   ],
 }
 
+const CUSTOM_ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890'
+
 beforeEach(() => {
   vi.resetAllMocks()
   f.auth.mockResolvedValue({ data: { user: { id: 'user1' } } })
   f.create.mockResolvedValue({ id: 'w1', exercises: [] })
+  fCustom.mockResolvedValue(true)
 })
 
 describe('enhanced workout planner — API field forwarding', () => {
@@ -139,5 +145,94 @@ describe('superset rest handling', () => {
     expect(created[1].restSeconds).toBe(90)
     expect(created[0].sequencingGroup).toBe(group)
     expect(created[1].sequencingGroup).toBe(group)
+  })
+})
+
+describe('custom exercise ID validation', () => {
+  it('accepts a user-owned custom exercise UUID', async () => {
+    fCustom.mockResolvedValue(true)
+    const res = await POST(request({ title: 'Custom', exercises: [{ exerciseId: CUSTOM_ID, sets: [{ setNumber: 1 }] }] }))
+    expect(res.status).toBe(201)
+    expect(fCustom).toHaveBeenCalledWith([CUSTOM_ID], 'user1')
+  })
+
+  it('rejects a custom exercise UUID not owned by the user', async () => {
+    fCustom.mockResolvedValue(false)
+    const res = await POST(request({ title: 'Custom', exercises: [{ exerciseId: CUSTOM_ID, sets: [{ setNumber: 1 }] }] }))
+    expect(res.status).toBe(403)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('not owned by user')
+  })
+
+  it('does not call verifyCustomExerciseIds when no custom exercises are provided', async () => {
+    const res = await POST(request({ title: 'ExDB', exercises: [baseExercise] }))
+    expect(res.status).toBe(201)
+    expect(fCustom).not.toHaveBeenCalled()
+  })
+})
+
+describe('API validation hardening', () => {
+  it('rejects exercises as a non-array', async () => {
+    const res = await POST(request({ title: 'T', exercises: 'not-an-array' }))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('array')
+  })
+
+  it('rejects negative targetWeightKg', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, setType: 'working', targetWeightKg: -5 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('targetWeightKg')
+  })
+
+  it('rejects negative targetRepsMin', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, setType: 'working', targetRepsMin: -1, targetRepsMax: 10 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('targetRepsMin')
+  })
+
+  it('rejects targetRepsMin greater than targetRepsMax', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, setType: 'working', targetRepsMin: 15, targetRepsMax: 10 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('targetRepsMin cannot exceed targetRepsMax')
+  })
+
+  it('rejects duplicate setNumbers within an exercise', async () => {
+    const ex = {
+      ...baseExercise,
+      sets: [
+        { setNumber: 1, setType: 'working', targetRepsMin: 8, targetRepsMax: 12 },
+        { setNumber: 1, setType: 'working', targetRepsMin: 8, targetRepsMax: 12 },
+      ],
+    }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('Duplicate setNumber')
+  })
+
+  it('rejects negative exercise-level restSeconds', async () => {
+    const ex = { ...baseExercise, restSeconds: -10 }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('restSeconds')
+  })
+
+  it('allows zero restSeconds (no rest between sets)', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, setType: 'drop', targetRepsMin: 12, targetRepsMax: 15, restSeconds: 0 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(201)
   })
 })

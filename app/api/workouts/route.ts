@@ -3,9 +3,10 @@ import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { getExerciseById } from '@/lib/exercises'
-import { isYmvId } from '@/lib/exercises/identity'
+import { isCustomExerciseId, isYmvId } from '@/lib/exercises/identity'
 import { validWorkoutGroups } from '@/lib/training/groups'
 import { resolveExerciseMeta, verifyYmvIds } from '@/lib/ymove/resolver'
+import { verifyCustomExerciseIds } from '@/lib/training/custom-exercises'
 
 // ─── GET: list workouts ───────────────────────────────────────────────────────
 
@@ -98,11 +99,15 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'Title is required' }, { status: 400 })
   }
 
+  if (body.exercises !== undefined && !Array.isArray(body.exercises)) {
+    return Response.json({ error: 'exercises must be an array' }, { status: 400 })
+  }
+
   if (!validWorkoutGroups(body.exercises ?? [])) return Response.json({ error: 'Exercise groups must be contiguous and contain at least two exercises.' }, { status: 400 })
 
-  // Validate exercise IDs — syntax + ExerciseDB catalog
+  // Validate exercise IDs — syntax + ExerciseDB catalog + custom exercise ownership
   for (const ex of body.exercises ?? []) {
-    if (!isYmvId(ex.exerciseId) && !getExerciseById(ex.exerciseId)) {
+    if (!isYmvId(ex.exerciseId) && !isCustomExerciseId(ex.exerciseId) && !getExerciseById(ex.exerciseId)) {
       return Response.json(
         { error: `Exercise ID "${ex.exerciseId}" not found in library` },
         { status: 400 }
@@ -114,15 +119,53 @@ export async function POST(req: NextRequest) {
   if (ymvIds.length > 0 && !(await verifyYmvIds(ymvIds, prisma))) {
     return Response.json({ error: 'One or more YMove exercise IDs not found in catalog' }, { status: 400 })
   }
+  // Verify ownership of custom exercise IDs
+  const customIds = (body.exercises ?? []).map(e => e.exerciseId).filter(isCustomExerciseId)
+  if (customIds.length > 0 && !(await verifyCustomExerciseIds(customIds, user.id))) {
+    return Response.json({ error: 'One or more custom exercise IDs not found or not owned by user' }, { status: 403 })
+  }
 
-  // Validate enum values
+  // Validate enum values and numeric constraints
   for (const ex of body.exercises ?? []) {
     if (ex.trackingType && !VALID_TRACKING_TYPES.has(ex.trackingType)) {
       return Response.json({ error: `Invalid tracking type: ${ex.trackingType}` }, { status: 400 })
     }
+    if (ex.restSeconds !== undefined && ex.restSeconds !== null &&
+        (typeof ex.restSeconds !== 'number' || ex.restSeconds < 0)) {
+      return Response.json({ error: 'restSeconds must be a non-negative number' }, { status: 400 })
+    }
+    const seenSetNumbers = new Set<number>()
     for (const s of ex.sets ?? []) {
       if (s.setType && !VALID_SET_TYPES.has(s.setType)) {
         return Response.json({ error: `Invalid set type: ${s.setType}` }, { status: 400 })
+      }
+      if (s.setNumber !== undefined) {
+        if (typeof s.setNumber !== 'number' || !Number.isInteger(s.setNumber) || s.setNumber < 1) {
+          return Response.json({ error: 'setNumber must be a positive integer' }, { status: 400 })
+        }
+        if (seenSetNumbers.has(s.setNumber)) {
+          return Response.json({ error: `Duplicate setNumber ${s.setNumber} in exercise` }, { status: 400 })
+        }
+        seenSetNumbers.add(s.setNumber)
+      }
+      if (s.targetWeightKg !== undefined && s.targetWeightKg !== null &&
+          (typeof s.targetWeightKg !== 'number' || s.targetWeightKg < 0)) {
+        return Response.json({ error: 'targetWeightKg must be non-negative' }, { status: 400 })
+      }
+      if (s.targetRepsMin !== undefined && s.targetRepsMin !== null &&
+          (typeof s.targetRepsMin !== 'number' || s.targetRepsMin < 0)) {
+        return Response.json({ error: 'targetRepsMin must be non-negative' }, { status: 400 })
+      }
+      if (s.targetRepsMax !== undefined && s.targetRepsMax !== null &&
+          (typeof s.targetRepsMax !== 'number' || s.targetRepsMax < 0)) {
+        return Response.json({ error: 'targetRepsMax must be non-negative' }, { status: 400 })
+      }
+      if (s.targetRepsMin != null && s.targetRepsMax != null && s.targetRepsMin > s.targetRepsMax) {
+        return Response.json({ error: 'targetRepsMin cannot exceed targetRepsMax' }, { status: 400 })
+      }
+      if (s.restSeconds !== undefined && s.restSeconds !== null &&
+          (typeof s.restSeconds !== 'number' || s.restSeconds < 0)) {
+        return Response.json({ error: 'restSeconds must be a non-negative number' }, { status: 400 })
       }
     }
   }
