@@ -13,6 +13,7 @@ import { jsToWeekday, resolveScheduledDay, upcomingSchedule } from '@/lib/traini
 import { formatDuration } from '@/lib/training/format'
 import { getTrainingData } from '@/lib/training/training-data'
 import { WorkoutReuseButton } from '@/components/training/WorkoutReuseButton'
+import { GymSelector } from '@/components/training/GymSelector'
 
 export const metadata: Metadata = { title: 'Training' }
 
@@ -21,7 +22,7 @@ const TOOLS = [
   { href: '/training/schedule',         icon: Calendar,      label: 'Schedule'       },
   { href: '/training/programs#starter-programs', icon: BookOpen, label: 'Involved Programs' },
   { href: '/training/weekly-targets',   icon: Target,        label: 'Weekly targets' },
-  { href: '/training/equipment',        icon: Zap,           label: 'Equipment'      },
+  { href: '/training/equipment',        icon: Zap,           label: 'My Gym'      },
   { href: '/training/volume',           icon: BarChart2,     label: 'Volume'         },
   { href: '/training/plate-calculator', icon: Calculator,    label: 'Plate calc'     },
   { href: '/training/exercises/custom', icon: Plus,          label: 'Custom'         },
@@ -138,6 +139,8 @@ export default async function TrainingPage() {
           </Link>
         </div>
       </div>
+
+      <GymSelector />
 
       <Link href="/training/import" className="mb-5 flex items-center justify-between rounded-2xl border border-emerald-500/40 bg-emerald-500/5 px-4 py-3">
         <span><strong className="block text-sm">Import workout</strong><span className="text-xs text-zinc-500">Paste a workout or a multi-week plan</span></span>

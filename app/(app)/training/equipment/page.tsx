@@ -185,7 +185,6 @@ function EquipmentChecklist({
                 {selected && <Check className="size-2.5" />}
               </span>
               <span className="truncate">{eq.value}</span>
-              <span className="ml-auto text-zinc-300 dark:text-zinc-600 shrink-0">{eq.count}</span>
             </button>
           )
         })}
@@ -214,16 +213,17 @@ function EquipmentChecklist({
 // ─── Create / edit form ───────────────────────────────────────────────────────
 
 function ProfileForm({
-  options, initial, onSave, onCancel,
+  options, initial, onSave, onCancel, defaultActive = false,
 }: {
   options: EquipmentOption[]
   initial?: { name: string; items: EquipmentItem[] }
+  defaultActive?: boolean
   onSave: (name: string, items: EquipmentItem[], isActive: boolean) => Promise<void>
   onCancel: () => void
 }) {
   const [name, setName] = useState(initial?.name ?? '')
   const [selectedItems, setSelectedItems] = useState<EquipmentItem[]>(initial?.items ?? [])
-  const [setActive, setSetActive] = useState(false)
+  const [setActive, setSetActive] = useState(defaultActive)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
@@ -248,6 +248,7 @@ function ProfileForm({
           type="text"
           value={name}
           onChange={e => setName(e.target.value)}
+          maxLength={100}
           placeholder="e.g. Home Gym, Commercial Gym, Travel"
           className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400"
         />
@@ -265,7 +266,7 @@ function ProfileForm({
         <label className="flex items-center gap-2 cursor-pointer">
           <input type="checkbox" checked={setActive} onChange={e => setSetActive(e.target.checked)}
             className="rounded border-zinc-300" />
-          <span className="text-xs text-zinc-600 dark:text-zinc-400">Set as active profile</span>
+          <span className="text-xs text-zinc-600 dark:text-zinc-400">Use this gym now</span>
         </label>
       )}
 
@@ -300,24 +301,26 @@ function ProfileCard({
 }: {
   profile: EquipmentProfile
   options: EquipmentOption[]
-  onActivate: () => void
-  onDelete: () => void
+  onActivate: () => Promise<void>
+  onDelete: () => Promise<void>
   onEdit: (name: string, items: EquipmentItem[]) => Promise<void>
 }) {
   const [editing, setEditing] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [activating, setActivating] = useState(false)
+  const [error, setError] = useState('')
 
   const handleDelete = async () => {
     if (!confirm(`Delete "${profile.name}"?`)) return
     setDeleting(true)
-    onDelete()
+    setError('')
+    try { await onDelete() } catch { setError('Could not delete gym. Try again.') } finally { setDeleting(false) }
   }
 
   const handleActivate = async () => {
     setActivating(true)
-    onActivate()
-    setActivating(false)
+    setError('')
+    try { await onActivate() } catch { setError('Could not activate gym. Try again.') } finally { setActivating(false) }
   }
 
   if (editing) {
@@ -368,6 +371,7 @@ function ProfileCard({
         </div>
       </div>
 
+      {error && <p role="alert" className="text-xs text-red-500 mb-2">{error}</p>}
       {/* Equipment chips */}
       {profile.items.length > 0 && (
         <div className="flex flex-wrap gap-1 mb-3">
@@ -405,7 +409,7 @@ function ProfileCard({
             className="flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
           >
             {activating ? <Loader2 className="size-3 animate-spin" /> : <Zap className="size-3" />}
-            Set active
+            Use this gym
           </button>
         )}
         <Link
@@ -426,15 +430,16 @@ export default function EquipmentProfilesPage() {
   const [equipmentOptions, setEquipmentOptions] = useState<EquipmentOption[]>([])
   const [loading, setLoading] = useState(true)
   const [showCreate, setShowCreate] = useState(false)
+  const [loadError, setLoadError] = useState(false)
 
   useEffect(() => {
     Promise.all([
-      fetch('/api/equipment-profiles').then(r => r.json() as Promise<{ profiles: EquipmentProfile[] }>),
-      fetch('/api/training/exercises/equipment').then(r => r.json() as Promise<{ equipment: EquipmentOption[] }>),
+      fetch('/api/equipment-profiles', { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('Load failed'); return r.json() as Promise<{ profiles: EquipmentProfile[] }> }),
+      fetch('/api/training/exercises/equipment').then(r => { if (!r.ok) throw new Error('Load failed'); return r.json() as Promise<{ equipment: EquipmentOption[] }> }),
     ]).then(([pd, ed]) => {
       setProfiles(pd.profiles)
       setEquipmentOptions(ed.equipment)
-    }).finally(() => setLoading(false))
+    }).catch(() => setLoadError(true)).finally(() => setLoading(false))
   }, [])
 
   const handleCreate = async (name: string, items: EquipmentItem[], isActive: boolean) => {
@@ -443,6 +448,7 @@ export default function EquipmentProfilesPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, equipmentItems: items, isActive }),
     })
+    if (!res.ok) throw new Error('Could not save gym')
     const data = await res.json() as { profile: EquipmentProfile }
     if (isActive) {
       setProfiles(prev => [data.profile, ...prev.map(p => ({ ...p, isActive: false }))])
@@ -453,16 +459,18 @@ export default function EquipmentProfilesPage() {
   }
 
   const handleActivate = async (profileId: string) => {
-    await fetch(`/api/equipment-profiles/${profileId}`, {
+    const res = await fetch(`/api/equipment-profiles/${profileId}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ isActive: true }),
     })
+    if (!res.ok) throw new Error('Could not activate gym')
     setProfiles(prev => prev.map(p => ({ ...p, isActive: p.id === profileId })))
   }
 
   const handleDelete = async (profileId: string) => {
-    await fetch(`/api/equipment-profiles/${profileId}`, { method: 'DELETE' })
+    const res = await fetch(`/api/equipment-profiles/${profileId}`, { method: 'DELETE' })
+    if (!res.ok) throw new Error('Could not delete gym')
     setProfiles(prev => prev.filter(p => p.id !== profileId))
   }
 
@@ -472,14 +480,15 @@ export default function EquipmentProfilesPage() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, equipmentItems: items }),
     })
+    if (!res.ok) throw new Error('Could not save gym')
     const data = await res.json() as { profile: EquipmentProfile }
     setProfiles(prev => prev.map(p => p.id === profileId ? { ...p, ...data.profile } : p))
   }
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-8 md:px-8">
-      <PageHeader title="Equipment profiles" backHref="/training" subtitle="Filter exercises by what's available to you">
-        {!showCreate && (
+      <PageHeader title="My Gym" backHref="/training" subtitle="Filter exercises by what's available to you">
+        {!showCreate && !loadError && !loading && (
           <button
             onClick={() => setShowCreate(true)}
             className="flex items-center gap-1.5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 px-3 py-2 text-sm font-bold hover:opacity-90 transition-opacity"
@@ -493,6 +502,7 @@ export default function EquipmentProfilesPage() {
         <div className="mb-4">
           <ProfileForm
             options={equipmentOptions}
+            defaultActive={profiles.length === 0}
             onSave={handleCreate}
             onCancel={() => setShowCreate(false)}
           />
@@ -501,20 +511,22 @@ export default function EquipmentProfilesPage() {
 
       {loading ? (
         <div className="flex justify-center py-16"><Loader2 className="size-6 animate-spin text-zinc-400" /></div>
+      ) : loadError ? (
+        <div className="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4 text-sm text-zinc-500" role="alert">Could not load My Gym. <button className="underline" onClick={() => window.location.reload()}>Retry</button></div>
       ) : profiles.length === 0 && !showCreate ? (
         <div className="flex flex-col items-center py-16 text-center">
           <div className="mb-4 flex size-14 items-center justify-center rounded-2xl bg-zinc-100 dark:bg-zinc-800">
             <Zap className="size-7 text-zinc-400" />
           </div>
-          <p className="font-bold text-zinc-900 dark:text-white mb-1">No equipment profiles</p>
+          <p className="font-bold text-zinc-900 dark:text-white mb-1">No gyms yet</p>
           <p className="text-sm text-zinc-400 max-w-xs mb-6">
-            Create profiles for your gym locations to filter exercises by what&apos;s available.
+            Save your home, commercial, or travel gym so Coach V and exercise suggestions know what you have.
           </p>
           <button
             onClick={() => setShowCreate(true)}
             className="flex items-center gap-1.5 rounded-xl bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 px-4 py-2.5 text-sm font-bold hover:opacity-90 transition-opacity"
           >
-            <Plus className="size-4" /> Create first profile
+            <Plus className="size-4" /> Create first gym
           </button>
         </div>
       ) : (

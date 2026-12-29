@@ -17,6 +17,8 @@ import { VoiceMic } from '@/components/v/VoiceMic'
 import { ShortenModal } from '@/components/v/ShortenModal'
 import RestTimer from '@/components/training/RestTimer'
 import ExercisePicker from '@/components/training/ExercisePicker'
+import { GymSelector } from '@/components/training/GymSelector'
+import { isRepTracking } from '@/lib/training/exercise-alternatives'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { groupId, groupLabel, nextInGroup } from '@/lib/training/groups'
 import { readRestCountdown, saveRestCountdown, startRestCountdown, type RestCountdown } from '@/lib/training/rest-countdown'
@@ -64,6 +66,7 @@ interface SetData {
   actualReps: number | null
   actualWeightKg: number | null
   actualDurationSeconds: number | null
+  actualDistanceM?: number | null
   rpe: number | null
   rir: number | null
   completed: boolean
@@ -166,7 +169,7 @@ function PRBadges({ prs }: { prs: Record<string, boolean> }) {
 // ─── Set row ──────────────────────────────────────────────────────────────────
 
 function SetRow({
-  set, exerciseId, workoutId, onComplete, trackingType, exerciseName, draft, edit,
+  set, exerciseId, workoutId, onComplete, trackingType, exerciseName, draft, edit, swapBusy, onSavingChange,
 }: {
   set: SetData
   draft: Draft
@@ -176,6 +179,8 @@ function SetRow({
   onComplete: (setId: string, updates: Partial<SetData> & { completed: boolean }) => void
   trackingType: TrackingType
   exerciseName?: string
+  swapBusy?: boolean
+  onSavingChange?: (id: string, saving: boolean) => void
 }) {
   const showWeight = trackingType === 'strength' || trackingType === 'assisted' || trackingType === 'carry'
   const showReps = trackingType === 'strength' || trackingType === 'bodyweight' || trackingType === 'assisted'
@@ -197,7 +202,7 @@ function SetRow({
   const done = set.completed
 
   const handleComplete = async () => {
-    if (done || saving) return
+    if (done || saving || swapBusy) return
     const parsedReps = Number(reps)
     if (showReps && !Number.isInteger(parsedReps)) return
     const parsedWeight = parseFloat(weight)
@@ -207,6 +212,7 @@ function SetRow({
 
     setFailed(false)
     setSaving(true)
+    onSavingChange?.(set.id, true)
     try {
       const bodyData: Record<string, unknown> = {
         completed: true,
@@ -251,6 +257,7 @@ function SetRow({
       setFailed(true)
     } finally {
       setSaving(false)
+      onSavingChange?.(set.id, false)
     }
   }
 
@@ -264,7 +271,7 @@ function SetRow({
             type="number"
             value={weight}
             onChange={e => edit('weight', e.target.value)}
-            disabled={done || saving}
+            disabled={done || saving || swapBusy}
             placeholder={set.targetWeightKg ? toDisplay(set.targetWeightKg) : unit}
             className="w-14 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50"
           />
@@ -275,7 +282,7 @@ function SetRow({
             type="number"
             value={reps}
             onChange={e => edit('reps', e.target.value)}
-            disabled={done || saving}
+            disabled={done || saving || swapBusy}
             placeholder={targetRepsDisplay || 'reps'}
             className="w-14 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50"
           />
@@ -286,7 +293,7 @@ function SetRow({
             type="number"
             value={done ? String(set.actualDurationSeconds ?? duration) : duration}
             onChange={e => setDuration(e.target.value)}
-            disabled={done || saving}
+            disabled={done || saving || swapBusy}
             placeholder={set.targetDurationSeconds ? `${set.targetDurationSeconds}s` : 'sec'}
             className="w-14 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50"
           />
@@ -317,7 +324,7 @@ function SetRow({
             workoutExerciseId={exerciseId}
             setId={set.id}
             exerciseName={exerciseName}
-            disabled={done || saving}
+            disabled={done || saving || swapBusy}
             onApplied={() => onComplete(set.id, { completed: true })}
           />
         )}
@@ -325,7 +332,7 @@ function SetRow({
         <button
           aria-label={`Complete set ${set.setNumber}`}
           onClick={handleComplete}
-          disabled={done || saving}
+          disabled={done || saving || swapBusy}
           className="group flex size-[44px] shrink-0 items-center justify-center transition-all active:scale-95 mr-2"
         >
           <div className={cn(
@@ -391,9 +398,11 @@ interface SubstituteOption {
   reason: string
 }
 
-function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
+function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdate, onRemove, onRefresh }: {
   ex: ExerciseData
   workoutId: string
+  workoutEditable: boolean
+  gymSelectionKey: string
   onUpdate: (restSeconds?: number, laCtx?: SetCompletionLACtx | null, round?: number) => void
   onRemove: (id: string) => void
   onRefresh: () => void
@@ -406,6 +415,17 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
   const [substituting, setSubstituting] = useState(false)
   const [substituteOptions, setSubstituteOptions] = useState<SubstituteOption[] | null>(null)
   const [applyingSubId, setApplyingSubId] = useState<string | null>(null)
+  const [substituteError, setSubstituteError] = useState('')
+  const [substituteGym, setSubstituteGym] = useState<string | null>(null)
+  const [savingSetIds, setSavingSetIds] = useState<string[]>([])
+  const substituteRequest = useRef<AbortController | null>(null)
+  useEffect(() => {
+    substituteRequest.current?.abort()
+    setSubstituteOptions(null)
+    setSubstituteError('')
+    setSubstituting(false)
+    return () => substituteRequest.current?.abort()
+  }, [gymSelectionKey])
   const addCounterRef = useRef(0)
 
   const [sets, setSets] = useState<SetData[]>(() =>
@@ -488,36 +508,59 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
     onUpdate(ex.restSeconds ?? 90, laCtx, set?.setNumber)
   }
 
-  const handleSubstitute = async () => {
-    if (isCustomExerciseId(ex.exerciseId)) return
+  const hasLoggedSets = sets.some(row => row.completed || row.actualReps != null || row.actualWeightKg != null || row.actualDurationSeconds != null || row.actualDistanceM != null || row.rpe != null || row.rir != null)
+  const canSwap = workoutEditable && isRepTracking(ex.trackingType) && !hasLoggedSets && !isCustomExerciseId(ex.exerciseId) && savingSetIds.length === 0 && !ex.sequencingGroup
+  const handleSubstitute = async (useCoach = false) => {
+    if (!canSwap) return
+    substituteRequest.current?.abort()
+    const request = new AbortController()
+    substituteRequest.current = request
     setSubstituting(true)
     setSubstituteOptions(null)
+    setSubstituteError('')
+    setSubstituteGym(null)
     try {
-      const res = await fetch('/api/v/substitute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ exerciseId: ex.exerciseId }),
-      })
-      const data = await res.json() as { substitutes?: SubstituteOption[]; error?: string }
-      if (res.ok && data.substitutes) setSubstituteOptions(data.substitutes)
+      const res = useCoach
+        ? await fetch('/api/v/substitute', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: request.signal,
+            body: JSON.stringify({ exerciseId: ex.exerciseId }),
+          })
+        : await fetch(`/api/workouts/${workoutId}/exercises/${ex.id}/alternatives`, { cache: 'no-store', signal: request.signal })
+      const data = await res.json() as { substitutes?: SubstituteOption[]; gymName?: string | null; error?: string }
+      if (request.signal.aborted) return
+      if (!res.ok) throw new Error(data.error === 'limit_reached' ? 'Coach V limit reached.' : data.error || 'Could not find alternatives.')
+      setSubstituteOptions(data.substitutes ?? [])
+      setSubstituteGym(data.gymName ?? null)
+    } catch (error) {
+      if (!request.signal.aborted) {
+        setSubstituteError(error instanceof Error ? error.message : 'Could not find alternatives. Try again.')
+        setSubstituteOptions([])
+      }
     } finally {
-      setSubstituting(false)
+      if (!request.signal.aborted) setSubstituting(false)
     }
   }
 
   const applySubstitute = async (newExerciseId: string) => {
+    if (!canSwap || applyingSubId) return
     setApplyingSubId(newExerciseId)
+    setSubstituteError('')
     try {
       const res = await fetch(`/api/workouts/${workoutId}/exercises/${ex.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ newExerciseId }),
+        body: JSON.stringify({ newExerciseId, expectedExerciseId: ex.exerciseId }),
       })
       if (res.ok) {
         recordBehaviorEvent(ex.exerciseId, 'exercise_replaced', { workoutId, replacedBy: newExerciseId })
         setSubstituteOptions(null)
         onRefresh()
+      } else {
+        const data = await res.json().catch(() => ({})) as { error?: string }
+        throw new Error(data.error || 'Could not swap exercise.')
       }
+    } catch (error) {
+      setSubstituteError(error instanceof Error ? error.message : 'Could not swap exercise. Try again.')
     } finally {
       setApplyingSubId(null)
     }
@@ -606,12 +649,13 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
             >
               <MessageSquare className="size-3.5" />
             </button>
-            {!isCustomExerciseId(ex.exerciseId) && (
+            {workoutEditable && isRepTracking(ex.trackingType) && !hasLoggedSets && !ex.sequencingGroup && !isCustomExerciseId(ex.exerciseId) && (
               <button
-                onClick={handleSubstitute}
-                disabled={substituting}
+                onClick={() => void handleSubstitute()}
+                disabled={substituting || !canSwap || !!applyingSubId}
                 className="flex size-7 items-center justify-center rounded-full text-zinc-300 dark:text-zinc-600 hover:text-indigo-400 transition-colors"
-                title="Find substitute"
+                aria-label="Find exercise alternatives"
+                 title="Find alternatives"
               >
                 {substituting ? <Loader2 className="size-3.5 animate-spin" /> : <Shuffle className="size-3.5" />}
               </button>
@@ -673,20 +717,23 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
       )}
 
       {/* Substitute options panel */}
-      {substituteOptions && substituteOptions.length > 0 && (
+      {substituteOptions !== null && (
         <div className="px-4 pb-3 border-t border-zinc-50 dark:border-zinc-800">
           <div className="mt-2 flex items-center justify-between mb-2">
-            <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wide">Substitutes</p>
-            <button onClick={() => setSubstituteOptions(null)} className="text-zinc-300 hover:text-zinc-500">
+            <p className="text-[10px] font-semibold text-zinc-400 uppercase tracking-wide">Alternatives{ substituteGym ? ` · ${substituteGym}` : '' }</p>
+            <button onClick={() => { setSubstituteOptions(null); setSubstituteError('') }} className="text-zinc-300 hover:text-zinc-500">
               <X className="size-3.5" />
             </button>
           </div>
           <div className="space-y-1.5">
+            <p className="text-[11px] text-zinc-500 mb-2">Swap for this workout only. The original planned load will be cleared.</p>
+            {substituteError && <p role="alert" className="text-xs text-red-500">{substituteError}</p>}
+            {substituteOptions.length === 0 && !substituteError && <p className="text-xs text-zinc-500">No close matches found. Try Coach V or add another exercise.</p>}
             {substituteOptions.map(opt => (
               <button
                 key={opt.exerciseId}
                 onClick={() => applySubstitute(opt.exerciseId)}
-                disabled={applyingSubId !== null}
+                disabled={applyingSubId !== null || !canSwap}
                 className="w-full text-left rounded-xl border border-zinc-100 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-2.5 hover:border-indigo-300 dark:hover:border-indigo-700 hover:bg-indigo-50 dark:hover:bg-indigo-900/20 transition-colors disabled:opacity-50"
               >
                 <div className="flex items-center justify-between gap-2">
@@ -697,6 +744,11 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
                 <p className="text-[11px] text-zinc-400 mt-0.5 italic">{opt.reason}</p>
               </button>
             ))}
+            <button type="button" disabled={substituting || !canSwap || !!applyingSubId}
+              onClick={() => void handleSubstitute(true)}
+              className="py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 disabled:opacity-50">
+              Ask Coach V for more alternatives
+            </button>
           </div>
         </div>
       )}
@@ -744,6 +796,8 @@ function ExerciseCard({ ex, workoutId, onUpdate, onRemove, onRefresh }: {
               onComplete={handleComplete}
               trackingType={trackingType}
               exerciseName={ex.exercise?.name}
+              swapBusy={!!applyingSubId}
+              onSavingChange={(id, saving) => setSavingSetIds(current => saving ? [...new Set([...current, id])] : current.filter(item => item !== id))}
             />
           ))}
 
@@ -990,18 +1044,6 @@ export default function WorkoutPage() {
   const liveActivityStartedRef = useRef(false)
   const workoutFetchRef = useRef(0)
 
-  // Load the user's active equipment profile once so the exercise picker can
-  // pre-filter to compatible exercises.  Non-critical: failure leaves the
-  // picker in "Browse all" mode with no equipment pre-filtering.
-  useEffect(() => {
-    fetch('/api/equipment-profiles')
-      .then(r => r.ok ? r.json() as Promise<{ profiles: Array<{ isActive: boolean; items: Array<{ equipment: string }> }> }> : null)
-      .then(d => {
-        const active = d?.profiles?.find(p => p.isActive)
-        if (active) setActiveEquipmentStrings(active.items.map(i => i.equipment))
-      })
-      .catch(() => null)
-  }, [])
 
   const fetchWorkout = useCallback(() => {
     const requestId = ++workoutFetchRef.current
@@ -1269,6 +1311,8 @@ export default function WorkoutPage() {
         )}
       </div>
 
+      {workout.status === 'in_progress' && <GymSelector onEquipmentChange={setActiveEquipmentStrings} />}
+
       {/* Duration target progress bar */}
       {targetProgress !== null && workout.status === 'in_progress' && (
         <div className="mb-4 h-1.5 w-full rounded-full bg-zinc-100 dark:bg-zinc-800 overflow-hidden">
@@ -1312,7 +1356,10 @@ export default function WorkoutPage() {
               {groupLabel(members.length)} · {members.indexOf(ex)+1}/{members.length} · {next ? 'Round '+next.round+' · '+(next.row.id===ex.id?'Up next':next.row.exercise?.name??'Next exercise'):'Complete'}
             </p>}
             <ExerciseCard
+              key={ex.id + ':' + ex.exerciseId}
               ex={ex}
+              workoutEditable={workout.status === 'in_progress' || workout.status === 'planned'}
+              gymSelectionKey={activeEquipmentStrings.join(',')}
               workoutId={workout.id}
               onUpdate={(seconds,ctx,round)=>handleSetCompleted(seconds,ctx,ex,round)}
               onRemove={handleRemoveExercise}
