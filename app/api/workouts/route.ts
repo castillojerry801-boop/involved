@@ -57,6 +57,9 @@ export async function GET(req: NextRequest) {
 
 // ─── POST: create workout ─────────────────────────────────────────────────────
 
+const VALID_SET_TYPES = new Set(['warmup', 'working', 'drop', 'amrap', 'failure'])
+const VALID_TRACKING_TYPES = new Set(['strength', 'bodyweight', 'assisted', 'cardio', 'carry', 'isometric', 'intervals'])
+
 interface CreateWorkoutBody {
   title: string
   notes?: string
@@ -67,13 +70,19 @@ interface CreateWorkoutBody {
     exerciseId: string
     order?: number
     sequencingGroup?: string | null
+    trackingType?: string
     notes?: string
     targetSets?: number
+    restSeconds?: number
     sets?: Array<{
       setNumber: number
+      setType?: string
       targetReps?: number
+      targetRepsMin?: number
+      targetRepsMax?: number
       targetWeightKg?: number
       targetDurationSeconds?: number
+      restSeconds?: number
     }>
   }>
 }
@@ -106,6 +115,18 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'One or more YMove exercise IDs not found in catalog' }, { status: 400 })
   }
 
+  // Validate enum values
+  for (const ex of body.exercises ?? []) {
+    if (ex.trackingType && !VALID_TRACKING_TYPES.has(ex.trackingType)) {
+      return Response.json({ error: `Invalid tracking type: ${ex.trackingType}` }, { status: 400 })
+    }
+    for (const s of ex.sets ?? []) {
+      if (s.setType && !VALID_SET_TYPES.has(s.setType)) {
+        return Response.json({ error: `Invalid set type: ${s.setType}` }, { status: 400 })
+      }
+    }
+  }
+
   try {
     const now = new Date()
     const isStarting = body.startNow || (!body.scheduledDate)
@@ -124,14 +145,20 @@ export async function POST(req: NextRequest) {
             exerciseId: ex.exerciseId,
             order: ex.order ?? idx,
             sequencingGroup: ex.sequencingGroup ?? null,
+            trackingType: (ex.trackingType as 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals' | undefined) ?? undefined,
             notes: ex.notes ?? null,
             targetSets: ex.targetSets ?? ex.sets?.length ?? null,
+            restSeconds: ex.restSeconds ?? null,
             sets: ex.sets?.length ? {
               create: ex.sets.map(s => ({
                 setNumber: s.setNumber,
+                setType: (s.setType as 'warmup' | 'working' | 'drop' | 'amrap' | 'failure' | undefined) ?? undefined,
                 targetReps: s.targetReps ?? null,
+                targetRepsMin: s.targetRepsMin ?? null,
+                targetRepsMax: s.targetRepsMax ?? null,
                 targetWeightKg: s.targetWeightKg ?? null,
                 targetDurationSeconds: s.targetDurationSeconds ?? null,
+                restSeconds: s.restSeconds ?? null,
               })),
             } : undefined,
           })),
