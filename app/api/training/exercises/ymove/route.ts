@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { formatYmvId } from '@/lib/exercises/identity'
 import { exerciseAliasQueries } from '@/lib/exercises/workout-aliases'
 import { classifyYmoveExercise } from '@/lib/ymove/classify'
+import { ymoveEquipmentForGym } from '@/lib/training/gym-equipment'
 
 // Reverse of YMOVE_EQ_MAP in lib/ymove/hierarchy-scorer.ts.
 // Maps each EqFamily value back to the raw equipment strings that produce it.
@@ -115,6 +116,7 @@ export async function GET(req: NextRequest) {
   const eqFamily   = (sp.get('eqFamily') ?? '').trim()
   // Comma-separated EqFamily values for multi-family profile filtering
   const eqFamilies = (sp.get('eqFamilies') ?? '').split(',').map(s => s.trim()).filter(Boolean)
+  const gymEquipment = sp.has('gymEquipment') ? (sp.get('gymEquipment') ?? '').split(',').map(s => s.trim()).filter(Boolean).slice(0, 100) : null
   const page       = Math.max(1, parseInt(sp.get('page') ?? '1', 10))
   const limit      = Math.min(Math.max(1, parseInt(sp.get('limit') ?? '50', 10)), MAX_LIMIT)
   const offset     = (page - 1) * limit
@@ -149,6 +151,9 @@ export async function GET(req: NextRequest) {
     }
     where.equipment = { in: familyStrings, mode: 'insensitive' }
   }
+
+  // Profile and equipment pills intersect; a filter pill cannot silently bypass My Gym.
+  if (gymEquipment !== null) where.AND = [{ equipment: { in: ymoveEquipmentForGym(gymEquipment), mode: 'insensitive' } }]
 
   // Movement filter: translate to ymoveId IN (matchingIds) so both count() and
   // findMany() operate on the correct filtered set. This gives accurate total/pages

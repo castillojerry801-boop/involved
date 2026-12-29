@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { Prisma } from '@prisma/client'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import { cleanGroups, groupId } from '@/lib/training/groups'
 import { parseCalendarDate } from '@/lib/checkins/schedule'
 import { getStarterProgram } from '@/lib/training/starter-programs'
 import { buildResolvedSetSpecs, resolveExercisePrescriptionForWeek } from '@/lib/training/prescription'
@@ -21,14 +22,16 @@ type WorkoutDraft = { title: string; exercises: Exercise[]; notes?: string | nul
 
 function copyPrescription(exercises: ReadonlyArray<{
   exerciseId: string
+  sequencingGroup?: string | null
   trackingType: Exercise['trackingType']
   notes: Exercise['notes']
   restSeconds: Exercise['restSeconds']
   sets: ReadonlyArray<Prisma.WorkoutSetCreateWithoutWorkoutExerciseInput>
 }>): Exercise[] {
-  return exercises.map((ex, order) => ({
+  return cleanGroups([...exercises]).map((ex, order) => ({
     exerciseId: ex.exerciseId,
     order,
+    sequencingGroup: groupId(ex),
     trackingType: ex.trackingType,
     notes: ex.notes,
     restSeconds: ex.restSeconds,

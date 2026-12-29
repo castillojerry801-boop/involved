@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { getExerciseById } from '@/lib/exercises'
 import { isYmvId } from '@/lib/exercises/identity'
+import { validWorkoutGroups } from '@/lib/training/groups'
 import { resolveExerciseMeta, verifyYmvIds } from '@/lib/ymove/resolver'
 
 // ─── GET: list workouts ───────────────────────────────────────────────────────
@@ -65,6 +66,7 @@ interface CreateWorkoutBody {
   exercises?: Array<{
     exerciseId: string
     order?: number
+    sequencingGroup?: string | null
     notes?: string
     targetSets?: number
     sets?: Array<{
@@ -81,11 +83,13 @@ export async function POST(req: NextRequest) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const body = await req.json() as CreateWorkoutBody
+  const body = await req.json().catch(() => null) as CreateWorkoutBody | null
 
-  if (!body.title?.trim()) {
+  if (!body || typeof body.title !== 'string' || !body.title.trim()) {
     return Response.json({ error: 'Title is required' }, { status: 400 })
   }
+
+  if (!validWorkoutGroups(body.exercises ?? [])) return Response.json({ error: 'Exercise groups must be contiguous and contain at least two exercises.' }, { status: 400 })
 
   // Validate exercise IDs — syntax + ExerciseDB catalog
   for (const ex of body.exercises ?? []) {
@@ -119,6 +123,7 @@ export async function POST(req: NextRequest) {
           create: (body.exercises ?? []).map((ex, idx) => ({
             exerciseId: ex.exerciseId,
             order: ex.order ?? idx,
+            sequencingGroup: ex.sequencingGroup ?? null,
             notes: ex.notes ?? null,
             targetSets: ex.targetSets ?? ex.sets?.length ?? null,
             sets: ex.sets?.length ? {

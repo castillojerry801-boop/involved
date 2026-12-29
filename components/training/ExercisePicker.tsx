@@ -6,6 +6,7 @@ import { Search, X, Plus, Loader2, Dumbbell, ChevronLeft, ChevronRight, ArrowLef
 import { cn } from '@/lib/utils'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { normalizeExdbEquipment } from '@/lib/ymove/hierarchy-scorer'
+import { gymAllowsEquipment } from '@/lib/training/gym-equipment'
 import { ExerciseDetailModal } from './exercise-detail-modal'
 
 // ── ExerciseDB mode ───────────────────────────────────────────────────────────
@@ -248,9 +249,8 @@ export default function ExercisePicker({
    *
    * - pg=1: replaces the results list (+ custom exercises fetched in parallel)
    * - pg>1: appends to the existing list (Load More)
-   * - profileActive: when true and allowedFamilies is non-empty, sends
-   *   ?eqFamilies= to the API so every page has good density for the profile.
-   *   The explicit ?eqFamily= pill overrides the multi-family filter when set.
+   * - profileActive: sends the gym's equipment list; equipment pills intersect
+   *   this constraint instead of overriding it.
    */
   const searchYmove = useCallback(async (
     query: string,
@@ -274,13 +274,8 @@ export default function ExercisePicker({
     try {
       const params = new URLSearchParams({ q: query, limit: String(YMOVE_PAGE_SIZE), page: String(pg) })
       if (mov !== 'all') params.set('movement', mov)
-      if (eq) {
-        // Explicit pill selection — single-family filter takes precedence
-        params.set('eqFamily', eq)
-      } else if (profileActive && allowedFamilies.size > 0) {
-        // Multi-family profile filter — server-side for consistent page density
-        params.set('eqFamilies', [...allowedFamilies].join(','))
-      }
+      if (eq) params.set('eqFamily', eq)
+      if (profileActive && activeEquipmentStrings) params.set('gymEquipment', activeEquipmentStrings.join(','))
 
       if (isFirstPage) {
         // On first page: fetch catalog + custom exercises in parallel
@@ -295,7 +290,7 @@ export default function ExercisePicker({
 
         const ymoveItems = ymoveData.items ?? []
         const customItems = (customData.exercises ?? []).filter(
-          e => e.isCustom && (!eq || normalizeExdbEquipment(e.equipment.toLowerCase()) === eq),
+          e => e.isCustom && (!eq || normalizeExdbEquipment(e.equipment.toLowerCase()) === eq) && (!profileActive || gymAllowsEquipment(e.equipment, activeEquipmentStrings ?? null)),
         )
 
         setTotalPages(ymoveData.pages ?? 1)
@@ -318,7 +313,7 @@ export default function ExercisePicker({
         setLoadingMore(false)
       }
     }
-  }, [allowedFamilies])
+  }, [activeEquipmentStrings])
 
   const searchExdb = useCallback(async (query: string, bp: string, eq: string | null) => {
     searchRef.current?.abort()

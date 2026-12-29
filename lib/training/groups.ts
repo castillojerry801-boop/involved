@@ -37,3 +37,29 @@ export function nextInGroup<T extends SessionRow>(items:T[], current:T) {
   const next = open[0]
   return { next, rest: !!next && !members.some(row=>row.sets.some(s=>s.setNumber===next.round && s.completed)) }
 }
+
+// Manual plans can add a partner immediately after an existing exercise or
+// the last member of its group. Keep all other exercises in their original order.
+export function addGroupedExercise<T extends Member>(items: T[], index: number, exercise: T, newId: string): T[] {
+  if (index < 0 || index >= items.length) return [...items, exercise]
+  const existing = groupId(items[index])
+  let end = index
+  if (existing) while (end + 1 < items.length && groupId(items[end + 1]) === existing) end++
+  const next = [...items.slice(0, end + 1), exercise, ...items.slice(end + 1)]
+  return toggleLink(next, end + 1, newId)
+}
+
+// A group is ordered inside one workout/template only. Reject malformed IDs,
+// singletons, non-contiguous groups, and ambiguous ordering at the write boundary.
+export function validWorkoutGroups(items: ReadonlyArray<{ sequencingGroup?: unknown; order?: number; sortOrder?: number }>): boolean {
+  if (!Array.isArray(items) || items.some(row => !row || typeof row !== 'object')) return false
+  if (!items.some(row => row.sequencingGroup != null)) return true
+  const ordered = items.map((row, index) => ({ id: row.sequencingGroup, order: row.order ?? row.sortOrder ?? index }))
+  if (ordered.some(row => !Number.isSafeInteger(row.order) || row.order < 0 ||
+    (row.id != null && (typeof row.id !== 'string' || !/^fit-[a-z0-9][a-z0-9-]{0,35}$/i.test(row.id))))) return false
+  if (new Set(ordered.map(row => row.order)).size !== ordered.length) return false
+  ordered.sort((a, b) => a.order - b.order)
+  const positions = new Map<unknown, number[]>()
+  ordered.forEach((row, index) => { if (row.id != null) positions.set(row.id, [...(positions.get(row.id) ?? []), index]) })
+  return [...positions.values()].every(indices => indices.length >= 2 && indices.at(-1)! - indices[0] + 1 === indices.length)
+}

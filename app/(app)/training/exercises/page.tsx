@@ -4,6 +4,7 @@ import { filterExercises, getDistinctEquipment, getDistinctTargets, getExerciseI
 import { ExerciseBrowser, type BrowserFilterState } from '@/components/training/exercise-browser'
 import { getUser } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import { ymoveEquipmentForGym } from '@/lib/training/gym-equipment'
 import {
   getUserPreferenceMap,
   getAllowedExerciseIds,
@@ -56,15 +57,25 @@ export default async function ExerciseLibraryPage({ searchParams }: PageProps) {
       ? await getUserPreferenceMap(user.id).then(m => Object.fromEntries(m)).catch(() => ({}))
       : {}
 
+    const profile = user ? await prisma.equipmentProfile.findFirst({
+      where: { userId: user.id, ...(profileId ? { id: profileId } : { isActive: true }) },
+      include: { items: { select: { equipment: true } } },
+      orderBy: { updatedAt: 'desc' },
+    }) : null
+    const profileEquipment = profile ? profile.items.map(item => item.equipment) : null
+    const where = {
+      NOT: { curationStatus: 'duplicate' },
+      ...(profileEquipment !== null ? { equipment: { in: ymoveEquipmentForGym(profileEquipment), mode: 'insensitive' as const } } : {}),
+    }
     const [rows, ymoveTotal] = await Promise.all([
       prisma.ymoveExerciseCatalog.findMany({
-        where: { NOT: { curationStatus: 'duplicate' } },
+        where,
         select: { ymoveId: true, name: true, equipment: true, primaryMuscleGroup: true },
         orderBy: { name: 'asc' },
         take: 20,
       }).catch(() => []),
       prisma.ymoveExerciseCatalog.count({
-        where: { NOT: { curationStatus: 'duplicate' } },
+        where,
       }).catch(() => 0),
     ])
 
@@ -82,15 +93,15 @@ export default async function ExerciseLibraryPage({ searchParams }: PageProps) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-6 md:px-8 md:py-8">
         <PageHeader
-          title="Exercise Library"
-          subtitle={`${ymoveTotal.toLocaleString()} exercises with technique videos`}
+          title={profile ? `Exercises at ${profile.name}` : "Exercise Library"}
+          subtitle={profile ? `${ymoveTotal.toLocaleString()} exercises for your equipment` : `${ymoveTotal.toLocaleString()} exercises with technique videos`}
         />
         <ExerciseBrowser
           initialExercises={ymoveInitial}
           equipmentOptions={[]}
           targetOptions={[]}
           initialPreferences={preferences as Record<string, import('@/components/training/exercise-browser').PreferenceState>}
-          activeEquipmentProfile={null}
+          activeEquipmentProfile={profile && profileEquipment ? { name: profile.name, equipment: profileEquipment } : null}
           onSearch={search}
           showFavoriteToggle
           ymoveMode

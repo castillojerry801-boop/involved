@@ -171,10 +171,13 @@ export function ExerciseBrowser({
   const [browseCanonical, setBrowseCanonical] = useState<CanonicalExercise | null>(null)
 
   // YMove-specific state
+  const [ymoveGymFilter, setYmoveGymFilter] = useState(!!activeEquipmentProfile)
+  const ymoveRequestRef = useRef<AbortController | null>(null)
   const [ymoveMovement, setYmoveMovement] = useState<string | null>(null)
   const [ymoveEqFamily, setYmoveEqFamily] = useState<string | null>(null)
   const [ymovePage, setYmovePage] = useState(1)
   const [ymoveTotalPages, setYmoveTotalPages] = useState(0)
+  const [ymoveError, setYmoveError] = useState(false)
   const [ymoveSearching, setYmoveSearching] = useState(false)
   const [ymoveLoadingMore, setYmoveLoadingMore] = useState(false)
   const ymoveDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -203,16 +206,22 @@ export function ExerciseBrowser({
     page: number,
     append = false,
   ) => {
-    if (!append) setYmoveSearching(true)
+    ymoveRequestRef.current?.abort()
+    const request = new AbortController()
+    ymoveRequestRef.current = request
+    setYmoveError(false)
+    if (!append) { setYmoveSearching(true); setExercises([]) }
     else setYmoveLoadingMore(true)
     try {
       const params = new URLSearchParams({ limit: '20', page: String(page) })
       if (q.trim()) params.set('q', q.trim())
       if (movement) params.set('movement', movement)
       if (eqFamily) params.set('eqFamily', eqFamily)
-      const r = await fetch(`/api/training/exercises/ymove?${params}`)
-      if (!r.ok) return
+      if (ymoveGymFilter && activeEquipmentProfile) params.set('gymEquipment', activeEquipmentProfile.equipment.join(','))
+      const r = await fetch(`/api/training/exercises/ymove?${params}`, { signal: request.signal })
+      if (!r.ok) throw new Error('Search failed')
       const data = await r.json() as { items: Exercise[]; total: number; pages: number }
+      if (request.signal.aborted) return
       setYmoveTotalPages(data.pages ?? 0)
       setYmovePage(page)
       setExercises(prev => {
@@ -221,19 +230,19 @@ export function ExerciseBrowser({
         return [...prev, ...data.items.filter(e => !seen.has(e.id))]
       })
     } catch {
-      // leave existing state on network error
+      if (!request.signal.aborted) setYmoveError(true)
     } finally {
-      setYmoveSearching(false)
-      setYmoveLoadingMore(false)
+      if (!request.signal.aborted) { setYmoveSearching(false); setYmoveLoadingMore(false) }
     }
-  }, [])
+  }, [ymoveGymFilter, activeEquipmentProfile])
 
   // Initial YMove load: fetch page 1 to populate pagination state
   useEffect(() => {
     if (ymoveMode) {
-      searchYmove('', null, null, 1)
+      searchYmove(filters.q, ymoveMovement, ymoveEqFamily, 1)
     }
   }, [ymoveMode, searchYmove])
+  useEffect(() => () => { ymoveRequestRef.current?.abort(); if (ymoveDebounceRef.current) clearTimeout(ymoveDebounceRef.current) }, [])
 
   const setQ = (q: string) => {
     if (ymoveMode) {
@@ -289,6 +298,13 @@ export function ExerciseBrowser({
 
   return (
     <div>
+      {ymoveError && <p role="alert" className="text-xs text-red-500">Could not load exercises. Try searching again.</p>}
+      {ymoveMode && activeEquipmentProfile && (
+        <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-500/30 bg-emerald-500/5 px-3 py-2">
+          <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">{ymoveGymFilter ? activeEquipmentProfile.name : 'All equipment'}</p>
+          <button type="button" onClick={() => { if (ymoveDebounceRef.current) clearTimeout(ymoveDebounceRef.current); setYmoveGymFilter(value => !value) }} className="text-xs font-medium text-emerald-600 dark:text-emerald-400 underline">{ymoveGymFilter ? 'Browse all' : 'My Gym only'}</button>
+        </div>
+      )}
       {/* Active equipment profile banner — ExDB mode only */}
       {!ymoveMode && activeEquipmentProfile && (
         <div className="mb-3 flex items-center gap-2 rounded-xl bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-900/40 px-3 py-2">

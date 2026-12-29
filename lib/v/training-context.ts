@@ -421,7 +421,7 @@ export async function buildVTrainingContext(userId: string): Promise<VTrainingCo
       weeklyWorkoutTarget: weeklyTarget?.targetValue ?? null,
     },
     equipment: activeEquipment
-      ? { profileName: activeEquipment.name, items: activeEquipment.items.map(i => i.equipment) }
+      ? { profileName: activeEquipment.name, items: [...new Set(['body weight', ...activeEquipment.items.map(i => i.equipment)])] }
       : null,
     preferences: {
       favorites:     favs.slice(0, 20),

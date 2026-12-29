@@ -745,6 +745,7 @@ model TemplateExercise {
   trackingType TrackingType    @default(strength) @map("tracking_type")
   notes        String?         @db.VarChar(500)
   restSeconds  Int?            @map("rest_seconds")
+  sequencingGroup String?   @map("sequencing_group") @db.VarChar(40)
   createdAt    DateTime        @default(now()) @map("created_at")
 
   template WorkoutTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
@@ -820,6 +821,7 @@ model WorkoutExercise {
   targetSets   Int?         @map("target_sets")
   trackingType TrackingType @default(strength) @map("tracking_type")
   restSeconds  Int?         @map("rest_seconds")
+  sequencingGroup String?   @map("sequencing_group") @db.VarChar(40)
   createdAt    DateTime     @default(now()) @map("created_at")
 
   workout Workout      @relation(fields: [workoutId], references: [id], onDelete: Cascade)
