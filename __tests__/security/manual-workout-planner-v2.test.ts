@@ -235,4 +235,87 @@ describe('API validation hardening', () => {
     const res = await POST(request({ title: 'T', exercises: [ex] }))
     expect(res.status).toBe(201)
   })
+
+  it('rejects missing setNumber', async () => {
+    const ex = { ...baseExercise, sets: [{ setType: 'working', targetRepsMin: 8, targetRepsMax: 12 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('setNumber')
+  })
+
+  it('rejects non-integer targetRepsMin (float)', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, targetRepsMin: 8.5, targetRepsMax: 12 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('targetRepsMin')
+  })
+
+  it('rejects non-integer exercise-level restSeconds (float)', async () => {
+    const ex = { ...baseExercise, restSeconds: 90.5 }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('restSeconds')
+  })
+
+  it('rejects non-integer set-level restSeconds (float)', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, restSeconds: 60.3 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('restSeconds')
+  })
+
+  it('rejects negative targetDurationSeconds', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, targetDurationSeconds: -30 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('targetDurationSeconds')
+  })
+
+  it('rejects non-integer targetDurationSeconds (float)', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, targetDurationSeconds: 30.5 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('targetDurationSeconds')
+  })
+
+  it('rejects sets as a non-array (string)', async () => {
+    const ex = { ...baseExercise, sets: 'not-an-array' }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('sets')
+  })
+
+  it('rejects payloads exceeding max exercises', async () => {
+    const many = Array.from({ length: 51 }, (_, i) => ({ ...baseExercise, exerciseId: '0025', order: i, sets: [{ setNumber: 1 }] }))
+    const res = await POST(request({ title: 'T', exercises: many }))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('50')
+  })
+
+  it('rejects payloads exceeding max sets per exercise', async () => {
+    const manySets = Array.from({ length: 51 }, (_, i) => ({ setNumber: i + 1, setType: 'working' }))
+    const ex = { ...baseExercise, sets: manySets }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(400)
+    expect(f.create).not.toHaveBeenCalled()
+    const data = await res.json() as { error: string }
+    expect(data.error).toContain('50')
+  })
+
+  it('allows valid targetDurationSeconds', async () => {
+    const ex = { ...baseExercise, sets: [{ setNumber: 1, targetDurationSeconds: 30 }] }
+    const res = await POST(request({ title: 'T', exercises: [ex] }))
+    expect(res.status).toBe(201)
+  })
 })

@@ -125,47 +125,66 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: 'One or more custom exercise IDs not found or not owned by user' }, { status: 403 })
   }
 
+  // Payload limits
+  const MAX_EXERCISES = 50
+  const MAX_SETS_PER_EXERCISE = 50
+  if ((body.exercises ?? []).length > MAX_EXERCISES) {
+    return Response.json({ error: `Workout cannot have more than ${MAX_EXERCISES} exercises` }, { status: 400 })
+  }
+
   // Validate enum values and numeric constraints
   for (const ex of body.exercises ?? []) {
     if (ex.trackingType && !VALID_TRACKING_TYPES.has(ex.trackingType)) {
       return Response.json({ error: `Invalid tracking type: ${ex.trackingType}` }, { status: 400 })
     }
     if (ex.restSeconds !== undefined && ex.restSeconds !== null &&
-        (typeof ex.restSeconds !== 'number' || ex.restSeconds < 0)) {
-      return Response.json({ error: 'restSeconds must be a non-negative number' }, { status: 400 })
+        (typeof ex.restSeconds !== 'number' || !Number.isFinite(ex.restSeconds) || !Number.isInteger(ex.restSeconds) || ex.restSeconds < 0)) {
+      return Response.json({ error: 'restSeconds must be a non-negative integer' }, { status: 400 })
+    }
+    if (ex.sets !== undefined && !Array.isArray(ex.sets)) {
+      return Response.json({ error: 'sets must be an array' }, { status: 400 })
+    }
+    if ((ex.sets?.length ?? 0) > MAX_SETS_PER_EXERCISE) {
+      return Response.json({ error: `An exercise cannot have more than ${MAX_SETS_PER_EXERCISE} sets` }, { status: 400 })
     }
     const seenSetNumbers = new Set<number>()
     for (const s of ex.sets ?? []) {
       if (s.setType && !VALID_SET_TYPES.has(s.setType)) {
         return Response.json({ error: `Invalid set type: ${s.setType}` }, { status: 400 })
       }
-      if (s.setNumber !== undefined) {
-        if (typeof s.setNumber !== 'number' || !Number.isInteger(s.setNumber) || s.setNumber < 1) {
-          return Response.json({ error: 'setNumber must be a positive integer' }, { status: 400 })
-        }
-        if (seenSetNumbers.has(s.setNumber)) {
-          return Response.json({ error: `Duplicate setNumber ${s.setNumber} in exercise` }, { status: 400 })
-        }
-        seenSetNumbers.add(s.setNumber)
+      if (typeof s.setNumber !== 'number' || !Number.isFinite(s.setNumber) || !Number.isInteger(s.setNumber) || s.setNumber < 1) {
+        return Response.json({ error: 'setNumber must be a positive integer' }, { status: 400 })
       }
+      if (seenSetNumbers.has(s.setNumber)) {
+        return Response.json({ error: `Duplicate setNumber ${s.setNumber} in exercise` }, { status: 400 })
+      }
+      seenSetNumbers.add(s.setNumber)
       if (s.targetWeightKg !== undefined && s.targetWeightKg !== null &&
-          (typeof s.targetWeightKg !== 'number' || s.targetWeightKg < 0)) {
-        return Response.json({ error: 'targetWeightKg must be non-negative' }, { status: 400 })
+          (typeof s.targetWeightKg !== 'number' || !Number.isFinite(s.targetWeightKg) || s.targetWeightKg < 0)) {
+        return Response.json({ error: 'targetWeightKg must be a non-negative finite number' }, { status: 400 })
+      }
+      if (s.targetReps !== undefined && s.targetReps !== null &&
+          (typeof s.targetReps !== 'number' || !Number.isFinite(s.targetReps) || !Number.isInteger(s.targetReps) || s.targetReps < 0)) {
+        return Response.json({ error: 'targetReps must be a non-negative integer' }, { status: 400 })
       }
       if (s.targetRepsMin !== undefined && s.targetRepsMin !== null &&
-          (typeof s.targetRepsMin !== 'number' || s.targetRepsMin < 0)) {
-        return Response.json({ error: 'targetRepsMin must be non-negative' }, { status: 400 })
+          (typeof s.targetRepsMin !== 'number' || !Number.isFinite(s.targetRepsMin) || !Number.isInteger(s.targetRepsMin) || s.targetRepsMin < 0)) {
+        return Response.json({ error: 'targetRepsMin must be a non-negative integer' }, { status: 400 })
       }
       if (s.targetRepsMax !== undefined && s.targetRepsMax !== null &&
-          (typeof s.targetRepsMax !== 'number' || s.targetRepsMax < 0)) {
-        return Response.json({ error: 'targetRepsMax must be non-negative' }, { status: 400 })
+          (typeof s.targetRepsMax !== 'number' || !Number.isFinite(s.targetRepsMax) || !Number.isInteger(s.targetRepsMax) || s.targetRepsMax < 0)) {
+        return Response.json({ error: 'targetRepsMax must be a non-negative integer' }, { status: 400 })
       }
       if (s.targetRepsMin != null && s.targetRepsMax != null && s.targetRepsMin > s.targetRepsMax) {
         return Response.json({ error: 'targetRepsMin cannot exceed targetRepsMax' }, { status: 400 })
       }
+      if (s.targetDurationSeconds !== undefined && s.targetDurationSeconds !== null &&
+          (typeof s.targetDurationSeconds !== 'number' || !Number.isFinite(s.targetDurationSeconds) || !Number.isInteger(s.targetDurationSeconds) || s.targetDurationSeconds < 0)) {
+        return Response.json({ error: 'targetDurationSeconds must be a non-negative integer' }, { status: 400 })
+      }
       if (s.restSeconds !== undefined && s.restSeconds !== null &&
-          (typeof s.restSeconds !== 'number' || s.restSeconds < 0)) {
-        return Response.json({ error: 'restSeconds must be a non-negative number' }, { status: 400 })
+          (typeof s.restSeconds !== 'number' || !Number.isFinite(s.restSeconds) || !Number.isInteger(s.restSeconds) || s.restSeconds < 0)) {
+        return Response.json({ error: 'restSeconds must be a non-negative integer' }, { status: 400 })
       }
     }
   }

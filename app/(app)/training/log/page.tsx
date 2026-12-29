@@ -166,11 +166,21 @@ function LogWorkoutForm() {
       })
     })
 
-  // Per-set editing
+  // Per-set editing — restSeconds syncs across all group members at the same set index
   const updateSetField = (exerciseId: string, setIndex: number, field: keyof WorkoutSetDraft, value: unknown) =>
-    setSelected(prev => prev.map(e => e.exerciseId !== exerciseId ? e : {
-      ...e, sets: e.sets.map((s, i) => i === setIndex ? { ...s, [field]: value } : s),
-    }))
+    setSelected(prev => {
+      if (field !== 'restSeconds') {
+        return prev.map(e => e.exerciseId !== exerciseId ? e : {
+          ...e, sets: e.sets.map((s, i) => i === setIndex ? { ...s, [field]: value } : s),
+        })
+      }
+      const target = prev.find(e => e.exerciseId === exerciseId)
+      const gid = groupId(target)
+      return prev.map(e => {
+        if (e.exerciseId !== exerciseId && (!gid || groupId(e) !== gid)) return e
+        return { ...e, sets: e.sets.map((s, i) => i === setIndex ? { ...s, restSeconds: value as number | null } : s) }
+      })
+    })
 
   const addSet = (exerciseId: string) =>
     setSelected(prev => prev.map(e => {

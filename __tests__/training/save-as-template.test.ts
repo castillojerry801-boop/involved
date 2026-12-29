@@ -123,6 +123,18 @@ describe('save-as-template — prescription preservation', () => {
     expect(f.create).not.toHaveBeenCalled()
   })
 
+  it('preserves legacy targetReps as targetRepsMin/Max when min/max are null', async () => {
+    f.findFirst.mockResolvedValue(makeWorkout([
+      { setNumber: 1, setType: 'working', targetReps: 10, targetRepsMin: null, targetRepsMax: null, targetWeightKg: 80, targetDurationSeconds: null, targetDistanceM: null, restSeconds: 90, actualReps: 12, actualWeightKg: 80, actualDurationSeconds: null, actualDistanceM: null, completedAt: new Date() },
+    ]))
+
+    await POST(request('w1'), params('w1'))
+
+    const set = f.create.mock.calls[0][0].data.exercises.create[0].sets.create[0]
+    expect(set.targetRepsMin).toBe(10)
+    expect(set.targetRepsMax).toBe(10)
+  })
+
   it('requires authentication', async () => {
     f.auth.mockResolvedValueOnce({ data: { user: null } })
     const res = await POST(request('w1'), params('w1'))
