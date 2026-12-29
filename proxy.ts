@@ -4,6 +4,18 @@ import { createServerClient } from '@supabase/ssr'
 const PROTECTED_PATHS = ['/today', '/nutrition', '/training', '/progress', '/coach', '/profile']
 const AUTH_PATHS = ['/login', '/signup']
 
+// A refreshed session (or an invalid session's cookie deletion) must survive
+// every response, including redirects. Only copy auth response headers, never
+// Next's internal request-override headers onto a redirect.
+function copyAuthState(from: NextResponse, to: NextResponse) {
+  from.cookies.getAll().forEach(cookie => to.cookies.set(cookie))
+  for (const name of ['Cache-Control', 'Expires', 'Pragma']) {
+    const value = from.headers.get(name)
+    if (value !== null) to.headers.set(name, value)
+  }
+  return to
+}
+
 export async function proxy(request: NextRequest) {
   const url = request.nextUrl.clone()
   const pathname = url.pathname
@@ -23,12 +35,15 @@ export async function proxy(request: NextRequest) {
         getAll() {
           return request.cookies.getAll()
         },
-        setAll(cookiesToSet) {
+        setAll(cookiesToSet, headers) {
           cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value))
-          supabaseResponse = NextResponse.next({ request })
+          // Rebuild the request override with the new cookies, retaining any
+          // cookies and cache headers from earlier writes in this request.
+          supabaseResponse = copyAuthState(supabaseResponse, NextResponse.next({ request }))
           cookiesToSet.forEach(({ name, value, options }) =>
             supabaseResponse.cookies.set(name, value, options)
           )
+          Object.entries(headers).forEach(([name, value]) => supabaseResponse.headers.set(name, value))
         },
       },
     }
@@ -42,12 +57,12 @@ export async function proxy(request: NextRequest) {
 
   if (isProtected && !user) {
     url.pathname = '/login'
-    return NextResponse.redirect(url)
+    return copyAuthState(supabaseResponse, NextResponse.redirect(url))
   }
 
   if ((isAuthPage || pathname === '/') && user) {
     url.pathname = '/today'
-    return NextResponse.redirect(url)
+    return copyAuthState(supabaseResponse, NextResponse.redirect(url))
   }
 
   // Forward timezone to server components as x-tz header.
