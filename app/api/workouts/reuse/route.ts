@@ -68,9 +68,9 @@ async function loadDraft(source: z.infer<typeof sources>, userId: string): Promi
           sets: logged.length ? logged.map((set, index) => ({
             ...set,
             setNumber: index + 1,
-            targetReps: set.actualReps ?? set.targetReps,
-            targetRepsMin: set.actualReps ?? set.targetRepsMin,
-            targetRepsMax: set.actualReps ?? set.targetRepsMax,
+            targetReps: set.targetRepsMin != null && set.targetRepsMax != null && set.targetRepsMin !== set.targetRepsMax ? null : set.actualReps ?? set.targetReps,
+            targetRepsMin: set.targetRepsMin ?? set.targetRepsMax ?? set.actualReps,
+            targetRepsMax: set.targetRepsMax ?? set.targetRepsMin ?? set.actualReps,
             targetWeightKg: set.actualWeightKg ?? set.targetWeightKg,
             targetDurationSeconds: set.actualDurationSeconds ?? set.targetDurationSeconds,
             targetDistanceM: set.actualDistanceM ?? set.targetDistanceM,

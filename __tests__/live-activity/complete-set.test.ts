@@ -273,3 +273,30 @@ describe('POST /api/live-activity/complete-set — atomic update', () => {
     expect(mockUpdateMany).not.toHaveBeenCalled()
   })
 })
+
+describe('individual and grouped rest from persisted workout prescriptions', () => {
+  it('uses a persisted zero despite a stale nonzero widget timer', async () => {
+    mockSet.mockResolvedValue({id:'set1',setNumber:1,completed:false,completedAt:null} as never)
+    mockUpdateMany.mockResolvedValue({count:1} as never)
+    mockExercises.mockResolvedValue([{...stubExercises[0],sets:stubExercises[0].sets.map(s=>s.id==='set1'?{...s,restSeconds:0}:s)}] as never)
+    const res = await POST(req({restSeconds:90}))
+    expect(res.status).toBe(200)
+    const state = (await res.json()).activityState
+    expect(state.isResting).toBe(false)
+    expect(state.restEndsAt).toBeUndefined()
+    expect(state.currentSetId).toBe('set2')
+  })
+  it('returns the superset partner without starting rest', async () => {
+    mockSet.mockResolvedValue({id:'set1',setNumber:1,completed:false,completedAt:null} as never)
+    mockUpdateMany.mockResolvedValue({count:1} as never)
+    mockExercises.mockResolvedValue([
+      {...stubExercises[0], sequencingGroup:'fit-123'},
+      {...stubExercises[0],id:'we2',sequencingGroup:'fit-123',sets:stubExercises[0].sets.map(s=>({...s,id:'partner-'+s.id,completed:false}))},
+    ] as never)
+    const res = await POST(req({restSeconds:90}))
+    expect(res.status).toBe(200)
+    const state = (await res.json()).activityState
+    expect(state.isResting).toBe(false)
+    expect(state.currentSetId).toBe('partner-set1')
+  })
+})

@@ -12,6 +12,13 @@ describe('workout rest countdown', () => {
     expect(remainingRestSeconds(timer, 180_000)).toBe(0)
   })
 
+  it('expires immediately when rest is zero seconds', () => {
+    const timer = startRestCountdown(0, 1_000)
+    expect(remainingRestSeconds(timer, 1_000)).toBe(0)
+    expect(remainingRestSeconds(timer, 1_001)).toBe(0)
+    expect(remainingRestSeconds(timer, 999_999)).toBe(0)
+  })
+
   it('restores the same deadline for the same workout and clears it on dismissal', () => {
     const values = new Map<string, string>()
     vi.stubGlobal('localStorage', {

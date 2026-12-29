@@ -11,6 +11,7 @@ export interface LASet {
   targetRepsMax: number | null
   targetWeightKg: number | null
   targetDurationSeconds: number | null
+  restSeconds?: number | null
   completed: boolean
 }
 
@@ -103,7 +104,7 @@ export function findCurrentSet(exercises: LAExercise[]): SetInfo | null {
       exerciseId:   ex.id,
       set:          nextSet,
       totalSets:    ex.sets.length,
-      restSeconds:  ex.restSeconds ?? 90,
+      restSeconds:  nextSet.restSeconds ?? ex.restSeconds ?? 90,
     }
   }
   return null
@@ -140,7 +141,7 @@ export function findNextSet(
       exerciseId:   ex.id,
       set:          nextInSame,
       totalSets:    ex.sets.length,
-      restSeconds:  ex.restSeconds ?? 90,
+      restSeconds:  nextInSame.restSeconds ?? ex.restSeconds ?? 90,
     }
   }
 
@@ -155,7 +156,7 @@ export function findNextSet(
       exerciseId:   next.id,
       set:          firstSet,
       totalSets:    next.sets.length,
-      restSeconds:  next.restSeconds ?? 90,
+      restSeconds:  firstSet.restSeconds ?? next.restSeconds ?? 90,
     }
   }
 
@@ -246,7 +247,7 @@ export function buildRestingState(
   return {
     workoutId:   workout.id,
     workoutTitle: workout.title,
-    ...setInfoToState(workout, next, restSeconds),
+    ...setInfoToState(workout, next),
     restEndsAt,
     isResting:  true,
     isFinished: false,

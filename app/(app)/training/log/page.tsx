@@ -4,17 +4,26 @@ import { useState, useEffect, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { Search, Plus, X, Loader2, Calendar, Dumbbell, Sparkles, Link2, Unlink } from 'lucide-react'
+import { Plus, X, Loader2, Calendar, Dumbbell, Sparkles, Link2, Unlink, ChevronDown, ChevronUp } from 'lucide-react'
 import { ExerciseMedia } from '@/components/training/ExerciseMedia'
-import { addGroupedExercise, cleanGroups, groupId, groupLabel, toggleLink } from '@/lib/training/groups'
+import { addGroupedExercise, cleanGroups, groupId, groupLabel, toggleLink, syncGroupedRest } from '@/lib/training/groups'
 import { GenerateWorkoutModal } from '@/components/v/GenerateWorkoutModal'
+import ExercisePicker from '@/components/training/ExercisePicker'
+import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
+import { replacementTrackingType } from '@/lib/training/exercise-alternatives'
+import type { ExerciseMeta } from '@/lib/exercises'
 
-interface Exercise {
-  id: string
-  name: string
-  bodyPart: string
-  equipment: string
-  target: string
+type TrackingType = 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals'
+type SetType = 'warmup' | 'working' | 'drop' | 'amrap' | 'failure'
+
+interface WorkoutSetDraft {
+  setNumber: number
+  setType: SetType
+  targetRepsMin: number | null
+  targetRepsMax: number | null
+  targetWeightKg: number | null
+  targetDurationSeconds: number | null
+  restSeconds: number | null
 }
 
 interface SelectedExercise {
@@ -22,10 +31,44 @@ interface SelectedExercise {
   name: string
   equipment: string
   bodyPart: string
+  trackingType: TrackingType
   sequencingGroup?: string | null
-  targetSets: number
-  targetReps: number | null
+  sequencingMode?: string | null
+  restSeconds: number | null
+  sets: WorkoutSetDraft[]
+  expandSets: boolean
 }
+
+function inferTrackingType(ex: ExerciseMeta): TrackingType {
+  if (ex.trackingType) return ex.trackingType as TrackingType
+  return replacementTrackingType(ex)
+}
+
+const DEFAULT_REST = 90
+
+function makeDefaultSets(count: number, trackingType: TrackingType): WorkoutSetDraft[] {
+  const noReps = ['cardio', 'carry', 'isometric', 'intervals'].includes(trackingType)
+  return Array.from({ length: count }, (_, i) => ({
+    setNumber: i + 1,
+    setType: 'working' as SetType,
+    targetRepsMin: noReps ? null : 8,
+    targetRepsMax: noReps ? null : 12,
+    targetWeightKg: null,
+    targetDurationSeconds: null,
+    restSeconds: DEFAULT_REST,
+  }))
+}
+
+const SET_TYPE_SHORT: Record<SetType, string> = {
+  warmup: 'W-up',
+  working: 'Work',
+  drop: 'Drop',
+  amrap: 'AMRP',
+  failure: 'Fail',
+}
+
+const inputCls = 'rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-1 py-1 text-center text-xs text-zinc-900 dark:text-white focus:outline-none'
+const setInputCls = 'w-full rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-1 py-1 text-[10px] text-center text-zinc-900 dark:text-white focus:outline-none'
 
 function LogWorkoutForm() {
   const router = useRouter()
@@ -34,73 +77,124 @@ function LogWorkoutForm() {
 
   const [title, setTitle] = useState('')
   const [scheduledDate, setScheduledDate] = useState(() => {
-    const d = new Date()
-    return d.toISOString().slice(0, 10)
+    const now = new Date()
+    return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
   })
   const [selected, setSelected] = useState<SelectedExercise[]>([])
   const [pairWith, setPairWith] = useState<string | null>(null)
-  const [saveError, setSaveError] = useState('')
-  const [query, setQuery] = useState('')
-  const [results, setResults] = useState<Exercise[]>([])
-  const [searching, setSearching] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [showSearch, setShowSearch] = useState(false)
+  const [showPicker, setShowPicker] = useState(false)
   const [showGenerateModal, setShowGenerateModal] = useState(false)
+  const [activeEquipmentStrings, setActiveEquipmentStrings] = useState<string[]>([])
+  const [saveError, setSaveError] = useState('')
+  const [saving, setSaving] = useState(false)
+  const { unit, toDisplay, fromInput } = useWeightUnit()
 
-  // Load exercises from static library
   useEffect(() => {
-    if (!showSearch) return
-    const request = new AbortController()
-    const t = setTimeout(async () => {
-      setSearching(true)
-      try {
-        const params = new URLSearchParams({ q: query, limit: '20' })
-        const res = await fetch(`/api/training/exercises?${params}`, { signal: request.signal })
-        if (res.ok) {
-          const data = await res.json() as { exercises: Exercise[] }
-          if (!request.signal.aborted) setResults(data.exercises ?? [])
-        }
-      } catch { /* ignore */ } finally {
-        if (!request.signal.aborted) setSearching(false)
-      }
-    }, 200)
-    return () => { clearTimeout(t); request.abort() }
-  }, [query, showSearch])
+    fetch('/api/equipment-profiles')
+      .then(r => r.ok ? r.json() as Promise<{ profiles: { isActive: boolean; items: { equipment: string }[] }[] }> : null)
+      .then(d => {
+        const active = (d?.profiles ?? []).find(p => p.isActive)
+        if (active) setActiveEquipmentStrings(active.items.map(i => i.equipment))
+      })
+      .catch(() => null)
+  }, [])
 
-  const addExercise = (ex: Exercise) => {
+  const closePicker = () => { setShowPicker(false); setPairWith(null) }
+
+  const addExercise = (ex: ExerciseMeta) => {
+    closePicker()
     if (selected.some(s => s.exerciseId === ex.id)) return
+    const trackingType = inferTrackingType(ex)
     const item: SelectedExercise = {
       exerciseId: ex.id,
       name: ex.name,
       equipment: ex.equipment,
       bodyPart: ex.bodyPart,
-      targetSets: 3,
-      targetReps: ex.equipment.toLowerCase().includes('body weight') ? null : 10,
+      trackingType,
+      restSeconds: DEFAULT_REST,
+      sets: makeDefaultSets(3, trackingType),
+      expandSets: false,
     }
     const newId = 'fit-' + crypto.randomUUID()
     setSelected(prev => {
       if (prev.some(row => row.exerciseId === ex.id)) return prev
       const index = prev.findIndex(row => row.exerciseId === pairWith)
-      return pairWith && index >= 0 ? addGroupedExercise(prev, index, item, newId) : [...prev, item]
+      return pairWith && index >= 0 ? syncGroupedRest(addGroupedExercise(prev, index, item, newId)) : [...prev, item]
     })
-    setPairWith(null)
-    setSearching(false)
-    setShowSearch(false)
-    setQuery('')
   }
 
-  const removeExercise = (id: string) => setSelected(prev => cleanGroups(prev.filter(e => e.exerciseId !== id)))
-  const updateSets = (id: string, val: number) => setSelected(prev => prev.map(e => e.exerciseId === id ? { ...e, targetSets: val } : e))
-  const updateReps = (id: string, val: number | null) => setSelected(prev => prev.map(e => e.exerciseId === id ? { ...e, targetReps: val } : e))
+  const removeExercise = (id: string) =>
+    setSelected(prev => cleanGroups(prev.filter(e => e.exerciseId !== id)))
 
-  const openSearch = (anchor: string | null = null) => {
-    setPairWith(anchor)
-    setSearching(false)
-    setQuery('')
-    if (!showSearch || query) setResults([])
-    setShowSearch(true)
+  const toggleExpand = (id: string) =>
+    setSelected(prev => prev.map(e => e.exerciseId === id ? { ...e, expandSets: !e.expandSets } : e))
+
+  // Quick controls — sync rest to all group members
+  const updateSetsCount = (id: string, count: number) => {
+    if (count < 1 || count > 20) return
+    setSelected(prev => prev.map(e => {
+      if (e.exerciseId !== id) return e
+      if (count === e.sets.length) return e
+      if (count < e.sets.length)
+        return { ...e, sets: e.sets.slice(0, count).map((s, i) => ({ ...s, setNumber: i + 1 })) }
+      const last = e.sets[e.sets.length - 1] ?? { setType: 'working' as SetType, targetRepsMin: null, targetRepsMax: null, targetWeightKg: null, targetDurationSeconds: null, restSeconds: DEFAULT_REST }
+      return {
+        ...e,
+        sets: [...e.sets, ...Array.from({ length: count - e.sets.length }, (_, i) => ({
+          ...last,
+          setNumber: e.sets.length + i + 1,
+        }))],
+      }
+    }))
   }
-  const closeSearch = () => { setSearching(false); setShowSearch(false); setPairWith(null); setQuery('') }
+
+  const updateReps = (id: string, min: number | null, max: number | null) =>
+    setSelected(prev => prev.map(e => e.exerciseId !== id ? e : {
+      ...e, sets: e.sets.map(s => ({ ...s, targetRepsMin: min, targetRepsMax: max })),
+    }))
+
+  const updateWeight = (id: string, kg: number | null) =>
+    setSelected(prev => prev.map(e => e.exerciseId !== id ? e : {
+      ...e, sets: e.sets.map(s => s.setType !== 'warmup' ? { ...s, targetWeightKg: kg } : s),
+    }))
+
+  const updateRest = (id: string, seconds: number | null) =>
+    setSelected(prev => {
+      const target = prev.find(e => e.exerciseId === id)
+      const gid = groupId(target)
+      return prev.map(e => {
+        if (e.exerciseId !== id && (!gid || groupId(e) !== gid)) return e
+        return { ...e, restSeconds: seconds, sets: e.sets.map(s => ({ ...s, restSeconds: seconds })) }
+      })
+    })
+
+  // Per-set editing — restSeconds syncs across all group members at the same set index
+  const updateSetField = (exerciseId: string, setIndex: number, field: keyof WorkoutSetDraft, value: unknown) =>
+    setSelected(prev => {
+      if (field !== 'restSeconds') {
+        return prev.map(e => e.exerciseId !== exerciseId ? e : {
+          ...e, sets: e.sets.map((s, i) => i === setIndex ? { ...s, [field]: value } : s),
+        })
+      }
+      const target = prev.find(e => e.exerciseId === exerciseId)
+      const gid = groupId(target)
+      return prev.map(e => {
+        if (e.exerciseId !== exerciseId && (!gid || groupId(e) !== gid)) return e
+        return { ...e, sets: e.sets.map((s, i) => i === setIndex ? { ...s, restSeconds: value as number | null } : s) }
+      })
+    })
+
+  const addSet = (exerciseId: string) =>
+    setSelected(prev => prev.map(e => {
+      if (e.exerciseId !== exerciseId) return e
+      const last = e.sets[e.sets.length - 1] ?? { setType: 'working' as SetType, targetRepsMin: null, targetRepsMax: null, targetWeightKg: null, targetDurationSeconds: null, restSeconds: DEFAULT_REST }
+      return { ...e, sets: [...e.sets, { ...last, setNumber: e.sets.length + 1 }] }
+    }))
+
+  const removeSet = (exerciseId: string, setIndex: number) =>
+    setSelected(prev => prev.map(e => e.exerciseId !== exerciseId ? e : {
+      ...e, sets: e.sets.filter((_, i) => i !== setIndex).map((s, i) => ({ ...s, setNumber: i + 1 })),
+    }))
 
   const handleSave = async () => {
     const workoutTitle = title.trim() || (selected.length > 0
@@ -118,19 +212,30 @@ function LogWorkoutForm() {
           scheduledDate,
           startNow: !isPlanMode,
           source: 'manual',
-          exercises: selected.map((ex, idx) => ({
+          exercises: syncGroupedRest(selected).map((ex, idx) => ({
             exerciseId: ex.exerciseId,
             order: idx,
             sequencingGroup: groupId(ex),
-            targetSets: ex.targetSets,
-            sets: Array.from({ length: ex.targetSets }, (_, i) => ({
-              setNumber: i + 1,
-              targetReps: ex.targetReps ?? undefined,
+            trackingType: ex.trackingType,
+            restSeconds: ex.restSeconds ?? undefined,
+            targetSets: ex.sets.length,
+            sets: ex.sets.map(s => ({
+              setNumber: s.setNumber,
+              setType: s.setType,
+              targetReps: (s.targetRepsMin !== null && s.targetRepsMin === s.targetRepsMax) ? s.targetRepsMin : undefined,
+              targetRepsMin: s.targetRepsMin ?? undefined,
+              targetRepsMax: s.targetRepsMax ?? undefined,
+              targetWeightKg: s.targetWeightKg ?? undefined,
+              targetDurationSeconds: s.targetDurationSeconds ?? undefined,
+              restSeconds: s.restSeconds ?? undefined,
             })),
           })),
         }),
       })
-      if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(data.error ?? 'Could not save your workout. Try again.') }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { error?: string }
+        throw new Error(data.error ?? 'Could not save your workout. Try again.')
+      }
       const data = await res.json() as { workout: { id: string } }
       router.push(isPlanMode ? '/training' : `/training/workout/${data.workout.id}`)
     } catch (error) {
@@ -139,8 +244,22 @@ function LogWorkoutForm() {
     }
   }
 
+  const selectedIds = new Set(selected.map(e => e.exerciseId))
+
   return (
     <div className="mx-auto max-w-2xl px-4 py-6 md:px-8">
+      {showPicker && (
+        <>
+          <div className="fixed inset-0 z-40 bg-black/60 md:hidden" onClick={closePicker} />
+          <ExercisePicker
+            onSelect={addExercise}
+            onClose={closePicker}
+            selectedIds={selectedIds}
+            title={pairWith ? `Pair with ${selected.find(e => e.exerciseId === pairWith)?.name ?? 'exercise'}` : 'Add exercise'}
+            activeEquipmentStrings={activeEquipmentStrings.length > 0 ? activeEquipmentStrings : undefined}
+          />
+        </>
+      )}
 
       <PageHeader title={isPlanMode ? 'Plan a Workout' : 'Log a Workout'} backHref="/training">
         {!isPlanMode && (
@@ -154,6 +273,7 @@ function LogWorkoutForm() {
         )}
       </PageHeader>
       <GenerateWorkoutModal open={showGenerateModal} onOpenChange={setShowGenerateModal} />
+
       <Link
         href={isPlanMode ? '/training/choose-workout?mode=plan' : '/training/choose-workout'}
         className="mb-5 inline-flex rounded-xl border border-zinc-200 px-4 py-2 text-sm font-semibold dark:border-zinc-700"
@@ -183,141 +303,266 @@ function LogWorkoutForm() {
         />
       </div>
 
-      {/* Selected exercises */}
+      {/* Exercise list */}
       {selected.length > 0 && (
         <div className="mb-4 flex flex-col gap-2">
           {selected.map((ex, idx) => {
             const group = groupId(ex)
-            const members = group ? selected.filter(row => groupId(row) === group) : []
+            const groupMembers = group ? selected.filter(row => groupId(row) === group) : []
             const linked = !!group && group === groupId(selected[idx - 1])
+            const showWeight = ['strength', 'assisted', 'carry'].includes(ex.trackingType)
+            const showReps = ['strength', 'bodyweight', 'assisted'].includes(ex.trackingType)
+            const showDuration = ['cardio', 'carry', 'isometric', 'intervals'].includes(ex.trackingType)
+            const firstSet = ex.sets[0]
+
+            // Grid classes for the per-set editor
+            const gridCols = showWeight
+              ? 'grid-cols-[18px_52px_80px_60px_50px_18px]'
+              : 'grid-cols-[18px_52px_80px_50px_18px]'
+
             return (
-            <div key={ex.exerciseId} className={`rounded-xl border bg-white dark:bg-zinc-900 p-3 ${group ? 'border-emerald-500/50' : 'border-zinc-100 dark:border-zinc-800'}`}>
-              {group && <p className="mb-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">{groupLabel(members.length)} · {members.indexOf(ex) + 1}/{members.length}</p>}
-              <div className="flex items-center gap-3">
-                <div className="size-10 shrink-0 rounded-lg bg-zinc-50 dark:bg-zinc-800 overflow-hidden">
-                  <ExerciseMedia exerciseId={ex.exerciseId} exerciseName={ex.name} className="h-full w-full" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">{ex.name}</p>
-                  <p className="text-xs text-zinc-400">{ex.bodyPart} · {ex.equipment}</p>
-                </div>
-                <button disabled={saving} onClick={() => { if (pairWith === ex.exerciseId) closeSearch(); removeExercise(ex.exerciseId) }} className="size-6 flex items-center justify-center text-zinc-300 hover:text-red-400 transition-colors">
-                  <X className="size-4" />
-                </button>
-              </div>
-
-              {/* Set/rep targets */}
-              <div className="mt-2 flex items-center gap-3 pl-[52px]">
-                <label className="flex items-center gap-1.5 text-xs text-zinc-500">
-                  Sets
-                  <input
-                    type="number"
-                    min={1} max={10}
-                    value={ex.targetSets}
-                    onChange={e => updateSets(ex.exerciseId, parseInt(e.target.value) || 1)}
-                    className="w-12 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-center text-sm text-zinc-900 dark:text-white focus:outline-none"
-                  />
-                </label>
-                {!ex.equipment.toLowerCase().includes('body weight') && (
-                  <label className="flex items-center gap-1.5 text-xs text-zinc-500">
-                    Reps
-                    <input
-                      type="number"
-                      min={1} max={100}
-                      value={ex.targetReps ?? ''}
-                      placeholder="—"
-                      onChange={e => updateReps(ex.exerciseId, parseInt(e.target.value) || null)}
-                      className="w-12 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-center text-sm text-zinc-900 dark:text-white focus:outline-none"
-                    />
-                  </label>
+              <div key={ex.exerciseId} className={`rounded-xl border bg-white dark:bg-zinc-900 overflow-hidden ${group ? 'border-emerald-500/50' : 'border-zinc-100 dark:border-zinc-800'}`}>
+                {group && (
+                  <p className="px-3 pt-2.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                    {groupLabel(groupMembers.length)} · {groupMembers.indexOf(ex) + 1}/{groupMembers.length}
+                  </p>
                 )}
-              </div>
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                <button type="button" disabled={saving} onClick={() => openSearch(ex.exerciseId)}
-                  className="flex items-center gap-1.5 rounded-lg bg-emerald-500/10 px-2.5 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                  <Link2 className="size-4" /> {group ? 'Add to group' : 'Add superset partner'}
-                </button>
-                {idx > 0 && (
-                  <button type="button" disabled={saving} onClick={() => {
-                    const id = 'fit-' + crypto.randomUUID()
-                    setSelected(current => toggleLink(current, idx, id))
-                  }} className="flex items-center gap-1.5 px-1 py-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                    {linked ? <Unlink className="size-3.5" /> : <Link2 className="size-3.5" />}
-                    {linked ? 'Unlink from previous' : 'Superset with previous'}
+
+                {/* Header row */}
+                <div className="flex items-center gap-3 p-3 pb-2">
+                  <div className="size-10 shrink-0 rounded-lg bg-zinc-50 dark:bg-zinc-800 overflow-hidden">
+                    <ExerciseMedia exerciseId={ex.exerciseId} exerciseName={ex.name} className="h-full w-full" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="text-sm font-semibold text-zinc-900 dark:text-white truncate">{ex.name}</p>
+                    <p className="text-xs text-zinc-400">{ex.bodyPart} · {ex.equipment}</p>
+                  </div>
+                  <button disabled={saving} onClick={() => removeExercise(ex.exerciseId)} className="size-6 flex items-center justify-center text-zinc-300 hover:text-red-400 transition-colors">
+                    <X className="size-4" />
                   </button>
+                </div>
+
+                {/* Quick controls (collapsed) */}
+                {!ex.expandSets && (
+                  <div className="px-3 pb-2 pl-[52px] flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                    <label className="flex items-center gap-1 text-xs text-zinc-500">
+                      <input
+                        type="number" min={1} max={20}
+                        value={ex.sets.length}
+                        onChange={e => updateSetsCount(ex.exerciseId, parseInt(e.target.value) || 1)}
+                        className={`w-10 ${inputCls}`}
+                      />
+                      sets
+                    </label>
+
+                    {showReps && (
+                      <div className="flex items-center gap-1 text-xs text-zinc-500">
+                        <input
+                          type="number" min={1}
+                          value={firstSet?.targetRepsMin ?? ''}
+                          placeholder="8"
+                          onChange={e => updateReps(ex.exerciseId, e.target.value ? parseInt(e.target.value) : null, firstSet?.targetRepsMax ?? null)}
+                          className={`w-9 ${inputCls}`}
+                        />
+                        <span className="text-zinc-300">–</span>
+                        <input
+                          type="number" min={1}
+                          value={firstSet?.targetRepsMax ?? ''}
+                          placeholder="12"
+                          onChange={e => updateReps(ex.exerciseId, firstSet?.targetRepsMin ?? null, e.target.value ? parseInt(e.target.value) : null)}
+                          className={`w-9 ${inputCls}`}
+                        />
+                        <span>reps</span>
+                      </div>
+                    )}
+
+                    {showDuration && (
+                      <label className="flex items-center gap-1 text-xs text-zinc-500">
+                        <input
+                          type="number" min={0}
+                          value={firstSet?.targetDurationSeconds ?? ''}
+                          placeholder="—"
+                          onChange={e => setSelected(prev => prev.map(ex2 => ex2.exerciseId !== ex.exerciseId ? ex2 : {
+                            ...ex2, sets: ex2.sets.map(s => ({ ...s, targetDurationSeconds: e.target.value ? parseInt(e.target.value) : null }))
+                          }))}
+                          className={`w-14 ${inputCls}`}
+                        />
+                        sec
+                      </label>
+                    )}
+
+                    {showWeight && (
+                      <label className="flex items-center gap-1 text-xs text-zinc-500">
+                        <input
+                          type="number" min={0} step={0.5}
+                          value={toDisplay(ex.sets.find(s => s.setType !== 'warmup')?.targetWeightKg ?? null)}
+                          placeholder="—"
+                          onChange={e => updateWeight(ex.exerciseId, fromInput(e.target.value) ?? null)}
+                          className={`w-14 ${inputCls}`}
+                        />
+                        {unit}
+                      </label>
+                    )}
+
+                    <label className="flex items-center gap-1 text-xs text-zinc-500">
+                      <input
+                        type="number" min={0}
+                        value={ex.restSeconds ?? ''}
+                        placeholder="90"
+                        onChange={e => updateRest(ex.exerciseId, e.target.value ? parseInt(e.target.value) : null)}
+                        className={`w-12 ${inputCls}`}
+                      />
+                      {group ? 's/round' : 's rest'}
+                    </label>
+                  </div>
                 )}
+
+                {/* Per-set editor (expanded) */}
+                {ex.expandSets && (
+                  <div className="px-3 pb-2">
+                    <div className={`grid gap-1.5 mb-1 items-center ${gridCols}`}>
+                      <span className="text-[10px] text-zinc-400 text-center">#</span>
+                      <span className="text-[10px] text-zinc-400">Type</span>
+                      <span className="text-[10px] text-zinc-400 text-center">{showReps ? 'Reps' : 'Sec'}</span>
+                      {showWeight && <span className="text-[10px] text-zinc-400 text-center">{unit.toUpperCase()}</span>}
+                      <span className="text-[10px] text-zinc-400 text-center">Rest</span>
+                      <span />
+                    </div>
+                    {ex.sets.map((s, i) => (
+                      <div key={i} className={`grid gap-1.5 mb-1.5 items-center ${gridCols}`}>
+                        <span className="text-[10px] text-zinc-400 text-center">{s.setNumber}</span>
+                        <select
+                          value={s.setType}
+                          onChange={e => updateSetField(ex.exerciseId, i, 'setType', e.target.value as SetType)}
+                          className="rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-1 py-1 text-[10px] text-zinc-700 dark:text-zinc-300 focus:outline-none w-full"
+                        >
+                          {(Object.keys(SET_TYPE_SHORT) as SetType[]).map(t => (
+                            <option key={t} value={t}>{SET_TYPE_SHORT[t]}</option>
+                          ))}
+                        </select>
+
+                        {showReps ? (
+                          <div className="flex items-center gap-0.5">
+                            <input
+                              type="number" min={1}
+                              value={s.targetRepsMin ?? ''}
+                              placeholder="8"
+                              onChange={e => updateSetField(ex.exerciseId, i, 'targetRepsMin', e.target.value ? parseInt(e.target.value) : null)}
+                              className="w-[32px] rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-0.5 py-1 text-[10px] text-center text-zinc-900 dark:text-white focus:outline-none"
+                            />
+                            <span className="text-[10px] text-zinc-300">–</span>
+                            <input
+                              type="number" min={1}
+                              value={s.targetRepsMax ?? ''}
+                              placeholder="12"
+                              onChange={e => updateSetField(ex.exerciseId, i, 'targetRepsMax', e.target.value ? parseInt(e.target.value) : null)}
+                              className="w-[32px] rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-0.5 py-1 text-[10px] text-center text-zinc-900 dark:text-white focus:outline-none"
+                            />
+                          </div>
+                        ) : (
+                          <input
+                            type="number" min={0}
+                            value={s.targetDurationSeconds ?? ''}
+                            placeholder="—"
+                            onChange={e => updateSetField(ex.exerciseId, i, 'targetDurationSeconds', e.target.value ? parseInt(e.target.value) : null)}
+                            className={setInputCls}
+                          />
+                        )}
+
+                        {showWeight && (
+                          <input
+                            type="number" min={0} step={0.5}
+                            value={toDisplay(s.targetWeightKg ?? null)}
+                            placeholder="—"
+                            onChange={e => updateSetField(ex.exerciseId, i, 'targetWeightKg', fromInput(e.target.value) ?? null)}
+                            className={setInputCls}
+                          />
+                        )}
+
+                        <input
+                          type="number" min={0}
+                          value={s.restSeconds ?? ''}
+                          placeholder="s"
+                          onChange={e => updateSetField(ex.exerciseId, i, 'restSeconds', e.target.value ? parseInt(e.target.value) : null)}
+                          className={setInputCls}
+                        />
+
+                        <button
+                          onClick={() => removeSet(ex.exerciseId, i)}
+                          className="flex items-center justify-center rounded hover:bg-red-50 dark:hover:bg-red-900/20 text-zinc-300 hover:text-red-500 transition-colors"
+                        >
+                          <X className="size-3" />
+                        </button>
+                      </div>
+                    ))}
+                    <button
+                      onClick={() => addSet(ex.exerciseId)}
+                      className="mt-1 flex items-center gap-1 text-[10px] text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
+                    >
+                      <Plus className="size-3" /> Add set
+                    </button>
+                  </div>
+                )}
+
+                {/* Footer buttons */}
+                <div className="px-3 pb-3 flex flex-wrap items-center gap-2">
+                  <button
+                    disabled={saving}
+                    onClick={() => { setPairWith(ex.exerciseId); setShowPicker(true) }}
+                    className="flex items-center gap-1.5 rounded-lg bg-emerald-500/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400"
+                  >
+                    <Link2 className="size-3.5" />
+                    {group ? 'Add to group' : 'Superset partner'}
+                  </button>
+
+                  {idx > 0 && (
+                    <button
+                      disabled={saving}
+                      onClick={() => {
+                        const id = 'fit-' + crypto.randomUUID()
+                        setSelected(current => syncGroupedRest(toggleLink(current, idx, id)))
+                      }}
+                      className="flex items-center gap-1.5 px-1 py-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400"
+                    >
+                      {linked ? <Unlink className="size-3.5" /> : <Link2 className="size-3.5" />}
+                      {linked ? 'Unlink' : 'Superset with prev'}
+                    </button>
+                  )}
+
+                  <button
+                    disabled={saving}
+                    onClick={() => toggleExpand(ex.exerciseId)}
+                    className="ml-auto flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
+                  >
+                    {ex.expandSets ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
+                    {ex.expandSets ? 'Collapse' : 'Edit sets'}
+                  </button>
+                </div>
               </div>
-            </div>
-          )})}
+            )
+          })}
         </div>
       )}
 
-      {/* Add exercise */}
-      {!showSearch ? (
-        <button
-          onClick={() => openSearch()}
-          className="mb-6 flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-200 dark:border-zinc-700 py-4 text-sm font-medium text-zinc-500 hover:border-zinc-300 hover:text-zinc-700 dark:hover:border-zinc-600 dark:hover:text-zinc-300 transition-colors"
-        >
-          <Plus className="size-4" />
-          Add exercise
-        </button>
-      ) : (
-        <div className="mb-6 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 overflow-hidden">
-          {pairWith && <p className="px-3 pt-3 text-xs font-semibold text-emerald-600 dark:text-emerald-400">Pair with {selected.find(row => row.exerciseId === pairWith)?.name}</p>}
-          <div className="flex items-center gap-2 px-3 py-2 border-b border-zinc-100 dark:border-zinc-800">
-            <Search className="size-4 text-zinc-400 shrink-0" />
-            <input
-              autoFocus
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Search exercises..."
-              className="flex-1 bg-transparent text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none"
-            />
-            {searching && <Loader2 className="size-4 animate-spin text-zinc-400 shrink-0" />}
-            <button onClick={closeSearch} className="text-zinc-400 hover:text-zinc-600">
-              <X className="size-4" />
-            </button>
-          </div>
-          <div className="max-h-64 overflow-y-auto">
-            {results.map(ex => (
-              <button
-                key={ex.id}
-                onClick={() => addExercise(ex)}
-                disabled={saving || selected.some(row => row.exerciseId === ex.id)}
-                className="w-full flex items-center gap-3 px-3 py-2.5 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors text-left"
-              >
-                <div className="size-8 shrink-0 rounded-lg bg-zinc-50 dark:bg-zinc-800 overflow-hidden">
-                  <ExerciseMedia exerciseId={ex.id} exerciseName={ex.name} className="h-full w-full" />
-                </div>
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-zinc-900 dark:text-white truncate">{ex.name}</p>
-                  <p className="text-xs text-zinc-400">{ex.bodyPart} · {ex.equipment}</p>
-                </div>
-                {selected.some(s => s.exerciseId === ex.id) && (
-                  <span className="ml-auto text-xs text-emerald-500 shrink-0">Added</span>
-                )}
-              </button>
-            ))}
-            {!searching && results.length === 0 && query && (
-              <p className="px-3 py-4 text-center text-sm text-zinc-400">No exercises found for &quot;{query}&quot;</p>
-            )}
-            {!query && results.length === 0 && (
-              <p className="px-3 py-4 text-center text-sm text-zinc-400">Type to search 1,394 exercises</p>
-            )}
-          </div>
-        </div>
-      )}
+      {/* Add exercise button */}
+      <button
+        onClick={() => { setPairWith(null); setShowPicker(true) }}
+        className="mb-6 flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-zinc-200 dark:border-zinc-700 py-4 text-sm font-medium text-zinc-500 hover:border-zinc-300 hover:text-zinc-700 dark:hover:border-zinc-600 dark:hover:text-zinc-300 transition-colors"
+      >
+        <Plus className="size-4" />
+        Add exercise
+      </button>
 
       {/* Empty state */}
-      {selected.length === 0 && !showSearch && (
-        <div className="mb-6 flex flex-col items-center py-8 text-center">
+      {selected.length === 0 && (
+        <div className="mb-6 flex flex-col items-center py-6 text-center">
           <Dumbbell className="size-8 text-zinc-200 dark:text-zinc-700 mb-2" />
           <p className="text-sm text-zinc-400">Add exercises to build your workout</p>
         </div>
       )}
 
       {saveError && <p role="alert" className="mb-3 text-sm text-red-500">{saveError}</p>}
-      {/* Save button */}
+
       <button
         onClick={handleSave}
         disabled={saving}
