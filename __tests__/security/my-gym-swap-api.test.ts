@@ -54,6 +54,13 @@ describe('owner-scoped quick alternatives', () => {
     expect((await GET(query(), params)).status).toBe(404)
     expect(f.findFirst.mock.calls[0][0].where).toEqual({id:'row-1',workoutId:'workout-1',workout:{userId:'owner'}})
   })
+  it('does not offer quick swaps for a saved standalone group', async () => {
+    f.findFirst.mockResolvedValueOnce({...row,sequencingGroup:'fit-manual'})
+    const response = await GET(query(), params)
+    expect(response.status).toBe(200)
+    expect((await response.json()).substitutes).toEqual([])
+    expect(f.profile).not.toHaveBeenCalled()
+  })
   it('rejects recorded sets before loading any recommendations', async () => {
     f.findFirst.mockResolvedValueOnce({...row,sets:[{id:'logged'}]})
     expect((await GET(query(), params)).status).toBe(409)
@@ -79,6 +86,11 @@ describe('safe replacement', () => {
     f.remove.mockResolvedValueOnce({count:0})
     expect((await PATCH(swap(), params)).status).toBe(409)
     expect(f.create).not.toHaveBeenCalled()
+  })
+  it('refuses to break a saved standalone superset', async () => {
+    f.findFirst.mockResolvedValueOnce(row).mockResolvedValueOnce({...row,sequencingGroup:'fit-manual'})
+    expect((await PATCH(swap(), params)).status).toBe(409)
+    expect(f.remove).not.toHaveBeenCalled()
   })
   it('refuses to break program supersets', async () => {
     f.findFirst.mockResolvedValueOnce(row).mockResolvedValueOnce({...row,workout:{...row.workout,programDayId:'day'}})

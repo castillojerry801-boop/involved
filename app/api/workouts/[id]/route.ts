@@ -4,6 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { getExerciseById } from '@/lib/exercises'
 import { resolveExerciseMeta } from '@/lib/ymove/resolver'
+import { cleanGroups, groupId } from '@/lib/training/groups'
 import { linkOrCreateHealthActivity } from '@/lib/health/link-workout'
 
 type Params = { params: Promise<{ id: string }> }
@@ -34,7 +35,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
     if (!workout) return Response.json({ error: 'Not found' }, { status: 404 })
 
     // Resolve groups only for the signed-in owner's current program session.
-    const grouping = workout.programDayId && workout.status === 'in_progress'
+    const grouping = workout.programDayId && workout.status === 'in_progress' && !workout.exercises.some(ex => groupId(ex))
       ? await prisma.programExercise.findMany({
           where: { programDayId: workout.programDayId, programDay: { program: { userId: user.id } }, sequencingGroup: { startsWith: 'fit-' } },
           select: { exerciseId: true, sortOrder: true, sequencingGroup: true },
@@ -95,9 +96,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
     }
 
     const hydratedExercises = await Promise.all(
-      workout.exercises.map(async ex => ({
+      cleanGroups(workout.exercises.map(ex => ({
         ...ex,
-        sequencingGroup: grouping.find(item => item.sortOrder === ex.order && item.exerciseId === ex.exerciseId)?.sequencingGroup ?? null,
+        sequencingGroup: groupId(ex) ?? grouping.find(item => item.sortOrder === ex.order && item.exerciseId === ex.exerciseId)?.sequencingGroup ?? null,
+      }))).map(async ex => ({
+        ...ex,
         exercise: await resolveExerciseMeta(ex.exerciseId, user.id, prisma),
         previousSession: previousSessions[ex.exerciseId] ?? null,
       }))
