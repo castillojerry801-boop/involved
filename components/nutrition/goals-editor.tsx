@@ -28,8 +28,9 @@ export function GoalsEditor({ current, onSaved, onClose }: Props) {
   const [error, setError] = useState<string | null>(null)
 
   const set = (key: keyof typeof values, val: string) => {
-    const n = parseInt(val, 10)
-    if (!isNaN(n) && n >= 0) setValues(v => ({ ...v, [key]: n }))
+    if (val.trim() === '') return
+    const n = Number(val)
+    if (Number.isInteger(n) && n >= 0) setValues(v => ({ ...v, [key]: n }))
   }
 
   const save = async () => {
@@ -106,11 +107,17 @@ export function GoalsEditor({ current, onSaved, onClose }: Props) {
             )}
           </div>
 
+          {Math.abs(macroCals - values.calories) > 50 && (
+            <p className="text-xs text-amber-600 dark:text-amber-500 -mt-2">
+              Adjust your macros to within 50 kcal of your calorie goal before saving.
+            </p>
+          )}
+
           {error && (
             <p className="text-xs text-red-500 -mt-2">{error}</p>
           )}
 
-          <Button onClick={save} disabled={saving} className="w-full mt-1">
+          <Button onClick={save} disabled={saving || Math.abs(macroCals - values.calories) > 50} className="w-full mt-1">
             {saving ? <><Loader2 className="size-4 animate-spin" /> Saving...</> : 'Save goals'}
           </Button>
         </div>
