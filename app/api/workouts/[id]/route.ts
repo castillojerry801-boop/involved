@@ -121,6 +121,7 @@ interface PatchWorkoutBody {
   notes?: string
   scheduledDate?: string
   durationTargetMinutes?: number | null
+  hiddenFromRecent?: boolean
 }
 
 export async function PATCH(req: NextRequest, { params }: Params) {
@@ -142,6 +143,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (body.notes !== undefined) updates.notes = body.notes.trim() || null
     if (body.scheduledDate !== undefined) updates.scheduledDate = new Date(body.scheduledDate)
     if (body.durationTargetMinutes !== undefined) updates.durationTargetMinutes = body.durationTargetMinutes
+    if (typeof body.hiddenFromRecent === 'boolean') updates.hiddenFromRecent = body.hiddenFromRecent
 
     if (body.status === 'in_progress' && existing.status === 'planned') {
       updates.status = 'in_progress'
