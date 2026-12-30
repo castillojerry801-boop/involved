@@ -2,8 +2,13 @@
 
 import { useSyncExternalStore, useState, type FormEvent } from 'react'
 import type { ToolSlug } from '@/lib/calculators/public-tools'
-import { calcTDEE, calcBMR, ACTIVITY_LABELS, type ActivityLevel } from '@/lib/calculators/tdee'
-import { suggestMacros, MACRO_GOAL_LABELS, MACRO_SPLITS, type MacroGoal } from '@/lib/calculators/macros'
+import { calcTDEE, calcBMR, type ActivityLevel } from '@/lib/calculators/tdee'
+import {
+  suggestMacros,
+  MACRO_SPLITS, KCAL_PER_PROTEIN, KCAL_PER_CARB, KCAL_PER_FAT,
+  type MacroGoal,
+} from '@/lib/calculators/macros'
+import { tdeeAllLevels, PUBLIC_ACTIVITY_LABELS as ACTIVITY_LABELS, adjustPublicMacros, macroCalorieContributions } from '@/lib/calculators/public-interactive'
 import { calcOneRM, lbsToKg } from '@/lib/calculators/one-rm'
 import { calcPace, formatPace, MI_PER_KM } from '@/lib/calculators/pace'
 import { calcHRZonesFromAge } from '@/lib/calculators/heart-rate-zones'
@@ -34,13 +39,34 @@ function calculate(slug: ToolSlug, data: FormData, metric: boolean): Answer {
         return r.ok ? { rows: [['Resting energy', r.bmr + ' kcal/day']] } : r
       }
       const r = calcTDEE(kg('weight'), height, num('age'), sex, data.get('activity') as ActivityLevel)
-      return r.ok ? { rows: [['Daily energy use', r.tdee + ' kcal/day'], ['At rest', r.bmr + ' kcal/day']] } : r
+      if (!r.ok) return r
+      if (r.bmr <= 0 || !Number.isFinite(r.bmr) || !Number.isFinite(r.tdee)) return { message: 'These inputs are outside the usable range of this estimate.' }
+      const selectedLevel = data.get('activity') as ActivityLevel
+      const levels = tdeeAllLevels(r.bmr)
+      return {
+        rows: [
+          ['BMR (resting)', r.bmr + ' kcal/day'],
+          ...levels.map(l => [
+            l.label.split(' (')[0] + (l.level === selectedLevel ? ' ✓' : ''),
+            l.tdee + ' kcal/day',
+          ] as [string, string]),
+        ],
+      }
     }
     case 'macro-calculator': {
-      const r = suggestMacros(num('calories'), data.get('goal') as MacroGoal)
+      const calories = num('calories')
+      const goal = data.get('goal') as MacroGoal
+      if (!Number.isSafeInteger(calories) || calories < 1200 || calories > 10000 || !Object.hasOwn(MACRO_SPLITS, goal)) return { message: 'Enter a valid calorie amount and choose an example split.' }
+      const r = suggestMacros(calories, goal)
       if (!r.ok) return r
-      const { proteinG, carbohydrateG, fatG } = r.targets
-      return { rows: [['Protein', proteinG + ' g'], ['Carbohydrates', carbohydrateG + ' g'], ['Fat', fatG + ' g']] }
+      const { proteinG, carbohydrateG, fatG, proteinPct, carbPct, fatPct } = r.targets
+      return {
+        rows: [
+          ['Protein', `${proteinG} g (${proteinPct}%)`],
+          ['Carbohydrates', `${carbohydrateG} g (${carbPct}%)`],
+          ['Fat', `${fatG} g (${fatPct}%)`],
+        ],
+      }
     }
     case 'one-rep-max-calculator': {
       const r = calcOneRM({ weight: num('weight'), unit: metric ? 'kg' : 'lbs', reps: num('reps') })
@@ -70,11 +96,14 @@ const subscribe = () => () => {}
 const client = () => true
 const server = () => false
 
+type MacroAdj = { calories: number; proteinG: number; carbG: number; fatG: number }
+
 export function Calculator({ slug }: { slug: ToolSlug }) {
   // Prevent a native form post before the client-side handler is ready.
   const ready = useSyncExternalStore(subscribe, client, server)
   const [metric, setMetric] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
+  const [macroAdj, setMacroAdj] = useState<MacroAdj | null>(null)
   const energy = slug === 'tdee-calculator' || slug === 'bmr-calculator'
   const weight = slug === 'weight-goal-calculator'
   const pace = slug === 'pace-calculator'
@@ -82,10 +111,20 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setAnswer(calculate(slug, new FormData(event.currentTarget), metric))
+    const fd = new FormData(event.currentTarget)
+    const result = calculate(slug, fd, metric)
+    setAnswer(result)
+    if (slug === 'macro-calculator' && 'rows' in result) {
+      const cal = Number(fd.get('calories'))
+      const goal = fd.get('goal') as MacroGoal
+      const r = suggestMacros(cal, goal)
+      setMacroAdj(r.ok ? { calories: cal, proteinG: r.targets.proteinG, carbG: r.targets.carbohydrateG, fatG: r.targets.fatG } : null)
+    } else {
+      setMacroAdj(null)
+    }
   }
 
-  return <form method="post" onSubmit={submit} onChange={() => setAnswer(null)}
+  return <form method="post" onSubmit={submit} onChange={() => { setAnswer(null); setMacroAdj(null) }}
     className="my-8 space-y-5 rounded-3xl border border-white/15 bg-zinc-900 p-5 text-sm text-zinc-200 sm:p-7">
     <noscript>Enable JavaScript to calculate on this device.</noscript>
     <fieldset disabled={!ready} className="min-w-0 space-y-5">
@@ -120,10 +159,10 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
       </>}
       {slug === 'macro-calculator' && <>
         <div className="col-span-2"><NumberField name="calories" label="Daily calories (kcal)" min={1200} max={10000} /></div>
-        <label className="col-span-2">Split (protein / carbs / fat)
+        <label className="col-span-2">Example split (protein / carbs / fat)
           <select className={field} name="goal" defaultValue="maintenance">
             {Object.entries(MACRO_SPLITS).map(([key, s]) => <option key={key} value={key}>
-              {MACRO_GOAL_LABELS[key as MacroGoal]} · {s.proteinPct}% / {s.carbPct}% / {s.fatPct}%
+              {key === 'maintenance' ? 'Balanced split' : key === 'weight_loss' ? 'Higher protein' : key === 'muscle_gain' ? 'Protein and carbs' : 'Higher carbs'} · {s.proteinPct}% / {s.carbPct}% / {s.fatPct}%
             </option>)}
           </select>
         </label>
@@ -138,10 +177,56 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
     </fieldset>
     <div aria-live="polite">
       {answer && ('message' in answer ? <p className="text-amber-200">{answer.message}</p> :
-        <dl className="space-y-3">{answer.rows.map(([name, value]) => <div key={name} className="flex flex-wrap items-baseline justify-between gap-2">
+        <dl className="space-y-3">{(!macroAdj ? answer.rows : (['proteinG', 'carbG', 'fatG'] as const).map((key, i): [string, string] => {
+          const kcal = macroAdj[key] * (key === 'fatG' ? KCAL_PER_FAT : KCAL_PER_PROTEIN)
+          const total = macroCalorieContributions(macroAdj.proteinG, macroAdj.carbG, macroAdj.fatG).totalKcal
+          return [['Protein', 'Carbohydrates', 'Fat'][i], `${macroAdj[key]} g (${Math.round(kcal / total * 100)}%)`]
+        })).map(([name, value]) => <div key={name} className="flex flex-wrap items-baseline justify-between gap-2">
           <dt>{name}</dt><dd className="text-xl font-bold tabular-nums text-emerald-400">{value}</dd>
         </div>)}</dl>)}
+      {macroAdj && (() => {
+        const contr = macroCalorieContributions(macroAdj.proteinG, macroAdj.carbG, macroAdj.fatG)
+        const rows: { field: 'protein' | 'carb' | 'fat'; label: string; kcalPerG: number; color: string }[] = [
+          { field: 'protein', label: 'Protein',       kcalPerG: KCAL_PER_PROTEIN, color: '#3b82f6' },
+          { field: 'carb',    label: 'Carbohydrates', kcalPerG: KCAL_PER_CARB,    color: '#10b981' },
+          { field: 'fat',     label: 'Fat',           kcalPerG: KCAL_PER_FAT,     color: '#f59e0b' },
+        ]
+        return (
+          <div className="mt-4 border-t border-white/15 pt-4 space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">Adjust macros</p>
+            {rows.map(({ field, label, kcalPerG, color }) => {
+              const grams = field === 'protein' ? macroAdj.proteinG : field === 'carb' ? macroAdj.carbG : macroAdj.fatG
+              const kcal  = Math.round(grams * kcalPerG)
+              const pct   = contr.totalKcal > 0 ? Math.round(kcal / contr.totalKcal * 100) : 0
+              const maxG  = Math.max(grams, Math.floor(macroAdj.calories / kcalPerG))
+              return (
+                <div key={field} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span>{label}</span>
+                    <span className="tabular-nums font-bold text-emerald-400">
+                      {grams}g <span className="font-normal text-zinc-400 text-xs">({pct}% · {kcal} kcal)</span>
+                    </span>
+                  </div>
+                  <input type="range" min={1} max={maxG} value={grams}
+                    onChange={e => {
+                      e.stopPropagation()
+                      const grams = Number(e.target.value)
+                      setMacroAdj(prev => prev && { ...prev, ...adjustPublicMacros(prev.calories, prev, field, grams) })
+                    }}
+                    style={{ accentColor: color }}
+                    className="w-full h-1.5 cursor-pointer"
+                  />
+                </div>
+              )
+            })}
+            <div className="flex items-center justify-between pt-1 text-sm">
+              <span className="text-zinc-400">Total</span>
+              <span className="font-black tabular-nums text-emerald-400">{contr.totalKcal.toLocaleString()} kcal</span>
+            </div>
+          </div>
+        )
+      })()}
     </div>
-    <p className="text-center text-xs text-zinc-400">Estimates for adults. No account required.</p>
+    <p className="text-center text-xs text-zinc-400">{slug === 'macro-calculator' ? 'Mathematical breakdown of a calorie amount you supply, not a personalized diet or recommended intake.' : 'Estimates for adults. No account required.'}</p>
   </form>
 }
