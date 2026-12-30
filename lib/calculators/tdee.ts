@@ -12,11 +12,20 @@ export type ActivityLevel =
   | 'very_active'
 
 export const ACTIVITY_LABELS: Record<ActivityLevel, string> = {
-  sedentary:   'Sedentary (little or no exercise)',
-  light:       'Lightly active (1–3 days/week)',
-  moderate:    'Moderately active (3–5 days/week)',
-  active:      'Very active (6–7 days/week)',
-  very_active: 'Extremely active (physical job + daily training)',
+  sedentary:   'Sedentary (desk job, little or no exercise)',
+  light:       'Lightly active (light exercise 1–3 days/week)',
+  moderate:    'Moderately active (exercise 3–5 days/week)',
+  active:      'Very active (hard exercise 6–7 days/week)',
+  very_active: 'Extremely active (physical job + twice-daily training)',
+}
+
+// Brief descriptions for the activity comparison table
+export const ACTIVITY_DESCRIPTIONS: Record<ActivityLevel, string> = {
+  sedentary:   'Desk job, minimal structured movement',
+  light:       'Brisk walks, yoga, casual cycling 1–3×/week',
+  moderate:    'Running, gym training, group classes 3–5×/week',
+  active:      'Hard training most days or a physically demanding job',
+  very_active: 'Twice-daily training, elite athletes, strenuous labor',
 }
 
 // Standard TDEE activity multipliers (Harris-Benedict / Katch-McArdle variant)
@@ -33,6 +42,7 @@ export type TDEEErrorReason =
   | 'invalid_age'
   | 'invalid_weight'
   | 'invalid_height'
+  | 'invalid_body_fat'
 
 export type BMRResult =
   | { ok: true;  bmr: number; sex: CalculatorSex }
@@ -48,6 +58,7 @@ export interface CalorieProjection {
   calories:     number
   description:  string
   floorApplied: boolean
+  section:      'maintenance' | 'weight_management' | 'muscle_gain'
 }
 
 // ─── Floors ──────────────────────────────────────────────────────────────────
@@ -69,6 +80,51 @@ function isValidHeight(cm: number): boolean {
 
 function isValidAge(age: number): boolean {
   return isFinite(age) && age >= 0 && age <= 120
+}
+
+export function isValidBodyFatPct(pct: number): boolean {
+  return isFinite(pct) && pct >= 2 && pct <= 70
+}
+
+// ─── Lean mass ───────────────────────────────────────────────────────────────
+
+export function calcLeanMassKg(weightKg: number, bodyFatPct: number): number | null {
+  if (!isValidBodyFatPct(bodyFatPct) || !isFinite(weightKg) || weightKg <= 0) return null
+  return weightKg * (1 - bodyFatPct / 100)
+}
+
+// ─── Katch-McArdle ───────────────────────────────────────────────────────────
+// BMR = 370 + 21.6 × lean body mass (kg)
+// Reference: McArdle WD, Katch FI, Katch VL (2010). Exercise Physiology, 7th ed.
+// Does not require biological sex. Only valid for adults.
+
+export function calcKatchMcArdle(leanMassKg: number): BMRResult {
+  if (!isFinite(leanMassKg) || leanMassKg <= 0 || leanMassKg > 400) {
+    return { ok: false, reason: 'invalid_weight', message: 'Lean mass must be a positive number.' }
+  }
+  const bmr = Math.round(370 + 21.6 * leanMassKg)
+  // sex field is required by the BMRResult type but unused for this formula.
+  return { ok: true, bmr, sex: 'male' }
+}
+
+// ─── Activity comparison ─────────────────────────────────────────────────────
+
+export function tdeeAllLevels(bmr: number): Array<{
+  level:       ActivityLevel
+  tdee:        number
+  multiplier:  number
+  label:       string
+  description: string
+}> {
+  if (!isFinite(bmr) || bmr <= 0) return []
+  const levels: ActivityLevel[] = ['sedentary', 'light', 'moderate', 'active', 'very_active']
+  return levels.map(level => ({
+    level,
+    tdee:        Math.round(bmr * ACTIVITY_MULTIPLIERS[level]),
+    multiplier:  ACTIVITY_MULTIPLIERS[level],
+    label:       ACTIVITY_LABELS[level],
+    description: ACTIVITY_DESCRIPTIONS[level],
+  }))
 }
 
 // ─── Core calculations ────────────────────────────────────────────────────────
@@ -158,6 +214,7 @@ export function calcTDEE(
  * `floorApplied` is set so the UI can surface an appropriate note.
  *
  * These are estimates for informational purposes, not medical prescriptions.
+ * Descriptions deliberately avoid specific weekly rate promises.
  */
 export function calorieProjections(
   tdee: number,
@@ -178,27 +235,31 @@ export function calorieProjections(
       calories:     tdee,
       description:  'Estimated daily energy to maintain current weight.',
       floorApplied: false,
+      section:      'maintenance',
     },
     {
       id:           'modest_deficit',
       label:        'Modest deficit',
       calories:     Math.max(modest, floor),
-      description:  'Targets approximately 0.5 lb / 0.25 kg loss per week.',
+      description:  'Smaller energy gap — results will vary with diet composition and adherence.',
       floorApplied: modest < floor,
+      section:      'weight_management',
     },
     {
       id:           'moderate_deficit',
       label:        'Moderate deficit',
       calories:     Math.max(moderate, floor),
-      description:  'Targets approximately 1 lb / 0.5 kg loss per week.',
+      description:  'Moderate energy gap — individual response varies.',
       floorApplied: moderate < floor,
+      section:      'weight_management',
     },
     {
       id:           'lean_surplus',
       label:        'Lean surplus',
       calories:     surplus,
-      description:  'Supports gradual muscle gain with limited fat accumulation.',
+      description:  'Gradual surplus to support muscle gain while limiting fat accumulation.',
       floorApplied: false,
+      section:      'muscle_gain',
     },
   ]
 }

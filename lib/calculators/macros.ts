@@ -175,3 +175,137 @@ export function macroCalorieConsistency(targets: MacroTargets): {
     withinTolerance: Math.abs(impliedCalories - targets.calories) <= 10,
   }
 }
+
+// ─── Interactive macro calculator additions ───────────────────────────────────
+// Used by Mode B (fixed grams → auto-calculate calories) and
+// Mode A (fixed calories, with per-macro locking and redistribution).
+
+export type MacroField = 'protein' | 'carb' | 'fat'
+
+export interface MacroGrams {
+  proteinG: number
+  carbG:    number
+  fatG:     number
+}
+
+export interface MacroLockState {
+  protein: boolean
+  carb:    boolean
+  fat:     boolean
+}
+
+export interface RedistributeResult {
+  macros:     MacroGrams
+  overflow:   boolean
+  overflowBy: number  // positive = kcal over budget; 0 when no overflow
+}
+
+/** Total calories implied by gram values using 4/4/9 kcal/g. */
+export function calcCaloriesFromGrams(
+  proteinG: number,
+  carbG:    number,
+  fatG:     number,
+): number {
+  return Math.round(
+    (isFinite(proteinG) ? proteinG : 0) * KCAL_PER_PROTEIN +
+    (isFinite(carbG)    ? carbG    : 0) * KCAL_PER_CARB +
+    (isFinite(fatG)     ? fatG     : 0) * KCAL_PER_FAT,
+  )
+}
+
+/** Per-macro calorie contributions and their sum. */
+export function macroCalorieContributions(
+  proteinG: number,
+  carbG:    number,
+  fatG:     number,
+): { proteinKcal: number; carbKcal: number; fatKcal: number; totalKcal: number } {
+  const proteinKcal = Math.round((isFinite(proteinG) ? proteinG : 0) * KCAL_PER_PROTEIN)
+  const carbKcal    = Math.round((isFinite(carbG)    ? carbG    : 0) * KCAL_PER_CARB)
+  const fatKcal     = Math.round((isFinite(fatG)     ? fatG     : 0) * KCAL_PER_FAT)
+  return { proteinKcal, carbKcal, fatKcal, totalKcal: proteinKcal + carbKcal + fatKcal }
+}
+
+/**
+ * Mode A redistribution: apply an edit to `changed`, preserve locked fields,
+ * and proportionally distribute remaining calories to unlocked non-changed fields.
+ *
+ * NaN / Infinity in newValueG is treated as 0.
+ * Returns overflow=true when locked + changed calories exceed the budget.
+ */
+export function redistributeMacros(
+  calories:  number,
+  current:   MacroGrams,
+  locked:    MacroLockState,
+  changed:   MacroField,
+  newValueG: number,
+): RedistributeResult {
+  const result: MacroGrams = { ...current }
+  const safeNew = isFinite(newValueG) ? newValueG : 0
+
+  if (changed === 'protein') result.proteinG = Math.max(0, Math.round(safeNew))
+  if (changed === 'carb')    result.carbG    = Math.max(0, Math.round(safeNew))
+  if (changed === 'fat')     result.fatG     = Math.max(0, Math.round(safeNew))
+
+  // kcal consumed by locked fields (the edited field is never counted as locked here)
+  const lockedKcal =
+    (locked.protein && changed !== 'protein' ? result.proteinG * KCAL_PER_PROTEIN : 0) +
+    (locked.carb    && changed !== 'carb'    ? result.carbG    * KCAL_PER_CARB    : 0) +
+    (locked.fat     && changed !== 'fat'     ? result.fatG     * KCAL_PER_FAT     : 0)
+
+  const changedKcal =
+    changed === 'protein' ? result.proteinG * KCAL_PER_PROTEIN :
+    changed === 'carb'    ? result.carbG    * KCAL_PER_CARB    :
+                            result.fatG     * KCAL_PER_FAT
+
+  const remaining = calories - lockedKcal - changedKcal
+
+  if (remaining < 0) {
+    if (!locked.protein && changed !== 'protein') result.proteinG = 0
+    if (!locked.carb    && changed !== 'carb')    result.carbG    = 0
+    if (!locked.fat     && changed !== 'fat')     result.fatG     = 0
+    return { macros: result, overflow: true, overflowBy: Math.abs(remaining) }
+  }
+
+  const unlocked: MacroField[] = []
+  if (!locked.protein && changed !== 'protein') unlocked.push('protein')
+  if (!locked.carb    && changed !== 'carb')    unlocked.push('carb')
+  if (!locked.fat     && changed !== 'fat')     unlocked.push('fat')
+
+  if (unlocked.length === 0) {
+    const actual = result.proteinG * KCAL_PER_PROTEIN + result.carbG * KCAL_PER_CARB + result.fatG * KCAL_PER_FAT
+    const over = actual - calories
+    return { macros: result, overflow: over > 0, overflowBy: Math.max(0, over) }
+  }
+
+  if (unlocked.length === 1) {
+    const f = unlocked[0]
+    const kcalPerG = f === 'fat' ? KCAL_PER_FAT : KCAL_PER_PROTEIN
+    const grams = Math.max(0, Math.round(remaining / kcalPerG))
+    if (f === 'protein') result.proteinG = grams
+    if (f === 'carb')    result.carbG    = grams
+    if (f === 'fat')     result.fatG     = grams
+    return { macros: result, overflow: false, overflowBy: 0 }
+  }
+
+  // 2 unlocked fields — distribute proportionally by current calorie fraction
+  const getKcal = (f: MacroField) =>
+    f === 'protein' ? result.proteinG * KCAL_PER_PROTEIN :
+    f === 'carb'    ? result.carbG    * KCAL_PER_CARB    :
+                      result.fatG     * KCAL_PER_FAT
+  const [a, b] = unlocked
+  const aKcal = getKcal(a), bKcal = getKcal(b)
+  const totalCurrent = aKcal + bKcal
+  const aRemaining = totalCurrent === 0 ? remaining / 2 : remaining * (aKcal / totalCurrent)
+  const bRemaining = totalCurrent === 0 ? remaining / 2 : remaining * (bKcal / totalCurrent)
+  const kcalPerG = (f: MacroField) => f === 'fat' ? KCAL_PER_FAT : KCAL_PER_PROTEIN
+  const aG = Math.max(0, Math.round(aRemaining / kcalPerG(a)))
+  const bG = Math.max(0, Math.round(bRemaining / kcalPerG(b)))
+  if (a === 'protein') result.proteinG = aG
+  if (a === 'carb')    result.carbG    = aG
+  if (a === 'fat')     result.fatG     = aG
+  if (b === 'protein') result.proteinG = bG
+  if (b === 'carb')    result.carbG    = bG
+  if (b === 'fat')     result.fatG     = bG
+
+  return { macros: result, overflow: false, overflowBy: 0 }
+}
