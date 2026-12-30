@@ -5,6 +5,7 @@ import {
   macroCalorieContributions,
   redistributeMacros,
   rebalanceMacrosForNewCalories,
+  applyPresetRespectingLocks,
   KCAL_PER_PROTEIN,
   KCAL_PER_CARB,
   KCAL_PER_FAT,
@@ -163,109 +164,119 @@ describe('redistributeMacros — with locks', () => {
     expect(result.overflow).toBe(false)
   })
 
-  test('with carb and fat locked, only protein is redistributed', () => {
+  test('with carb and fat locked, changing protein is accepted when it fits', () => {
+    // budget=2000; carb=100g(400kcal) + fat=70g(630kcal) locked = 1030 kcal; max protein = 242g
     const locked: MacroLockState = { protein: false, carb: true, fat: true }
-    const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, locked, 'carb', 180)
-    // carb is changed, protein is the only unlocked non-changed field
-    expect(result.macros.carbG).toBe(180)
-    expect(result.macros.fatG).toBe(70) // locked
+    const result = redistributeMacros(2000, { proteinG: 150, carbG: 100, fatG: 70 }, locked, 'protein', 200)
+    expect(result.macros.proteinG).toBe(200) // changed
+    expect(result.macros.fatG).toBe(70)      // locked — unchanged
+    expect(result.macros.carbG).toBe(100)    // locked — unchanged
     expect(result.overflow).toBe(false)
+    expect(result.rejected).toBe(false)
   })
 
-  test('editing a locked macro directly (as changed field) still updates it', () => {
-    // Lock protein and fat, then directly edit protein (it becomes "changed").
-    // Fat stays at 70g (locked), carb (unlocked, non-changed) absorbs remaining.
-    // lockedKcal = fat only (70*9=630); maxProteinG = floor((2000-630)/4) = 342
-    // protein=200 ≤ 342, no clamping; remaining = 2000-630-800 = 570 → carb ≈ 143g
+  test('editing a locked macro directly is immediately rejected — macros unchanged', () => {
+    // Lock protein and fat, then directly edit protein (it's locked → rejected).
+    // All values return to current; no redistribution occurs.
     const locked: MacroLockState = { protein: true, carb: false, fat: true }
     const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, locked, 'protein', 200)
-    expect(result.macros.proteinG).toBe(200) // changed, updates despite being locked
+    expect(result.macros.proteinG).toBe(150) // rejected — stays at current
     expect(result.macros.fatG).toBe(70)      // locked — unchanged
-    expect(result.macros.carbG).toBe(143)    // absorbs remaining 570 kcal → round(570/4)
+    expect(result.macros.carbG).toBe(200)    // unlocked — also unchanged (no redistribution)
     expect(result.overflow).toBe(false)
+    expect(result.overflowBy).toBe(0)
   })
 
-  test('overflow is clamped: impossible edit is reduced to maximum that fits locked macros', () => {
-    // budget = 1000 kcal
-    // protein locked at 150g = 600 kcal
-    // attempt: change fat to 100g (900 kcal) — would need 1500 kcal total
-    // Expected: fat clamped to floor((1000-600)/9) = 44g
+  test('impossible edit with locked macros is rejected — all values unchanged', () => {
+    // budget = 1000 kcal, protein locked at 150g = 600 kcal
+    // attempt: fat → 100g (900 kcal) would need 1500 kcal total → rejected entirely
     const locked: MacroLockState = { protein: true, carb: false, fat: false }
     const result = redistributeMacros(1000, { proteinG: 150, carbG: 100, fatG: 20 }, locked, 'fat', 100)
+    expect(result.rejected).toBe(true)
     expect(result.overflow).toBe(false)
-    expect(result.macros.proteinG).toBe(150) // locked, unchanged
-    expect(result.macros.fatG).toBe(44)      // clamped: floor(400/9) = 44
-    expect(result.macros.carbG).toBeGreaterThanOrEqual(0) // unlocked, gets remainder
+    expect(result.macros.proteinG).toBe(150) // locked — unchanged
+    expect(result.macros.fatG).toBe(20)      // changed field — unchanged (not clamped)
+    expect(result.macros.carbG).toBe(100)    // unlocked — unchanged
   })
 
-  test('clamped edit preserves unlocked macros — they receive the remaining budget', () => {
-    // With fat clamped to 44g: remaining = 1000 - 600 - 44*9 = 1000 - 600 - 396 = 4 kcal → carb ≈ 1g
+  test('valid edit near budget ceiling is accepted and bystander receives remainder', () => {
+    // budget = 1000 kcal, protein locked at 150g = 600 kcal
+    // fat → 20g (180 kcal): total 780 kcal, remaining = 220 → carb ≈ 55g
     const locked: MacroLockState = { protein: true, carb: false, fat: false }
-    const result = redistributeMacros(1000, { proteinG: 150, carbG: 100, fatG: 20 }, locked, 'fat', 100)
-    // carb gets the remaining ~4 kcal, NOT zeroed
-    expect(result.macros.carbG).toBeGreaterThanOrEqual(0)
-    expect(result.macros.carbG).toBeLessThanOrEqual(2) // only a small remainder
-    // total should be within budget
-    const total = result.macros.proteinG * 4 + result.macros.carbG * 4 + result.macros.fatG * 9
-    expect(total).toBeLessThanOrEqual(1000 + 1) // ≤ budget (rounding)
+    const result = redistributeMacros(1000, { proteinG: 150, carbG: 100, fatG: 20 }, locked, 'fat', 20)
+    expect(result.rejected).toBe(false)
+    expect(result.overflow).toBe(false)
+    expect(result.macros.proteinG).toBe(150) // locked
+    expect(result.macros.fatG).toBe(20)      // applied as-is
+    expect(result.macros.carbG).toBe(55)     // round(220/4) = 55
   })
 
-  test('overflow only when locked macros alone exceed budget', () => {
+  test('overflow only when locked macros alone exceed budget — all values preserved', () => {
     // Both protein and carb locked, their sum alone > budget → overflow
     const locked: MacroLockState = { protein: true, carb: true, fat: false }
     // 150*4 + 200*4 = 600 + 800 = 1400 kcal > 1000 budget
     const result = redistributeMacros(1000, { proteinG: 150, carbG: 200, fatG: 50 }, locked, 'fat', 0)
     expect(result.overflow).toBe(true)
     expect(result.overflowBy).toBeGreaterThan(0)
+    expect(result.macros.fatG).toBe(50)   // unlocked changed field — current value preserved
+    expect(result.macros.proteinG).toBe(150)
+    expect(result.macros.carbG).toBe(200)
   })
 
-  test('overflow path preserves unlocked non-changed fields — does not zero them', () => {
-    // budget=500 kcal; protein locked at 150g = 600 kcal (exceeds budget alone)
-    // change fat to 10g; carb is unlocked and non-changed → must keep current value (100g)
+  test('overflow path — locked macros alone exceed budget when changed field set to 0', () => {
+    // budget=500; protein locked at 150g = 600 kcal (exceeds budget)
+    // fat → 0g: requestedG=0 ≤ maxChangedG=0 (accepted); remaining = 500-600-0 = -100 → overflow
     const locked: MacroLockState = { protein: true, carb: false, fat: false }
-    const result = redistributeMacros(500, { proteinG: 150, carbG: 100, fatG: 20 }, locked, 'fat', 10)
+    const result = redistributeMacros(500, { proteinG: 150, carbG: 100, fatG: 20 }, locked, 'fat', 0)
     expect(result.overflow).toBe(true)
+    expect(result.rejected).toBe(false) // not rejected — overflow, not an impossible edit
     expect(result.macros.proteinG).toBe(150) // locked — preserved
-    expect(result.macros.carbG).toBe(100)    // unlocked, non-changed — must NOT be zeroed
-    expect(result.macros.fatG).toBe(0)       // changed, clamped to 0 (lockedKcal > budget)
+    expect(result.macros.carbG).toBe(100)    // unlocked, non-changed — preserved
+    expect(result.macros.fatG).toBe(20)      // changed field — preserved (current value)
   })
 })
 
 describe('redistributeMacros — all locked', () => {
-  test('when all macros are locked, the changed macro is clamped to fit budget', () => {
-    // budget=2000, locked: carb=200g(800kcal), fat=70g(630kcal) = 1430 kcal
-    // remaining for protein: 2000-1430 = 570 kcal → max 142g
+  test('editing a locked macro when all are locked is immediately rejected — all unchanged', () => {
+    // All macros locked → any edit to a locked field is rejected immediately
     const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, allLocked(), 'protein', 200)
-    expect(result.macros.carbG).toBe(200)   // locked, unchanged
-    expect(result.macros.fatG).toBe(70)     // locked, unchanged
-    expect(result.macros.proteinG).toBe(142) // clamped to max: floor(570/4) = 142
+    expect(result.macros.proteinG).toBe(150) // rejected — stays at current
+    expect(result.macros.carbG).toBe(200)    // locked, unchanged
+    expect(result.macros.fatG).toBe(70)      // locked, unchanged
     expect(result.overflow).toBe(false)
+    expect(result.overflowBy).toBe(0)
   })
 
-  test('with all locked, reducing a macro below max does not overflow', () => {
+  test('with all locked, any edit is immediately rejected', () => {
     const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, allLocked(), 'protein', 100)
-    expect(result.macros.proteinG).toBe(100)
+    expect(result.macros.proteinG).toBe(150) // rejected — stays at current
+    expect(result.macros.carbG).toBe(200)
+    expect(result.macros.fatG).toBe(70)
     expect(result.overflow).toBe(false)
+    expect(result.overflowBy).toBe(0)
   })
 })
 
 describe('redistributeMacros — edge cases', () => {
-  test('NaN new value is treated as 0', () => {
+  test('NaN new value is rejected — macros unchanged', () => {
     const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, none, 'protein', NaN)
-    expect(result.macros.proteinG).toBe(0)
+    expect(result.rejected).toBe(true)
+    expect(result.macros.proteinG).toBe(150) // unchanged
     expect(result.overflow).toBe(false)
   })
 
-  test('negative new value is clamped to 0', () => {
+  test('negative new value is rejected — macros unchanged', () => {
     const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, none, 'carb', -50)
-    expect(result.macros.carbG).toBe(0)
+    expect(result.rejected).toBe(true)
+    expect(result.macros.carbG).toBe(200) // unchanged
     expect(result.overflow).toBe(false)
   })
 
-  test('overflowBy is 0 when there is no overflow', () => {
+  test('overflowBy is 0 and rejected is false when there is no overflow', () => {
     const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, none, 'protein', 100)
     expect(result.overflow).toBe(false)
     expect(result.overflowBy).toBe(0)
+    expect(result.rejected).toBe(false)
   })
 
   test('equal initial distribution redistributes evenly when all weights are equal', () => {
@@ -291,9 +302,10 @@ describe('redistributeMacros — edge cases', () => {
     expect(r1.overflow).toBe(r2.overflow)
   })
 
-  test('Infinity new value is treated as 0', () => {
+  test('Infinity new value is rejected — macros unchanged', () => {
     const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, none, 'fat', Infinity)
-    expect(result.macros.fatG).toBe(0)
+    expect(result.rejected).toBe(true)
+    expect(result.macros.fatG).toBe(70) // unchanged
     expect(result.overflow).toBe(false)
   })
 })
@@ -306,24 +318,26 @@ describe('rebalanceMacrosForNewCalories — no locks', () => {
     const macros: MacroGrams = { proteinG: 150, carbG: 200, fatG: 67 }
     const locked: MacroLockState = { protein: false, carb: false, fat: false }
     const result = rebalanceMacrosForNewCalories(2500, macros, locked)
-    expect(result.proteinG).toBeGreaterThan(150) // scaled up
-    expect(result.carbG).toBeGreaterThan(200)
-    expect(result.fatG).toBeGreaterThan(67)
+    expect(result.macros.proteinG).toBeGreaterThan(150) // scaled up
+    expect(result.macros.carbG).toBeGreaterThan(200)
+    expect(result.macros.fatG).toBeGreaterThan(67)
     // Total should be close to 2500 kcal
-    const total = result.proteinG * 4 + result.carbG * 4 + result.fatG * 9
+    const total = result.macros.proteinG * 4 + result.macros.carbG * 4 + result.macros.fatG * 9
     expect(total).toBeGreaterThan(2400)
     expect(total).toBeLessThanOrEqual(2500 + 9)
+    expect(result.unchanged).toBe(false)
   })
 
   test('decreasing calories scales all macros down proportionally', () => {
     const macros: MacroGrams = { proteinG: 150, carbG: 200, fatG: 67 }
     const locked: MacroLockState = { protein: false, carb: false, fat: false }
     const result = rebalanceMacrosForNewCalories(1500, macros, locked)
-    expect(result.proteinG).toBeLessThan(150)
-    expect(result.carbG).toBeLessThan(200)
-    expect(result.fatG).toBeLessThanOrEqual(67)
-    const total = result.proteinG * 4 + result.carbG * 4 + result.fatG * 9
+    expect(result.macros.proteinG).toBeLessThan(150)
+    expect(result.macros.carbG).toBeLessThan(200)
+    expect(result.macros.fatG).toBeLessThanOrEqual(67)
+    const total = result.macros.proteinG * 4 + result.macros.carbG * 4 + result.macros.fatG * 9
     expect(total).toBeLessThanOrEqual(1500 + 9)
+    expect(result.unchanged).toBe(false)
   })
 })
 
@@ -332,9 +346,9 @@ describe('rebalanceMacrosForNewCalories — with locked macros', () => {
     const macros: MacroGrams = { proteinG: 150, carbG: 200, fatG: 67 }
     const locked: MacroLockState = { protein: true, carb: false, fat: false }
     const result = rebalanceMacrosForNewCalories(2500, macros, locked)
-    expect(result.proteinG).toBe(150) // locked — unchanged
-    expect(result.carbG).toBeGreaterThan(0) // scaled up from remaining
-    expect(result.fatG).toBeGreaterThan(0)
+    expect(result.macros.proteinG).toBe(150) // locked — unchanged
+    expect(result.macros.carbG).toBeGreaterThan(0) // scaled up from remaining
+    expect(result.macros.fatG).toBeGreaterThan(0)
   })
 
   test('with two locked macros, only unlocked macro rebalances', () => {
@@ -342,27 +356,40 @@ describe('rebalanceMacrosForNewCalories — with locked macros', () => {
     const locked: MacroLockState = { protein: true, carb: true, fat: false }
     // locked kcal = 150*4 + 200*4 = 1400; remaining for fat at 2500 = 1100 → ~122g fat
     const result = rebalanceMacrosForNewCalories(2500, macros, locked)
-    expect(result.proteinG).toBe(150) // locked
-    expect(result.carbG).toBe(200)   // locked
+    expect(result.macros.proteinG).toBe(150) // locked
+    expect(result.macros.carbG).toBe(200)    // locked
     const expectedFatG = Math.round(1100 / 9) // ~122
-    expect(result.fatG).toBe(expectedFatG)
+    expect(result.macros.fatG).toBe(expectedFatG)
   })
 
-  test('all macros locked → no change', () => {
+  test('all macros locked → no change, unchanged true', () => {
     const macros: MacroGrams = { proteinG: 150, carbG: 200, fatG: 67 }
     const locked: MacroLockState = { protein: true, carb: true, fat: true }
     const result = rebalanceMacrosForNewCalories(2500, macros, locked)
-    expect(result).toEqual(macros)
+    expect(result.macros).toEqual(macros)
+    expect(result.unchanged).toBe(true)
   })
 
-  test('locked macros exceeding new budget → unlocked set to 0', () => {
-    // locked protein=400g (1600 kcal) in 1200 kcal budget → carb+fat → 0
+  test('locked macros exceeding new budget — unlocked keep current values, unchanged true', () => {
+    // locked protein=400g (1600 kcal) in 1200 kcal budget → remaining < 0 → unlocked preserved
     const macros: MacroGrams = { proteinG: 400, carbG: 100, fatG: 50 }
     const locked: MacroLockState = { protein: true, carb: false, fat: false }
     const result = rebalanceMacrosForNewCalories(1200, macros, locked)
-    expect(result.proteinG).toBe(400) // locked, stays even though it exceeds budget
-    expect(result.carbG).toBe(0)
-    expect(result.fatG).toBe(0)
+    expect(result.macros.proteinG).toBe(400) // locked, stays even though it exceeds budget
+    expect(result.macros.carbG).toBe(100)    // unlocked — keeps current value (not zeroed)
+    expect(result.macros.fatG).toBe(50)      // unlocked — keeps current value (not zeroed)
+    expect(result.unchanged).toBe(true)
+  })
+
+  test('locked macros exactly exhausting new budget — unlocked keep current values', () => {
+    // locked protein=200g(800)+carb=100g(400) = 1200 kcal exactly; remaining=0 → preserve fat
+    const macros: MacroGrams = { proteinG: 200, carbG: 100, fatG: 60 }
+    const locked: MacroLockState = { protein: true, carb: true, fat: false }
+    const result = rebalanceMacrosForNewCalories(1200, macros, locked)
+    expect(result.macros.proteinG).toBe(200) // locked
+    expect(result.macros.carbG).toBe(100)    // locked
+    expect(result.macros.fatG).toBe(60)      // unlocked — preserved, not zeroed when remaining=0
+    expect(result.unchanged).toBe(true)
   })
 })
 
@@ -372,9 +399,108 @@ describe('rebalanceMacrosForNewCalories — edge cases', () => {
     const locked: MacroLockState = { protein: false, carb: false, fat: false }
     const result = rebalanceMacrosForNewCalories(1200, macros, locked)
     // equal distribution: 400 kcal each → 100g protein, 100g carb, 44g fat
-    expect(result.proteinG).toBeGreaterThan(0)
-    expect(result.carbG).toBeGreaterThan(0)
-    expect(result.fatG).toBeGreaterThan(0)
+    expect(result.macros.proteinG).toBeGreaterThan(0)
+    expect(result.macros.carbG).toBeGreaterThan(0)
+    expect(result.macros.fatG).toBeGreaterThan(0)
+  })
+
+  test('scaling to tiny budget would zero a positive carb — returns original unchanged', () => {
+    // carb=1g(4 kcal) dominates; new=1 kcal → carb share = 1 kcal → round(1/4)=0g
+    // carb was 1g (positive) → zeroed → unchanged
+    const macros: MacroGrams = { proteinG: 0, carbG: 1, fatG: 0 }
+    const locked: MacroLockState = { protein: false, carb: false, fat: false }
+    const result = rebalanceMacrosForNewCalories(1, macros, locked)
+    expect(result.macros).toEqual(macros)
+    expect(result.unchanged).toBe(true)
+  })
+
+  test('scaling where one unlocked macro would be zeroed — returns original unchanged', () => {
+    // protein=0 (not positive), carb=200g, fat=10g; calorie drops from 2000→450
+    // unlocked: protein share = 0 (0 kcal), carb share = 800/(800+90)≈450*0.899=405 kcal→101g
+    // fat share = 90/(890)*450≈45 kcal→5g — both fine; protein starts at 0 → not a positive zeroed
+    // But if fat = 1g (9 kcal) with 2000 budget → scaling to 100 kcal:
+    // protein=100g(400), fat=1g(9), remaining budget 100 kcal shared proportionally:
+    // protein portion = 400/409 * 100 = 97.8 kcal → 24g; fat portion = 9/409 * 100 = 2.2 kcal → 0g
+    // fat is positive (1g) and would become 0 → reject
+    const macros: MacroGrams = { proteinG: 100, carbG: 0, fatG: 1 }
+    const locked: MacroLockState = { protein: false, carb: false, fat: false }
+    const result = rebalanceMacrosForNewCalories(100, macros, locked)
+    expect(result.macros).toEqual(macros)
+    expect(result.unchanged).toBe(true)
+  })
+})
+
+// ─── applyPresetRespectingLocks ───────────────────────────────────────────────
+
+describe('applyPresetRespectingLocks — normal application', () => {
+  const none: MacroLockState = { protein: false, carb: false, fat: false }
+
+  test('no locks → applies preset split to full calorie budget', () => {
+    // maintenance: 30P / 30F / 40C at 2000 kcal
+    // protein = round(2000*0.30/4) = 150g, fat = round(2000*0.30/9) = 67g
+    const macros: MacroGrams = { proteinG: 50, carbG: 50, fatG: 20 }
+    const { macros: out, rejected } = applyPresetRespectingLocks('maintenance', 2000, macros, none)
+    expect(rejected).toBe(false)
+    expect(out.proteinG).toBe(150)
+    expect(out.fatG).toBe(67)
+  })
+
+  test('locked protein is preserved; unlocked macros receive the preset split of remaining budget', () => {
+    // protein locked at 180g (720 kcal); remaining = 2000-720 = 1280 kcal
+    // maintenance unlocked: carb(40%) and fat(30%) → totalPct=70; carb=4/7, fat=3/7
+    const locked: MacroLockState = { protein: true, carb: false, fat: false }
+    const macros: MacroGrams = { proteinG: 180, carbG: 100, fatG: 50 }
+    const { macros: out, rejected } = applyPresetRespectingLocks('maintenance', 2000, macros, locked)
+    expect(rejected).toBe(false)
+    expect(out.proteinG).toBe(180) // locked — unchanged
+    expect(out.carbG).toBeGreaterThan(0)
+    expect(out.fatG).toBeGreaterThan(0)
+  })
+
+  test('all macros locked → no change, not rejected', () => {
+    const locked: MacroLockState = { protein: true, carb: true, fat: true }
+    const macros: MacroGrams = { proteinG: 150, carbG: 200, fatG: 67 }
+    const { macros: out, rejected } = applyPresetRespectingLocks('weight_loss', 2000, macros, locked)
+    expect(rejected).toBe(false)
+    expect(out).toEqual(macros)
+  })
+})
+
+describe('applyPresetRespectingLocks — rejection cases', () => {
+  test('locked macros exhaust budget (remaining <= 0) → rejected, macros unchanged', () => {
+    // protein locked at 500g = 2000 kcal exactly, leaving 0 for carb and fat
+    const locked: MacroLockState = { protein: true, carb: false, fat: false }
+    const macros: MacroGrams = { proteinG: 500, carbG: 100, fatG: 50 }
+    const { macros: out, rejected } = applyPresetRespectingLocks('maintenance', 2000, macros, locked)
+    expect(rejected).toBe(true)
+    expect(out).toEqual(macros)
+  })
+
+  test('locked macros exceed budget → rejected, macros unchanged', () => {
+    // protein locked at 600g = 2400 kcal > 2000 budget
+    const locked: MacroLockState = { protein: true, carb: false, fat: false }
+    const macros: MacroGrams = { proteinG: 600, carbG: 100, fatG: 50 }
+    const { macros: out, rejected } = applyPresetRespectingLocks('maintenance', 2000, macros, locked)
+    expect(rejected).toBe(true)
+    expect(out).toEqual(macros)
+  })
+
+  test('positive unlocked macro rounds to zero under preset → rejected, macros unchanged', () => {
+    // fat=10g locked, remaining=10 kcal; endurance preset: protein=20%, carb=55%
+    // protein share ≈ 10 * (20/75) = 2.7 kcal → round(2.7/4) = 1g (ok)
+    // carb share ≈ 10 * (55/75) = 7.3 kcal → round(7.3/4) = 2g (ok)
+    // Let's construct a case where fat share is tiny:
+    // protein locked at 199g (796 kcal), remaining = 200 kcal
+    // weight_loss preset unlocked: carb(30%) + fat(30%) → equal split = 100 kcal each
+    // fat = round(100/9) = 11g (fine). Let's try remaining=5 kcal:
+    // protein locked at 498g (1992 kcal) in 2000 budget → remaining = 8 kcal
+    // unlocked carb(30%) + fat(30%): each gets 4 kcal → carb=round(4/4)=1g, fat=round(4/9)=0g
+    // fat was 50g (positive) → zeroed → rejected
+    const locked: MacroLockState = { protein: true, carb: false, fat: false }
+    const macros: MacroGrams = { proteinG: 498, carbG: 20, fatG: 50 }
+    const { macros: out, rejected } = applyPresetRespectingLocks('weight_loss', 2000, macros, locked)
+    expect(rejected).toBe(true)
+    expect(out).toEqual(macros)
   })
 })
 
@@ -391,6 +517,7 @@ describe('server-tolerance: 50 kcal rounding window', () => {
     const total = result.macros.proteinG * KCAL_PER_PROTEIN + result.macros.carbG * KCAL_PER_CARB + result.macros.fatG * KCAL_PER_FAT
     expect(Math.abs(total - 2000)).toBeLessThanOrEqual(9) // rounding tolerance
     expect(result.overflow).toBe(false)
+    expect(result.rejected).toBe(false)
   })
 
   test('with two locked macros that fill the budget, reducing the third causes underfill', () => {
@@ -405,13 +532,11 @@ describe('server-tolerance: 50 kcal rounding window', () => {
     expect(2000 - total).toBe(200) // 200 kcal unused
   })
 
-  test('overflow is only flagged when total exceeds budget by >50 kcal (not 1 kcal rounding)', () => {
-    // This ensures small rounding differences (1-50 kcal) do NOT trigger the
-    // "overflow" flag — only server-blocking deviations (>50) do.
+  test('protein set to full budget (500g) is rejected — would zero positive carb and fat bystanders', () => {
+    // protein=500g → 2000 kcal exactly; remaining=0; carb(200g→0) and fat(70g→0) are positive bystanders → rejected
     const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, none, 'protein', 500)
-    // protein=500g → 2000 kcal alone; clamped to floor(2000/4) = 500; carb+fat = 0
-    // total = 2000; delta = 0 → not overflow
-    expect(result.overflow).toBe(false)
+    expect(result.rejected).toBe(true)
+    expect(result.macros).toEqual({ proteinG: 150, carbG: 200, fatG: 70 }) // all unchanged
   })
 })
 

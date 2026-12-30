@@ -1,11 +1,9 @@
 'use client'
 
 import { useState, useMemo, useEffect, useRef, Suspense } from 'react'
-import { useSearchParams, useRouter } from 'next/navigation'
-import { Loader2, AlertCircle, Lock, LockOpen, RotateCcw } from 'lucide-react'
+import { useSearchParams } from 'next/navigation'
+import { AlertCircle, Lock, LockOpen, Loader2, RotateCcw } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
-import { Button } from '@/components/ui/button'
-import { ApplyTargetDialog } from '@/components/nutrition/apply-target-dialog'
 import { cn } from '@/lib/utils'
 import {
   macrosFromSplit,
@@ -13,7 +11,7 @@ import {
   macroCalorieContributions,
   redistributeMacros,
   rebalanceMacrosForNewCalories,
-  MACRO_GOAL_LABELS,
+  applyPresetRespectingLocks,
   MACRO_SPLITS,
   KCAL_PER_PROTEIN,
   KCAL_PER_CARB,
@@ -22,21 +20,18 @@ import {
   type MacroGrams,
   type MacroLockState,
   type MacroField,
-  type MacroTargets,
 } from '@/lib/calculators/macros'
 import { CalculatorSources } from '@/components/calculators/calculator-sources'
-import {
-  buildMacroPayload,
-  FALLBACK_TARGET,
-  type FullNutritionTarget,
-} from '@/lib/calculators/apply-targets'
 
 type Mode = 'A' | 'B'
 
-type ApplyPhase =
-  | { phase: 'idle' }
-  | { phase: 'loading' }
-  | { phase: 'confirm'; existing: FullNutritionTarget; proposed: FullNutritionTarget; existingId: string | null; isFirstTarget: boolean }
+// Neutral arithmetic labels for in-app presets — no goal prescription.
+const PRESET_LABELS: Record<MacroGoal, string> = {
+  weight_loss: 'High protein',
+  maintenance: 'Balanced',
+  muscle_gain: 'Protein + carb',
+  endurance:   'High carb',
+}
 
 const MACRO_GOALS: MacroGoal[] = ['weight_loss', 'maintenance', 'muscle_gain', 'endurance']
 
@@ -173,46 +168,7 @@ function MacroRow({
   )
 }
 
-// Apply a preset to unlocked macros only, preserving locked gram values.
-function applyPresetRespectingLocks(
-  goal:     MacroGoal,
-  calories: number,
-  current:  MacroGrams,
-  locked:   MacroLockState,
-): MacroGrams {
-  const split = MACRO_SPLITS[goal]
-  const result: MacroGrams = { ...current }
-
-  const lockedKcal =
-    (locked.protein ? result.proteinG * KCAL_PER_PROTEIN : 0) +
-    (locked.carb    ? result.carbG    * KCAL_PER_CARB    : 0) +
-    (locked.fat     ? result.fatG     * KCAL_PER_FAT     : 0)
-
-  const remaining = Math.max(0, calories - lockedKcal)
-
-  const unlocked: { field: MacroField; pct: number }[] = []
-  if (!locked.protein) unlocked.push({ field: 'protein', pct: split.proteinPct })
-  if (!locked.carb)    unlocked.push({ field: 'carb',    pct: split.carbPct })
-  if (!locked.fat)     unlocked.push({ field: 'fat',     pct: split.fatPct })
-
-  if (unlocked.length === 0) return result
-
-  const totalPct = unlocked.reduce((sum, u) => sum + u.pct, 0)
-
-  for (const { field, pct } of unlocked) {
-    const fKcal = totalPct > 0 ? remaining * (pct / totalPct) : remaining / unlocked.length
-    const kcalPerG = field === 'fat' ? KCAL_PER_FAT : (field === 'carb' ? KCAL_PER_CARB : KCAL_PER_PROTEIN)
-    const grams = Math.max(0, Math.round(fKcal / kcalPerG))
-    if (field === 'protein') result.proteinG = grams
-    if (field === 'carb')    result.carbG    = grams
-    if (field === 'fat')     result.fatG     = grams
-  }
-
-  return result
-}
-
 function MacrosContent() {
-  const router = useRouter()
   const searchParams = useSearchParams()
 
   const [mode, setMode] = useState<Mode>('A')
@@ -222,23 +178,23 @@ function MacrosContent() {
   const [macros, setMacros] = useState<MacroGrams>({ proteinG: 0, carbG: 0, fatG: 0 })
   const [locked, setLocked] = useState<MacroLockState>({ protein: false, carb: false, fat: false })
   const [preset, setPreset] = useState<MacroGoal>('maintenance')
+  const [rejectMsg, setRejectMsg] = useState<string | null>(null)
+  const [calRebalanceMsg, setCalRebalanceMsg] = useState<string | null>(null)
+  const [bSwitchError, setBSwitchError] = useState<string | null>(null)
   const initializedRef = useRef(false)
   const prevCaloriesNumRef = useRef<number | null>(null)
   const lockedRef = useRef(locked)
   useEffect(() => { lockedRef.current = locked }, [locked])
+  const macrosRef = useRef(macros)
+  useEffect(() => { macrosRef.current = macros }, [macros])
 
   // ── Mode B state ──────────────────────────────────────────────────────────
   const [bProteinStr, setBProteinStr] = useState('')
   const [bCarbStr,    setBCarbStr]    = useState('')
   const [bFatStr,     setBFatStr]     = useState('')
-
-  // ── Shared state ──────────────────────────────────────────────────────────
-  const [applyPhase, setApplyPhase] = useState<ApplyPhase>({ phase: 'idle' })
-  const [applyError, setApplyError] = useState<string | null>(null)
+  const [bLocked, setBLocked] = useState<MacroLockState>({ protein: false, carb: false, fat: false })
 
   // Update calorie input when URL param changes (e.g. from TDEE page).
-  // We deliberately do NOT reset initializedRef here — a new calorie target
-  // from the TDEE page should rebalance existing macros, not wipe them.
   useEffect(() => {
     const fromUrl = searchParams.get('calories')
     if (fromUrl) {
@@ -274,7 +230,15 @@ function MacrosContent() {
 
     if (caloriesNum !== prevCaloriesNumRef.current) {
       prevCaloriesNumRef.current = caloriesNum
-      setMacros(prev => rebalanceMacrosForNewCalories(caloriesNum, prev, lockedRef.current))
+      const { macros: newMacros, unchanged } = rebalanceMacrosForNewCalories(caloriesNum, macrosRef.current, lockedRef.current)
+      setMacros(newMacros)
+      const lk = lockedRef.current
+      const allLocked = lk.protein && lk.carb && lk.fat
+      if (unchanged && !allLocked) {
+        setCalRebalanceMsg('Calorie target changed but macros could not be rebalanced — a macro would have been zeroed. Adjust macros manually.')
+      } else {
+        setCalRebalanceMsg(null)
+      }
     }
   // preset omitted — init uses whatever preset is active at first valid calorie
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -289,14 +253,27 @@ function MacrosContent() {
   const calorieDelta = caloriesNum != null ? contributions.totalKcal - caloriesNum : 0
   const overflow  = caloriesNum != null && calorieDelta >  50
   const underfill = caloriesNum != null && calorieDelta < -50
-  const totalOutOfRange = overflow || underfill
 
-  // Apply is also blocked when the target is below the evidence-based clinical floor.
-  const belowClinicalFloor = caloriesNum != null && caloriesNum < 1200
+  const allMacrosLocked = locked.protein && locked.carb && locked.fat
+
+  // True when all macros are locked and their implied kcal differs from the calorie target by > 50.
+  const allLockedCalMismatch = useMemo(() => {
+    if (!caloriesNum || !allMacrosLocked) return false
+    return Math.abs(contributions.totalKcal - caloriesNum) > 50
+  }, [caloriesNum, allMacrosLocked, contributions.totalKcal])
+
+  // True when locked macros alone exceed the current calorie target.
+  const lockedMacrosExceedCalories = useMemo(() => {
+    if (!caloriesNum) return false
+    const lockedKcal =
+      (locked.protein ? macros.proteinG * KCAL_PER_PROTEIN : 0) +
+      (locked.carb    ? macros.carbG    * KCAL_PER_CARB    : 0) +
+      (locked.fat     ? macros.fatG     * KCAL_PER_FAT     : 0)
+    return lockedKcal > caloriesNum
+  }, [caloriesNum, locked, macros])
 
   const sliderMax = useMemo(() => {
     if (!caloriesNum) return { protein: 300, carb: 300, fat: 150 }
-    // Per-field max accounts for locked macros so sliders can't reach impossible values.
     const lockedProteinKcal = locked.protein ? macros.proteinG * KCAL_PER_PROTEIN : 0
     const lockedCarbKcal    = locked.carb    ? macros.carbG    * KCAL_PER_CARB    : 0
     const lockedFatKcal     = locked.fat     ? macros.fatG     * KCAL_PER_FAT     : 0
@@ -310,11 +287,17 @@ function MacrosContent() {
   function handleMacroChange(field: MacroField, newValueG: number) {
     if (!caloriesNum) return
     const result = redistributeMacros(caloriesNum, macros, locked, field, newValueG)
-    setMacros(result.macros)
+    if (!result.rejected) {
+      setMacros(result.macros)
+      setRejectMsg(null)
+    } else {
+      setRejectMsg('Edit not applied — value would exceed the calorie budget or zero another macro.')
+    }
   }
 
   function toggleLock(field: keyof MacroLockState) {
     setLocked(prev => ({ ...prev, [field]: !prev[field] }))
+    setRejectMsg(null)
   }
 
   function applyPresetToModeA(goal: MacroGoal) {
@@ -322,8 +305,12 @@ function MacrosContent() {
     if (!caloriesNum) return
     const anyLocked = locked.protein || locked.carb || locked.fat
     if (anyLocked) {
-      // Preserve locked values; apply preset proportionally to unlocked macros
-      setMacros(applyPresetRespectingLocks(goal, caloriesNum, macros, locked))
+      const { macros: newMacros, rejected } = applyPresetRespectingLocks(goal, caloriesNum, macros, locked)
+      setMacros(newMacros)
+      if (rejected) {
+        setRejectMsg('Preset not applied — locked macros leave no budget for the remaining macros, or a macro would have been zeroed.')
+        return
+      }
     } else {
       const s = MACRO_SPLITS[goal]
       const r = macrosFromSplit(caloriesNum, s.proteinPct, s.fatPct, s.carbPct)
@@ -331,34 +318,19 @@ function MacrosContent() {
         setMacros({ proteinG: r.targets.proteinG, carbG: r.targets.carbohydrateG, fatG: r.targets.fatG })
       }
     }
+    setRejectMsg(null)
   }
 
   function resetModeA() {
     if (!caloriesNum) return
-    // Reset clears all locks and applies the preset fresh
     setLocked({ protein: false, carb: false, fat: false })
     const s = MACRO_SPLITS[preset]
     const r = macrosFromSplit(caloriesNum, s.proteinPct, s.fatPct, s.carbPct)
     if (r.ok) {
       setMacros({ proteinG: r.targets.proteinG, carbG: r.targets.carbohydrateG, fatG: r.targets.fatG })
     }
+    setRejectMsg(null)
   }
-
-  // Build MacroTargets for Mode A apply flow
-  const modeATargets: MacroTargets | null = useMemo(() => {
-    if (!caloriesNum) return null
-    const { proteinKcal, carbKcal, fatKcal } = contributions
-    const total = contributions.totalKcal
-    return {
-      calories:      caloriesNum,
-      proteinG:      macros.proteinG,
-      carbohydrateG: macros.carbG,
-      fatG:          macros.fatG,
-      proteinPct:    total > 0 ? Math.round(proteinKcal / total * 100) : 0,
-      carbPct:       total > 0 ? Math.round(carbKcal    / total * 100) : 0,
-      fatPct:        total > 0 ? Math.round(fatKcal     / total * 100) : 0,
-    }
-  }, [caloriesNum, macros, contributions])
 
   // ── Mode B derived ────────────────────────────────────────────────────────
   const bGrams = useMemo(() => {
@@ -384,91 +356,41 @@ function MacrosContent() {
     return macroCalorieContributions(bGrams.proteinG, bGrams.carbG, bGrams.fatG)
   }, [bGrams])
 
-  const modeBTargets: MacroTargets | null = useMemo(() => {
-    if (!bCalories || bCalories < 1200 || bCalories > 15000) return null
-    if (bGrams.proteinG == null || bGrams.carbG == null || bGrams.fatG == null) return null
-    const { proteinKcal, carbKcal, fatKcal } = bContributions!
-    return {
-      calories:      bCalories,
-      proteinG:      bGrams.proteinG,
-      carbohydrateG: bGrams.carbG,
-      fatG:          bGrams.fatG,
-      proteinPct: Math.round(proteinKcal / bCalories * 100),
-      carbPct:    Math.round(carbKcal    / bCalories * 100),
-      fatPct:     Math.round(fatKcal     / bCalories * 100),
-    }
-  }, [bCalories, bGrams, bContributions])
-
-  // ── Mode switching — preserve values across transitions ───────────────────
+  // ── Mode switching — preserve values and locks across transitions ──────────
   function handleModeSwitch(newMode: Mode) {
     if (newMode === mode) return
 
     if (newMode === 'B' && mode === 'A' && calValid) {
-      // Carry Mode A's current grams into Mode B inputs
       setBProteinStr(String(macros.proteinG))
       setBCarbStr(String(macros.carbG))
       setBFatStr(String(macros.fatG))
-    } else if (newMode === 'A' && mode === 'B' && bCalories != null && bCalories >= 400 && bCalories <= 15000) {
-      // Carry Mode B's calculated values into Mode A
+      setBLocked({ ...locked })
+    } else if (newMode === 'A' && mode === 'B') {
+      // Refuse the switch and show a reason when B total is invalid or out of range.
+      if (bCalories == null) {
+        setBSwitchError('Enter all three gram values before switching to Fixed calories.')
+        return
+      }
+      if (bCalories < 400) {
+        setBSwitchError(`Total is ${bCalories} kcal — minimum is 400 kcal. Increase your gram values first.`)
+        return
+      }
+      if (bCalories > 15000) {
+        setBSwitchError(`Total is ${bCalories.toLocaleString()} kcal — maximum is 15 000 kcal. Reduce your gram values first.`)
+        return
+      }
       setCaloriesStr(String(bCalories))
       if (bGrams.proteinG != null && bGrams.carbG != null && bGrams.fatG != null) {
         setMacros({ proteinG: bGrams.proteinG, carbG: bGrams.carbG, fatG: bGrams.fatG })
         initializedRef.current = true
         prevCaloriesNumRef.current = bCalories
       }
+      setLocked({ ...bLocked })
     }
 
     setMode(newMode)
-  }
-
-  // ── Apply flow ────────────────────────────────────────────────────────────
-  const activeTargets = mode === 'A' ? modeATargets : modeBTargets
-
-  async function startApplyMacros() {
-    if (!activeTargets) return
-    setApplyError(null)
-    setApplyPhase({ phase: 'loading' })
-    try {
-      const res = await fetch('/api/nutrition/targets')
-      if (!res.ok) {
-        setApplyPhase({ phase: 'idle' })
-        setApplyError('Unable to load current goals. Please try again.')
-        return
-      }
-      const { target } = await res.json() as { target: (FullNutritionTarget & { id: string }) | null }
-      const existing = target ?? FALLBACK_TARGET
-      setApplyPhase({
-        phase: 'confirm',
-        existing,
-        proposed: buildMacroPayload(existing, activeTargets),
-        existingId: target?.id ?? null,
-        isFirstTarget: target === null,
-      })
-    } catch {
-      setApplyPhase({ phase: 'idle' })
-      setApplyError('Unable to load current goals. Please check your connection.')
-    }
-  }
-
-  async function handleApplyConfirm(): Promise<{ ok: boolean; error?: string }> {
-    if (applyPhase.phase !== 'confirm') return { ok: false, error: 'Invalid state.' }
-    const { proposed, existingId } = applyPhase
-    const payload = { ...proposed, existingTargetId: existingId }
-    try {
-      const res = await fetch('/api/nutrition/targets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { error?: string }
-        return { ok: false, error: data.error ?? 'Failed to save goals.' }
-      }
-      router.refresh()
-      return { ok: true }
-    } catch {
-      return { ok: false, error: 'Network error. Please try again.' }
-    }
+    setRejectMsg(null)
+    setBSwitchError(null)
   }
 
   const gramInputClass =
@@ -485,7 +407,7 @@ function MacrosContent() {
       />
 
       {/* Mode toggle */}
-      <div className="mt-6 flex gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800">
+      <div className="mt-6 flex gap-1 p-1 rounded-xl bg-zinc-100 dark:bg-zinc-800" role="tablist">
         <button
           onClick={() => handleModeSwitch('A')}
           className={cn(
@@ -510,6 +432,14 @@ function MacrosContent() {
         </button>
       </div>
 
+      {/* B→A switch error (shown when user tries to switch but B total is invalid) */}
+      {bSwitchError && mode === 'B' && (
+        <div className="mt-2 flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/30 px-3 py-2">
+          <AlertCircle className="size-3.5 text-amber-500 shrink-0 mt-0.5" />
+          <p className="text-xs text-amber-700 dark:text-amber-400">{bSwitchError}</p>
+        </div>
+      )}
+
       {/* ── Mode A ── */}
       {mode === 'A' && (
         <div className="mt-4 space-y-4">
@@ -531,13 +461,26 @@ function MacrosContent() {
             />
             {calTooLow  && <p className="text-xs text-red-500 mt-1.5">Minimum is 400 kcal.</p>}
             {calTooHigh && <p className="text-xs text-red-500 mt-1.5">Maximum is 15 000 kcal.</p>}
+            {lockedMacrosExceedCalories && (
+              <p className="text-xs text-amber-600 dark:text-amber-500 mt-1.5">
+                Locked macros exceed this target — unlock a macro to adjust.
+              </p>
+            )}
+            {allLockedCalMismatch && !lockedMacrosExceedCalories && (
+              <p className="text-xs text-amber-600 dark:text-amber-500 mt-1.5">
+                All macros are locked — macros reflect the previous target. Unlock a macro to rebalance.
+              </p>
+            )}
+            {calRebalanceMsg && (
+              <p className="text-xs text-amber-600 dark:text-amber-500 mt-1.5">{calRebalanceMsg}</p>
+            )}
           </div>
 
           {/* Goal presets + reset */}
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
             <div className="flex items-center justify-between">
               <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
-                Preset
+                Starting ratio
               </p>
               <button
                 type="button"
@@ -569,7 +512,7 @@ function MacrosContent() {
                       'text-sm font-semibold leading-tight',
                       active ? 'text-emerald-700 dark:text-emerald-400' : 'text-zinc-800 dark:text-zinc-200'
                     )}>
-                      {MACRO_GOAL_LABELS[goal]}
+                      {PRESET_LABELS[goal]}
                     </p>
                     <p className="text-xs text-zinc-400 mt-0.5">
                       {s.proteinPct}P / {s.fatPct}F / {s.carbPct}C
@@ -580,11 +523,11 @@ function MacrosContent() {
             </div>
             {anyLocked ? (
               <p className="text-xs text-zinc-400">
-                Preset applied to unlocked macros — locked values are preserved. Reset to clear all locks.
+                Ratio applied to unlocked macros — locked values are preserved. Reset to clear all locks.
               </p>
             ) : (
               <p className="text-xs text-zinc-400">
-                Presets are starting points — adjust sliders below or lock individual macros.
+                Starting ratios are adjustable — move sliders or lock individual macros.
               </p>
             )}
           </div>
@@ -601,6 +544,13 @@ function MacrosContent() {
                   <span className="text-xs text-zinc-400">= locked, won&apos;t redistribute</span>
                 </div>
               </div>
+
+              {rejectMsg && (
+                <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/30 px-3 py-2.5">
+                  <AlertCircle className="size-3.5 text-amber-500 shrink-0 mt-0.5" />
+                  <p className="text-xs text-amber-700 dark:text-amber-400">{rejectMsg}</p>
+                </div>
+              )}
 
               <MacroRow
                 field="protein"
@@ -713,36 +663,6 @@ function MacrosContent() {
                   )}
                 </div>
               </div>
-
-              {/* Apply */}
-              <div className="pt-1 space-y-2">
-                {applyError && (
-                  <div className="flex items-start gap-2 rounded-xl bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800/40 px-3 py-2">
-                    <AlertCircle className="size-3.5 text-red-500 shrink-0 mt-0.5" />
-                    <p className="text-xs text-red-700 dark:text-red-400">{applyError}</p>
-                  </div>
-                )}
-                <Button
-                  onClick={startApplyMacros}
-                  disabled={applyPhase.phase === 'loading' || !modeATargets || totalOutOfRange || belowClinicalFloor}
-                  className="w-full"
-                >
-                  {applyPhase.phase === 'loading'
-                    ? <><Loader2 className="size-4 animate-spin" /> Loading current goals…</>
-                    : 'Apply to Nutrition Goals'}
-                </Button>
-                {totalOutOfRange && !belowClinicalFloor && (
-                  <p className="text-xs text-zinc-400 text-center">
-                    Macro total must be within 50 kcal of the calorie target before applying.
-                  </p>
-                )}
-                {belowClinicalFloor && (
-                  <p className="text-xs text-amber-600 dark:text-amber-500 text-center">
-                    Targets below 1 200 kcal/day cannot be applied as nutrition goals.
-                    Consider consulting a registered dietitian.
-                  </p>
-                )}
-              </div>
             </div>
           )}
 
@@ -767,20 +687,43 @@ function MacrosContent() {
             </p>
             <div className="grid grid-cols-3 gap-2">
               {([
-                { label: 'Protein (g)', value: bProteinStr, onChange: setBProteinStr },
-                { label: 'Carbs (g)',   value: bCarbStr,    onChange: setBCarbStr    },
-                { label: 'Fat (g)',     value: bFatStr,     onChange: setBFatStr     },
-              ] as const).map(({ label, value, onChange }) => (
-                <div key={label}>
-                  <label className="text-xs text-zinc-400 block mb-1 text-center">{label}</label>
+                { label: 'Protein', field: 'protein' as MacroField, value: bProteinStr, onChange: setBProteinStr },
+                { label: 'Carbs',   field: 'carb'    as MacroField, value: bCarbStr,    onChange: setBCarbStr    },
+                { label: 'Fat',     field: 'fat'      as MacroField, value: bFatStr,     onChange: setBFatStr     },
+              ]).map(({ label, field, value, onChange }) => (
+                <div key={label} className="flex flex-col items-center gap-1">
+                  <div className="flex items-center gap-1 mb-0.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const isLocking = !bLocked[field]
+                        if (isLocking) {
+                          const n = Number(value.trim())
+                          if (value.trim() === '' || !Number.isInteger(n) || n < 0) return
+                        }
+                        setBLocked(prev => ({ ...prev, [field]: !prev[field] }))
+                      }}
+                      title={bLocked[field] ? `Unlock ${label}` : `Lock ${label}`}
+                      className={cn(
+                        'flex items-center justify-center size-5 rounded border transition-colors shrink-0',
+                        bLocked[field]
+                          ? 'border-zinc-400 dark:border-zinc-500 bg-zinc-100 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300'
+                          : 'border-zinc-200 dark:border-zinc-700 text-zinc-300 dark:text-zinc-600 hover:border-zinc-300'
+                      )}
+                    >
+                      {bLocked[field] ? <Lock className="size-2.5" /> : <LockOpen className="size-2.5" />}
+                    </button>
+                    <label className="text-xs text-zinc-400 text-center">{label} (g)</label>
+                  </div>
                   <input
                     type="number"
                     inputMode="numeric"
                     value={value}
-                    onChange={e => onChange(e.target.value)}
+                    disabled={bLocked[field]}
+                    onChange={e => { onChange(e.target.value); setBSwitchError(null) }}
                     placeholder="0"
                     min={0}
-                    className={gramInputClass}
+                    className={cn(gramInputClass, bLocked[field] && 'opacity-50 cursor-not-allowed')}
                   />
                 </div>
               ))}
@@ -828,29 +771,11 @@ function MacrosContent() {
                   <AlertCircle className="size-3.5 text-amber-500 shrink-0 mt-0.5" />
                   <p className="text-xs text-amber-700 dark:text-amber-400">
                     {bCalories < 1200
-                      ? 'Total is below 1 200 kcal — values cannot be applied as nutrition goals. Consider consulting a registered dietitian.'
-                      : 'Total exceeds 15 000 kcal — values cannot be applied to nutrition goals.'}
+                      ? 'Total is below 1 200 kcal — extremely low intakes may not meet nutritional needs. Consult a registered dietitian.'
+                      : 'Total exceeds 15 000 kcal — values are outside the typical supported range.'}
                   </p>
                 </div>
               )}
-
-              <div className="space-y-2">
-                {applyError && (
-                  <div className="flex items-start gap-2 rounded-xl bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800/40 px-3 py-2">
-                    <AlertCircle className="size-3.5 text-red-500 shrink-0 mt-0.5" />
-                    <p className="text-xs text-red-700 dark:text-red-400">{applyError}</p>
-                  </div>
-                )}
-                <Button
-                  onClick={startApplyMacros}
-                  disabled={applyPhase.phase === 'loading' || !modeBTargets}
-                  className="w-full"
-                >
-                  {applyPhase.phase === 'loading'
-                    ? <><Loader2 className="size-4 animate-spin" /> Loading current goals…</>
-                    : 'Apply to Nutrition Goals'}
-                </Button>
-              </div>
             </div>
           )}
 
@@ -873,17 +798,6 @@ function MacrosContent() {
           { label: 'Protein intake for muscle gain — ACSM/AND/DC Joint Position Statement (2016)', href: 'https://pubmed.ncbi.nlm.nih.gov/26891166/' },
         ]} />
       </div>
-
-      {applyPhase.phase === 'confirm' && (
-        <ApplyTargetDialog
-          mode="macros"
-          existing={applyPhase.existing}
-          proposed={applyPhase.proposed}
-          isFirstTarget={applyPhase.isFirstTarget}
-          onConfirm={handleApplyConfirm}
-          onClose={() => setApplyPhase({ phase: 'idle' })}
-        />
-      )}
     </div>
   )
 }

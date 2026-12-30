@@ -126,10 +126,6 @@ export function ApplyTargetDialog({ mode, existing, proposed, isFirstTarget, onC
                 </div>
               )}
 
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Statistical estimate for healthy adults. Not a substitute for advice from a registered dietitian or healthcare provider.
-              </p>
-
               <div className="flex gap-3 pt-1">
                 <Button variant="secondary" onClick={onClose} disabled={phase === 'saving'} className="flex-1">
                   Cancel
@@ -200,10 +196,6 @@ export function ApplyTargetDialog({ mode, existing, proposed, isFirstTarget, onC
                   </p>
                 </div>
               )}
-
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                Statistical estimate for healthy adults. Not a substitute for advice from a registered dietitian or healthcare provider.
-              </p>
 
               <div className="flex gap-3 pt-1">
                 <Button variant="secondary" onClick={onClose} disabled={phase === 'saving'} className="flex-1">

@@ -1,52 +1,30 @@
 'use client'
 
 import { useState, useEffect, useMemo } from 'react'
-import Link from 'next/link'
-import { useRouter } from 'next/navigation'
-import { ArrowRight, Loader2, AlertCircle, Info, CheckCircle2, ChevronDown, ChevronUp } from 'lucide-react'
+import { Loader2, AlertCircle, Info, ChevronDown, ChevronUp } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { BodyStatsInput } from '@/components/ui/body-stats-input'
-import { ApplyTargetDialog } from '@/components/nutrition/apply-target-dialog'
 import { cn } from '@/lib/utils'
 import {
   calcTDEE,
   calcKatchMcArdle,
   calcLeanMassKg,
   isValidBodyFatPct,
-  calorieProjections,
   tdeeAllLevels,
   ACTIVITY_LABELS,
   ACTIVITY_MULTIPLIERS,
   type CalculatorSex,
   type ActivityLevel,
 } from '@/lib/calculators/tdee'
-import {
-  buildCaloriePayload,
-  macroReconciliation,
-  type FullNutritionTarget,
-} from '@/lib/calculators/apply-targets'
 import { CalculatorSources } from '@/components/calculators/calculator-sources'
 
 type ProfileBioSex = 'male' | 'female' | 'prefer_not_to_say'
-
-type ApplyPhase =
-  | { phase: 'idle' }
-  | { phase: 'loading'; calories: number }
-  | { phase: 'confirm'; existing: FullNutritionTarget; proposed: FullNutritionTarget; existingId: string | null; isFirstTarget: boolean }
 
 const ACTIVITY_LEVELS: ActivityLevel[] = [
   'sedentary', 'light', 'moderate', 'active', 'very_active',
 ]
 
-const SECTION_LABELS: Record<string, string> = {
-  maintenance:       'Maintenance',
-  weight_management: 'Weight management',
-  muscle_gain:       'Muscle gain',
-}
-
 export default function TDEEPage() {
-  const router = useRouter()
-
   const [profileLoading, setProfileLoading] = useState(true)
   const [profileSex, setProfileSex] = useState<ProfileBioSex | null>(null)
 
@@ -58,9 +36,6 @@ export default function TDEEPage() {
   const [hasProfileStats, setHasProfileStats] = useState(false)
   const [bodyFatPctStr, setBodyFatPctStr] = useState('')
   const [showComparison, setShowComparison] = useState(false)
-
-  const [applyPhase, setApplyPhase] = useState<ApplyPhase>({ phase: 'idle' })
-  const [applyError, setApplyError] = useState<string | null>(null)
 
   useEffect(() => {
     fetch('/api/profile')
@@ -108,85 +83,9 @@ export default function TDEEPage() {
     return tdeeAllLevels(tdeeResult.bmr)
   }, [tdeeResult])
 
-  const projections = useMemo(() => {
-    if (!tdeeResult?.ok) return []
-    return calorieProjections(tdeeResult.tdee, tdeeResult.sex)
-  }, [tdeeResult])
-
-  const projectionsBySection = useMemo(() => {
-    const sections: Record<string, typeof projections> = {}
-    for (const p of projections) {
-      if (!sections[p.section]) sections[p.section] = []
-      sections[p.section].push(p)
-    }
-    return sections
-  }, [projections])
-
   const isMinor = tdeeResult != null && !tdeeResult.ok && tdeeResult.reason === 'minor'
   const hasValidationError = tdeeResult != null && !tdeeResult.ok && !isMinor
   const missingInputs = !sex || weightKg == null || heightCm == null || age.trim() === ''
-
-  async function startApplyCalories(calories: number) {
-    setApplyError(null)
-    setApplyPhase({ phase: 'loading', calories })
-    try {
-      const res = await fetch('/api/nutrition/targets')
-      if (!res.ok) {
-        setApplyPhase({ phase: 'idle' })
-        setApplyError('Unable to load current goals. Please try again.')
-        return
-      }
-      const { target } = await res.json() as { target: (FullNutritionTarget & { id: string }) | null }
-
-      // First-time users have no macros to reconcile — guide them through full macro setup.
-      if (target === null) {
-        setApplyPhase({ phase: 'idle' })
-        router.push(`/calculators/macros?calories=${calories}`)
-        return
-      }
-
-      // If the new calorie goal is incompatible with existing macros, redirect to the
-      // macro calculator so the user can explicitly reconcile before saving.
-      const proposed = buildCaloriePayload(target, calories)
-      if (!macroReconciliation(proposed).withinTolerance) {
-        setApplyPhase({ phase: 'idle' })
-        router.push(`/calculators/macros?calories=${calories}`)
-        return
-      }
-
-      setApplyPhase({
-        phase: 'confirm',
-        existing: target,
-        proposed,
-        existingId: target.id,
-        isFirstTarget: false,
-      })
-    } catch {
-      setApplyPhase({ phase: 'idle' })
-      setApplyError('Unable to load current goals. Please check your connection.')
-    }
-  }
-
-  async function handleApplyConfirm(): Promise<{ ok: boolean; error?: string }> {
-    if (applyPhase.phase !== 'confirm') return { ok: false, error: 'Invalid state.' }
-    const { proposed, existingId } = applyPhase
-    const payload = { ...proposed, existingTargetId: existingId }
-    try {
-      const res = await fetch('/api/nutrition/targets', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { error?: string }
-        return { ok: false, error: data.error ?? 'Failed to save goals.' }
-      }
-      router.refresh()
-      return { ok: true }
-    } catch {
-      return { ok: false, error: 'Network error. Please try again.' }
-    }
-  }
 
   return (
     <div className="mx-auto max-w-lg px-4 py-8 md:px-8">
@@ -516,92 +415,6 @@ export default function TDEEPage() {
               </div>
             )}
 
-            {/* Calorie projections — section-grouped */}
-            <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4">
-              <div>
-                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
-                  Calorie projections
-                </p>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Tap a row to use in the Macro Goals calculator, or apply directly as your calorie goal.
-                </p>
-              </div>
-
-              {applyError && (
-                <div className="flex items-start gap-2 rounded-xl bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800/40 px-3 py-2.5">
-                  <AlertCircle className="size-3.5 text-red-500 shrink-0 mt-0.5" />
-                  <p className="text-xs text-red-700 dark:text-red-400">{applyError}</p>
-                </div>
-              )}
-
-              {(['maintenance', 'weight_management', 'muscle_gain'] as const).map(section => {
-                const rows = projectionsBySection[section]
-                if (!rows?.length) return null
-                return (
-                  <div key={section}>
-                    <p className="text-xs font-semibold text-zinc-400 mb-2">{SECTION_LABELS[section]}</p>
-                    <div className="space-y-2">
-                      {rows.map(proj => {
-                        const isLoadingThis = applyPhase.phase === 'loading' && applyPhase.calories === proj.calories
-                        const anyLoading = applyPhase.phase === 'loading'
-                        return (
-                          <div key={proj.id}>
-                            <Link
-                              href={`/calculators/macros?calories=${proj.calories}`}
-                              className="flex items-center gap-3 rounded-xl border border-zinc-100 dark:border-zinc-800 hover:border-emerald-400 dark:hover:border-emerald-600 px-4 py-3 transition-colors group"
-                            >
-                              <div className="flex-1 min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <p className="text-sm font-semibold text-zinc-900 dark:text-white">{proj.label}</p>
-                                  {proj.floorApplied && (
-                                    <span className="text-[10px] font-semibold bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 px-1.5 py-0.5 rounded-full leading-none">
-                                      Floor
-                                    </span>
-                                  )}
-                                </div>
-                                <p className="text-xs text-zinc-400 leading-tight mt-0.5">{proj.description}</p>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <p className="text-xl font-black text-zinc-900 dark:text-white">
-                                  {proj.calories.toLocaleString()}
-                                </p>
-                                <p className="text-xs text-zinc-400">kcal</p>
-                              </div>
-                              <ArrowRight className="size-4 text-zinc-300 dark:text-zinc-600 group-hover:text-emerald-500 transition-colors shrink-0" />
-                            </Link>
-
-                            <div className="flex items-center gap-2 mt-1 px-1">
-                              <button
-                                onClick={() => startApplyCalories(proj.calories)}
-                                disabled={anyLoading}
-                                className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 disabled:opacity-50 disabled:cursor-not-allowed py-1"
-                              >
-                                {isLoadingThis
-                                  ? <Loader2 className="size-3 animate-spin" />
-                                  : <CheckCircle2 className="size-3" />
-                                }
-                                Apply as calorie goal
-                              </button>
-                            </div>
-
-                            {proj.floorApplied && (
-                              <div className="flex items-start gap-2 mt-0.5 px-1">
-                                <AlertCircle className="size-3 text-amber-500 shrink-0 mt-0.5" />
-                                <p className="text-xs text-amber-600 dark:text-amber-500 leading-snug">
-                                  Adjusted to the recommended minimum of {proj.calories.toLocaleString()} kcal/day.
-                                  This floor is not automatically safe for everyone — consult a healthcare provider.
-                                </p>
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-
             <p className="text-xs text-zinc-400 text-center px-2 leading-relaxed">
               All values are statistical estimates. Actual energy needs depend on factors these formulas do not capture.
             </p>
@@ -614,16 +427,6 @@ export default function TDEEPage() {
         )}
       </div>
 
-      {applyPhase.phase === 'confirm' && (
-        <ApplyTargetDialog
-          mode="calorie"
-          existing={applyPhase.existing}
-          proposed={applyPhase.proposed}
-          isFirstTarget={applyPhase.isFirstTarget}
-          onConfirm={handleApplyConfirm}
-          onClose={() => setApplyPhase({ phase: 'idle' })}
-        />
-      )}
     </div>
   )
 }
