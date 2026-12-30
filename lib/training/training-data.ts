@@ -2,16 +2,15 @@ import { prisma } from '@/lib/prisma'
 
 export async function getTrainingData(userId: string) {
   try {
-    const [recent, planned, allPrograms, templateCount, inProgressWorkout] = await Promise.all([
+    const [recent, hiddenCount, planned, allPrograms, templateCount, inProgressWorkout] = await Promise.all([
       // Completed workouts only — in-progress is fetched and displayed separately
       prisma.workout.findMany({
-        where: { userId, status: 'completed' },
+        where: { userId, status: 'completed', hiddenFromRecent: false },
         orderBy: { completedAt: 'desc' },
-        take: 2,
-        include: {
-          exercises: { select: { exerciseId: true }, take: 3 },
-        },
+        take: 10,
+        include: { _count: { select: { exercises: true } } },
       }),
+      prisma.workout.count({ where: { userId, status: 'completed', hiddenFromRecent: true } }),
       prisma.workout.findMany({
         where: { userId, status: 'planned' },
         orderBy: { scheduledDate: 'asc' },
@@ -44,6 +43,7 @@ export async function getTrainingData(userId: string) {
     const activeProgram = allPrograms.find(p => p.isActive) ?? null
     return {
       recent,
+      hiddenCount,
       planned,
       activeProgram,
       allPrograms,
@@ -53,6 +53,7 @@ export async function getTrainingData(userId: string) {
   } catch {
     return {
       recent: [],
+      hiddenCount: 0,
       planned: [],
       activeProgram: null,
       allPrograms: [],

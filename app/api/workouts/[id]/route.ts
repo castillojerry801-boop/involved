@@ -6,6 +6,7 @@ import { getExerciseById } from '@/lib/exercises'
 import { resolveExerciseMeta } from '@/lib/ymove/resolver'
 import { cleanGroups, groupId } from '@/lib/training/groups'
 import { linkOrCreateHealthActivity } from '@/lib/health/link-workout'
+import { deleteWorkoutWithReconciliation } from '@/lib/training/delete-workout'
 
 type Params = { params: Promise<{ id: string }> }
 
@@ -121,6 +122,7 @@ interface PatchWorkoutBody {
   notes?: string
   scheduledDate?: string
   durationTargetMinutes?: number | null
+  hiddenFromRecent?: boolean
 }
 
 export async function PATCH(req: NextRequest, { params }: Params) {
@@ -132,6 +134,10 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const body = await req.json() as PatchWorkoutBody
 
   try {
+    if ('hiddenFromRecent' in body && typeof body.hiddenFromRecent !== 'boolean') {
+      return Response.json({ error: 'hiddenFromRecent must be a boolean' }, { status: 400 })
+    }
+
     const existing = await getWorkoutForUser(id, user.id)
     if (!existing) return Response.json({ error: 'Not found' }, { status: 404 })
 
@@ -142,6 +148,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (body.notes !== undefined) updates.notes = body.notes.trim() || null
     if (body.scheduledDate !== undefined) updates.scheduledDate = new Date(body.scheduledDate)
     if (body.durationTargetMinutes !== undefined) updates.durationTargetMinutes = body.durationTargetMinutes
+    if (typeof body.hiddenFromRecent === 'boolean') updates.hiddenFromRecent = body.hiddenFromRecent
 
     if (body.status === 'in_progress' && existing.status === 'planned') {
       updates.status = 'in_progress'
@@ -202,10 +209,8 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   const { id } = await params
 
   try {
-    const existing = await prisma.workout.findFirst({ where: { id, userId: user.id } })
-    if (!existing) return Response.json({ error: 'Not found' }, { status: 404 })
-
-    await prisma.workout.delete({ where: { id } })
+    const result = await deleteWorkoutWithReconciliation(id, user.id, prisma)
+    if (!result.ok) return Response.json({ error: result.error ?? 'Not found' }, { status: 404 })
     return Response.json({ success: true })
   } catch {
     return Response.json({ error: 'Failed to delete workout' }, { status: 500 })

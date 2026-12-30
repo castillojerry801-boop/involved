@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { NutritionSharing } from '@/components/trainer/NutritionSharing'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Dumbbell, Plus, ChevronRight, BookOpen, ClipboardList, Calendar, PlayCircle, CheckCircle2, Zap, LayoutTemplate, BarChart2, Calculator, Target, MessageCircle } from 'lucide-react'
+import { Dumbbell, Plus, ChevronRight, BookOpen, ClipboardList, Calendar, PlayCircle, Zap, LayoutTemplate, BarChart2, Calculator, Target, MessageCircle } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -12,7 +12,7 @@ import { getUserEntitlement } from '@/lib/subscription/entitlements'
 import { jsToWeekday, resolveScheduledDay, upcomingSchedule } from '@/lib/training/program-scheduling'
 import { formatDuration } from '@/lib/training/format'
 import { getTrainingData } from '@/lib/training/training-data'
-import { WorkoutReuseButton } from '@/components/training/WorkoutReuseButton'
+import { RecentWorkoutList, type RecentWorkout } from '@/components/training/RecentWorkoutList'
 import { GymSelector } from '@/components/training/GymSelector'
 
 export const metadata: Metadata = { title: 'Training' }
@@ -32,7 +32,7 @@ export default async function TrainingPage() {
   const user = await getUser()
   if (!user) redirect('/login')
 
-  const [{ recent, planned, activeProgram, allPrograms, templateCount, inProgressWorkout }, ent, activeTrainerRel] = await Promise.all([
+  const [{ recent, hiddenCount, planned, activeProgram, allPrograms, templateCount, inProgressWorkout }, ent, activeTrainerRel] = await Promise.all([
     getTrainingData(user.id),
     getUserEntitlement(user.id),
     prisma.trainerClientRelationship.findFirst({
@@ -318,18 +318,16 @@ export default async function TrainingPage() {
         </section>
       )}
 
-      {/* Recent workouts — 2 most recent, View All for full history */}
+      {/* Recent workouts — up to 5 most recent, action menu on each row */}
       <section className="mb-5">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="font-bold text-zinc-900 dark:text-white">Recent workouts</h2>
-          {recent.length > 0 && (
-            <Link href="/training/history" className="text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300">
-              View all
-            </Link>
-          )}
+          <Link href="/training/history" className="text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300">
+            View all
+          </Link>
         </div>
 
-        {recent.length === 0 ? (
+        {recent.length === 0 && hiddenCount === 0 ? (
           <Card className="flex items-center justify-between gap-3 px-4 py-3">
             <p className="text-sm text-zinc-500">No workouts yet</p>
             <Link href="/training/log">
@@ -340,31 +338,19 @@ export default async function TrainingPage() {
             </Link>
           </Card>
         ) : (
-          <div className="flex flex-col gap-2">
-            {recent.map(w => {
-              const date = (w.completedAt ?? w.startedAt ?? w.scheduledDate)
-                ? new Date((w.completedAt ?? w.startedAt ?? w.scheduledDate)!).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
-                : null
-              return (
-                <div key={w.id} className="flex flex-wrap items-center gap-3 rounded-xl border border-zinc-100 bg-white px-4 py-3 dark:border-zinc-800 dark:bg-zinc-900">
-                  <Link href={`/training/history/${w.id}`} className="flex min-w-0 flex-1 items-center gap-3">
-                    <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-50 dark:bg-zinc-800">
-                      <CheckCircle2 className="size-5 text-zinc-400" />
-                    </div>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{w.title}</p>
-                      <p className="text-xs text-zinc-400">
-                        {w.exercises.length} exercise{w.exercises.length !== 1 ? 's' : ''}
-                        {w.durationSeconds && w.durationSeconds >= 60 ? ` · ${formatDuration(w.durationSeconds)}` : ''}
-                        {date ? ` · ${date}` : ''}
-                      </p>
-                    </div>
-                  </Link>
-                  {w.exercises.length > 0 && <WorkoutReuseButton source={{ kind: 'recent', id: w.id }} label="Do again" />}
-                </div>
-              )
-            })}
-          </div>
+          <RecentWorkoutList
+            initialWorkouts={recent.map(w => ({
+              id: w.id,
+              title: w.title,
+              completedAt: w.completedAt?.toISOString() ?? null,
+              startedAt: w.startedAt?.toISOString() ?? null,
+              scheduledDate: w.scheduledDate?.toISOString() ?? null,
+              durationSeconds: w.durationSeconds,
+              exerciseCount: (w as unknown as { _count: { exercises: number } })._count.exercises,
+              hiddenFromRecent: false,
+            } satisfies RecentWorkout))}
+            hiddenCount={hiddenCount}
+          />
         )}
       </section>
 

@@ -4,7 +4,7 @@
  * Verified:
  *  1. recent query fetches ONLY completed workouts (never in_progress)
  *  2. recent query is scoped to userId
- *  3. recent query fetches at most 2 workouts (Training page shows 2 most recent)
+ *  3. recent query fetches at most 10 workouts (buffer for hiding/deleting)
  *  4. inProgressWorkout query fetches ONLY in_progress status
  *  5. inProgressWorkout query is scoped to userId
  *  6. inProgressWorkout orders by updatedAt desc (most recently active, not just started)
@@ -22,6 +22,7 @@ const { mockPrisma } = vi.hoisted(() => {
     workout: {
       findMany:  vi.fn(),
       findFirst: vi.fn(),
+      count:     vi.fn(),
     },
     program: {
       findMany: vi.fn(),
@@ -64,6 +65,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mockPrisma.workout.findMany.mockResolvedValue([])
   mockPrisma.workout.findFirst.mockResolvedValue(null)
+  mockPrisma.workout.count.mockResolvedValue(0)
   mockPrisma.program.findMany.mockResolvedValue([])
   mockPrisma.workoutTemplate.count.mockResolvedValue(0)
 })
@@ -96,12 +98,12 @@ describe('recent workouts query', () => {
     expect(recentCall![0].where.userId).toBe(USER_ID)
   })
 
-  it('fetches at most 2 recent workouts — Training page shows only the 2 most recent', async () => {
+  it('fetches at most 10 recent workouts — buffer for hiding/deleting items', async () => {
     await getTrainingData(USER_ID)
 
     const calls = mockPrisma.workout.findMany.mock.calls as Array<[{ where: { status: unknown }; take?: number }]>
     const recentCall = calls.find(([arg]) => arg.where.status === 'completed')
-    expect(recentCall![0].take).toBe(2)
+    expect(recentCall![0].take).toBe(10)
   })
 })
 
