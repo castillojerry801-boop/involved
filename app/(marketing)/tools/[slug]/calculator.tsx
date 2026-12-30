@@ -200,6 +200,7 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
                   </div>
                   <input type="range" min={0} max={maxG} value={grams}
                     onChange={e => {
+                      e.stopPropagation()
                       const r = redistributeMacros(macroAdj.calories,
                         { proteinG: macroAdj.proteinG, carbG: macroAdj.carbG, fatG: macroAdj.fatG },
                         noLocks, field, Number(e.target.value))

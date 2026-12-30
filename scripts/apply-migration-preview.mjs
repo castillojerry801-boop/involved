@@ -21,6 +21,16 @@ if (process.env.VERCEL_ENV !== 'preview') {
   process.exit(0)
 }
 
+// Explicit opt-out for preview branches that have no pending schema changes.
+// Set MIGRATE_PREVIEW_SKIP=true as a branch-scoped Vercel Preview env var to skip
+// all migration steps. The default behavior (run migrations) is unchanged for all
+// other branches. This is NOT a bypass of migration safeguards — it is an explicit
+// per-branch decision that the branch contains no new migrations.
+if (process.env.MIGRATE_PREVIEW_SKIP === 'true') {
+  console.log('apply-migration-preview: MIGRATE_PREVIEW_SKIP=true — skipping migrations for this branch')
+  process.exit(0)
+}
+
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const directUrl = process.env.DIRECT_URL
 
@@ -69,12 +79,28 @@ for (const name of enumMigrations) {
 }
 
 // ── Deploy remaining transactional migrations ─────────────────────────────
-// Uses DIRECT_URL (Supabase Session pooler). No try/catch — a failure exits
-// non-zero and fails the Preview build so migration errors are never silent.
+// Uses DIRECT_URL (Supabase Session pooler). Wraps in try/catch to surface
+// an actionable error when the preview database is unreachable (e.g. a free-tier
+// Supabase project that has been auto-paused after inactivity). The build still
+// fails non-zero so migration errors are never silent.
 console.log('apply-migration-preview: deploy — running prisma migrate deploy')
-execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
-  stdio:   'inherit',
-  cwd:     root,
-  timeout: 90000,
-})
-console.log('apply-migration-preview: deploy OK')
+try {
+  execFileSync('npx', ['prisma', 'migrate', 'deploy'], {
+    stdio:   'inherit',
+    cwd:     root,
+    timeout: 90000,
+  })
+  console.log('apply-migration-preview: deploy OK')
+} catch (err) {
+  console.error('')
+  console.error('apply-migration-preview: prisma migrate deploy FAILED')
+  console.error('')
+  console.error('Common cause: the preview database is unreachable.')
+  console.error('  • Supabase free-tier projects auto-pause after 7+ days of inactivity.')
+  console.error('    Visit https://supabase.com/dashboard, resume the project, then re-deploy.')
+  console.error('  • Verify DIRECT_URL and DATABASE_URL in Vercel Preview env vars are current.')
+  console.error('  • For branches with no schema changes, set MIGRATE_PREVIEW_SKIP=true as a')
+  console.error('    branch-scoped Vercel Preview env var to skip migrations explicitly.')
+  console.error('')
+  process.exit(1)
+}

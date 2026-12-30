@@ -218,6 +218,17 @@ describe('redistributeMacros — with locks', () => {
     expect(result.overflow).toBe(true)
     expect(result.overflowBy).toBeGreaterThan(0)
   })
+
+  test('overflow path preserves unlocked non-changed fields — does not zero them', () => {
+    // budget=500 kcal; protein locked at 150g = 600 kcal (exceeds budget alone)
+    // change fat to 10g; carb is unlocked and non-changed → must keep current value (100g)
+    const locked: MacroLockState = { protein: true, carb: false, fat: false }
+    const result = redistributeMacros(500, { proteinG: 150, carbG: 100, fatG: 20 }, locked, 'fat', 10)
+    expect(result.overflow).toBe(true)
+    expect(result.macros.proteinG).toBe(150) // locked — preserved
+    expect(result.macros.carbG).toBe(100)    // unlocked, non-changed — must NOT be zeroed
+    expect(result.macros.fatG).toBe(0)       // changed, clamped to 0 (lockedKcal > budget)
+  })
 })
 
 describe('redistributeMacros — all locked', () => {

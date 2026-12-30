@@ -275,16 +275,9 @@ export function redistributeMacros(
   const remaining = calories - lockedKcal - changedKcal  // ≥ 0 after clamping (unless lockedKcal > calories)
 
   // Edge case: locked macros alone exceed the budget — user must unlock to resolve.
+  // Keep unlocked non-changed fields at their current values; result[changed] is
+  // already 0 from clamping (maxChangedG = 0 when lockedKcal > calories).
   if (remaining < 0) {
-    const unlocked: MacroField[] = []
-    if (!locked.protein && changed !== 'protein') unlocked.push('protein')
-    if (!locked.carb    && changed !== 'carb')    unlocked.push('carb')
-    if (!locked.fat     && changed !== 'fat')     unlocked.push('fat')
-    for (const f of unlocked) {
-      if (f === 'protein') result.proteinG = 0
-      if (f === 'carb')    result.carbG    = 0
-      if (f === 'fat')     result.fatG     = 0
-    }
     const actual = result.proteinG * KCAL_PER_PROTEIN + result.carbG * KCAL_PER_CARB + result.fatG * KCAL_PER_FAT
     return { macros: result, overflow: true, overflowBy: Math.round(actual - calories) }
   }
