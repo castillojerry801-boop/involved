@@ -2,7 +2,7 @@
 
 import { useSyncExternalStore, useState, type FormEvent } from 'react'
 import type { ToolSlug } from '@/lib/calculators/public-tools'
-import { calcTDEE, calcBMR, ACTIVITY_LABELS, type ActivityLevel } from '@/lib/calculators/tdee'
+import { calcTDEE, calcBMR, tdeeAllLevels, ACTIVITY_LABELS, type ActivityLevel } from '@/lib/calculators/tdee'
 import { suggestMacros, MACRO_GOAL_LABELS, MACRO_SPLITS, type MacroGoal } from '@/lib/calculators/macros'
 import { calcOneRM, lbsToKg } from '@/lib/calculators/one-rm'
 import { calcPace, formatPace, MI_PER_KM } from '@/lib/calculators/pace'
@@ -34,13 +34,30 @@ function calculate(slug: ToolSlug, data: FormData, metric: boolean): Answer {
         return r.ok ? { rows: [['Resting energy', r.bmr + ' kcal/day']] } : r
       }
       const r = calcTDEE(kg('weight'), height, num('age'), sex, data.get('activity') as ActivityLevel)
-      return r.ok ? { rows: [['Daily energy use', r.tdee + ' kcal/day'], ['At rest', r.bmr + ' kcal/day']] } : r
+      if (!r.ok) return r
+      const selectedLevel = data.get('activity') as ActivityLevel
+      const levels = tdeeAllLevels(r.bmr)
+      return {
+        rows: [
+          ['BMR (resting)', r.bmr + ' kcal/day'],
+          ...levels.map(l => [
+            l.label.split(' (')[0] + (l.level === selectedLevel ? ' ✓' : ''),
+            l.tdee + ' kcal/day',
+          ] as [string, string]),
+        ],
+      }
     }
     case 'macro-calculator': {
       const r = suggestMacros(num('calories'), data.get('goal') as MacroGoal)
       if (!r.ok) return r
-      const { proteinG, carbohydrateG, fatG } = r.targets
-      return { rows: [['Protein', proteinG + ' g'], ['Carbohydrates', carbohydrateG + ' g'], ['Fat', fatG + ' g']] }
+      const { proteinG, carbohydrateG, fatG, proteinPct, carbPct, fatPct } = r.targets
+      return {
+        rows: [
+          ['Protein', `${proteinG} g (${proteinPct}%)`],
+          ['Carbohydrates', `${carbohydrateG} g (${carbPct}%)`],
+          ['Fat', `${fatG} g (${fatPct}%)`],
+        ],
+      }
     }
     case 'one-rep-max-calculator': {
       const r = calcOneRM({ weight: num('weight'), unit: metric ? 'kg' : 'lbs', reps: num('reps') })

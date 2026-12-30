@@ -54,11 +54,12 @@ function makePostRequest(body: unknown) {
   })
 }
 
+// 150*4 + 200*4 + 67*9 = 600 + 800 + 603 = 2003 kcal — within 50 kcal of 2000.
 const VALID_BODY = {
   calories: 2000,
   proteinG: 150,
-  carbohydrateG: 250,
-  fatG: 65,
+  carbohydrateG: 200,
+  fatG: 67,
 }
 
 const FULL_TARGET = {
@@ -247,6 +248,24 @@ describe('POST /api/nutrition/targets', () => {
     expect((await res.json()).error).toMatch(/calories/)
   })
 
+  it('rejects calories below minimum 400', async () => {
+    mockAuth('user_abc')
+    const res = await POST(makePostRequest({ ...VALID_BODY, calories: 399 }))
+    expect(res.status).toBe(422)
+    expect((await res.json()).error).toMatch(/calories/)
+  })
+
+  it('accepts calories at the minimum boundary 400 with consistent macros', async () => {
+    // 50*4 + 25*4 + 22*9 = 200+100+198 = 498 kcal — within 50 of 400? No.
+    // 25*4 + 50*4 + 11*9 = 100+200+99 = 399 — not consistent with 400.
+    // Use: 50*4 + 50*4 + 0 = 200+200 = 400 exactly (fatG=0)
+    const lowBody = { calories: 400, proteinG: 50, carbohydrateG: 50, fatG: 0 }
+    mockAuth('user_abc')
+    mockCreate.mockResolvedValue({ id: 't', userId: 'user_abc', ...lowBody, fiberG: null, sugarG: null, sodiumMg: null })
+    const res = await POST(makePostRequest(lowBody))
+    expect(res.status).toBe(201)
+  })
+
   it('rejects calories exceeding 15000', async () => {
     mockAuth('user_abc')
     const res = await POST(makePostRequest({ ...VALID_BODY, calories: 15001 }))
@@ -254,10 +273,12 @@ describe('POST /api/nutrition/targets', () => {
     expect((await res.json()).error).toMatch(/calories/)
   })
 
-  it('accepts calories at boundary 15000', async () => {
+  it('accepts calories at boundary 15000 with consistent macros', async () => {
+    // 500*4 + 1000*4 + 1000*9 = 2000+4000+9000 = 15000 kcal exactly
+    const highBody = { calories: 15000, proteinG: 500, carbohydrateG: 1000, fatG: 1000 }
     mockAuth('user_abc')
-    mockCreate.mockResolvedValue({ id: 't', userId: 'user_abc', ...VALID_BODY, calories: 15000, fiberG: null, sugarG: null, sodiumMg: null })
-    const res = await POST(makePostRequest({ ...VALID_BODY, calories: 15000 }))
+    mockCreate.mockResolvedValue({ id: 't', userId: 'user_abc', ...highBody, fiberG: null, sugarG: null, sodiumMg: null })
+    const res = await POST(makePostRequest(highBody))
     expect(res.status).toBe(201)
   })
 
@@ -289,6 +310,37 @@ describe('POST /api/nutrition/targets', () => {
     const res = await POST(makePostRequest({ ...VALID_BODY, fatG: NaN }))
     expect(res.status).toBe(422)
     expect((await res.json()).error).toMatch(/fatG/)
+  })
+
+  // ── Validation: macro-calorie consistency ───────────────────────────────────
+
+  it('rejects materially inconsistent macro-calorie totals (>50 kcal off)', async () => {
+    // 150*4 + 200*4 + 50*9 = 600+800+450 = 1850 kcal, stated=2000, diff=150 > 50
+    const inconsistentBody = { calories: 2000, proteinG: 150, carbohydrateG: 200, fatG: 50 }
+    mockAuth('user_abc')
+    const res = await POST(makePostRequest(inconsistentBody))
+    expect(res.status).toBe(422)
+    const body = await res.json()
+    expect(body.error).toMatch(/inconsistent|macros|kcal/i)
+  })
+
+  it('accepts macros within 50 kcal tolerance of stated calories', async () => {
+    // 150*4 + 200*4 + 67*9 = 600+800+603 = 2003, diff=3 ≤ 50
+    const nearlyConsistent = { calories: 2000, proteinG: 150, carbohydrateG: 200, fatG: 67 }
+    mockAuth('user_abc')
+    mockCreate.mockResolvedValue({ id: 't', userId: 'user_abc', ...nearlyConsistent, fiberG: null, sugarG: null, sodiumMg: null })
+    const res = await POST(makePostRequest(nearlyConsistent))
+    expect(res.status).toBe(201)
+  })
+
+  it('rejects calculator-generated payload with badly inconsistent macros', async () => {
+    // Simulate a client-side bug where macros were computed for 1800 kcal
+    // but the calories field says 2500 — 700 kcal off
+    const badCalcPayload = { calories: 2500, proteinG: 150, carbohydrateG: 180, fatG: 60 }
+    // 150*4 + 180*4 + 60*9 = 600+720+540 = 1860 kcal, diff=640 > 50
+    mockAuth('user_abc')
+    const res = await POST(makePostRequest(badCalcPayload))
+    expect(res.status).toBe(422)
   })
 
   // ── Validation: optional fields ─────────────────────────────────────────────

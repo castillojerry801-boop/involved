@@ -61,8 +61,8 @@ export async function POST(req: NextRequest) {
 
   const b = body as Record<string, unknown>
 
-  if (!isFiniteInRange(b.calories, 1, 15000))
-    return NextResponse.json({ error: 'calories must be a number between 1 and 15000' }, { status: 422 })
+  if (!isFiniteInRange(b.calories, 400, 15000))
+    return NextResponse.json({ error: 'calories must be a number between 400 and 15000' }, { status: 422 })
   if (!isFiniteInRange(b.proteinG, 0, 2000))
     return NextResponse.json({ error: 'proteinG must be a number between 0 and 2000' }, { status: 422 })
   if (!isFiniteInRange(b.carbohydrateG, 0, 2000))
@@ -75,6 +75,23 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'sugarG must be a number between 0 and 2000' }, { status: 422 })
   if (b.sodiumMg != null && !isFiniteInRange(b.sodiumMg, 0, 50000))
     return NextResponse.json({ error: 'sodiumMg must be a number between 0 and 50000' }, { status: 422 })
+
+  // Reject materially inconsistent calorie + macro combinations.
+  // Macro gram values must imply a calorie total within ±50 kcal of the stated
+  // calories field (4 kcal/g protein, 4 kcal/g carbohydrate, 9 kcal/g fat).
+  const impliedCalories =
+    (b.proteinG as number) * 4 +
+    (b.carbohydrateG as number) * 4 +
+    (b.fatG as number) * 9
+  const consistencyDelta = Math.round(Math.abs(impliedCalories - (b.calories as number)))
+  if (consistencyDelta > 50) {
+    return NextResponse.json(
+      {
+        error: `Macro totals imply ${Math.round(impliedCalories)} kcal but calories field is ${b.calories} kcal (${consistencyDelta} kcal difference — maximum allowed is 50 kcal). Please recalculate and try again.`,
+      },
+      { status: 422 },
+    )
+  }
 
   // Determine whether a stale check is requested:
   //   - key absent         → GoalsEditor / no check (backwards compat)
