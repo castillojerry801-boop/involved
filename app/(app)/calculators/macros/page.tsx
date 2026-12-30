@@ -94,7 +94,9 @@ function MacroRow({
 
   function commitPct() {
     isFocusedRef.current = false
-    const pctVal = parseInt(pctStr, 10)
+    const trimmed = pctStr.trim()
+    if (trimmed === '') { setPctStr(String(pct)); return }
+    const pctVal = Number(trimmed)
     if (!Number.isInteger(pctVal) || pctVal < 0 || pctVal > 100) {
       setPctStr(String(pct))
       return
@@ -127,12 +129,13 @@ function MacroRow({
           <input
             type="number"
             value={pctStr}
+            disabled={locked}
             onChange={e => setPctStr(e.target.value)}
             onFocus={() => { isFocusedRef.current = true }}
             onBlur={commitPct}
             min={0}
             max={100}
-            className="w-12 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-1.5 py-1 text-sm font-bold text-center text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-500"
+            className="w-12 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-1.5 py-1 text-sm font-bold text-center text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <span className="text-xs text-zinc-400">%</span>
         </div>
@@ -141,13 +144,16 @@ function MacroRow({
           <input
             type="number"
             value={grams}
+            disabled={locked}
             onChange={e => {
-              const v = parseInt(e.target.value, 10)
+              const str = e.target.value
+              if (str === '') return
+              const v = Number(str)
               if (Number.isInteger(v) && v >= 0) onChange(v)
             }}
             min={0}
             max={maxG}
-            className="w-16 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-sm font-bold text-center text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-500"
+            className="w-16 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-sm font-bold text-center text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-50 disabled:cursor-not-allowed"
           />
           <span className="text-xs text-zinc-400">g</span>
         </div>
@@ -158,9 +164,10 @@ function MacroRow({
         max={maxG}
         step={1}
         value={grams}
+        disabled={locked}
         onChange={e => onChange(Number(e.target.value))}
         style={{ accentColor: accent }}
-        className="w-full h-1.5 cursor-pointer"
+        className="w-full h-1.5 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
       />
     </div>
   )
@@ -241,7 +248,8 @@ function MacrosContent() {
 
   // ── Mode A derived ────────────────────────────────────────────────────────
   const caloriesNum = useMemo(() => {
-    const n = parseInt(caloriesStr, 10)
+    if (caloriesStr.trim() === '') return null
+    const n = Number(caloriesStr)
     return Number.isInteger(n) && n >= 400 && n <= 15000 ? n : null
   }, [caloriesStr])
 
@@ -277,14 +285,27 @@ function MacrosContent() {
     [macros],
   )
 
-  const overflow = caloriesNum != null && contributions.totalKcal > caloriesNum
-  const overflowBy = overflow ? contributions.totalKcal - caloriesNum : 0
+  // Calorie delta: positive = macros over target, negative = macros under target.
+  const calorieDelta = caloriesNum != null ? contributions.totalKcal - caloriesNum : 0
+  const overflow  = caloriesNum != null && calorieDelta >  50
+  const underfill = caloriesNum != null && calorieDelta < -50
+  const totalOutOfRange = overflow || underfill
 
-  const sliderMax = useMemo(() => ({
-    protein: caloriesNum ? Math.floor(caloriesNum / KCAL_PER_PROTEIN) : 300,
-    carb:    caloriesNum ? Math.floor(caloriesNum / KCAL_PER_CARB)    : 300,
-    fat:     caloriesNum ? Math.floor(caloriesNum / KCAL_PER_FAT)     : 150,
-  }), [caloriesNum])
+  // Apply is also blocked when the target is below the evidence-based clinical floor.
+  const belowClinicalFloor = caloriesNum != null && caloriesNum < 1200
+
+  const sliderMax = useMemo(() => {
+    if (!caloriesNum) return { protein: 300, carb: 300, fat: 150 }
+    // Per-field max accounts for locked macros so sliders can't reach impossible values.
+    const lockedProteinKcal = locked.protein ? macros.proteinG * KCAL_PER_PROTEIN : 0
+    const lockedCarbKcal    = locked.carb    ? macros.carbG    * KCAL_PER_CARB    : 0
+    const lockedFatKcal     = locked.fat     ? macros.fatG     * KCAL_PER_FAT     : 0
+    return {
+      protein: Math.max(macros.proteinG, Math.max(0, Math.floor((caloriesNum - lockedCarbKcal - lockedFatKcal) / KCAL_PER_PROTEIN))),
+      carb:    Math.max(macros.carbG,    Math.max(0, Math.floor((caloriesNum - lockedProteinKcal - lockedFatKcal) / KCAL_PER_CARB))),
+      fat:     Math.max(macros.fatG,     Math.max(0, Math.floor((caloriesNum - lockedProteinKcal - lockedCarbKcal) / KCAL_PER_FAT))),
+    }
+  }, [caloriesNum, locked, macros])
 
   function handleMacroChange(field: MacroField, newValueG: number) {
     if (!caloriesNum) return
@@ -341,13 +362,15 @@ function MacrosContent() {
 
   // ── Mode B derived ────────────────────────────────────────────────────────
   const bGrams = useMemo(() => {
-    const p = parseInt(bProteinStr, 10)
-    const c = parseInt(bCarbStr,    10)
-    const f = parseInt(bFatStr,     10)
+    const strictInt = (s: string) => {
+      if (s.trim() === '') return null
+      const n = Number(s)
+      return Number.isInteger(n) && n >= 0 ? n : null
+    }
     return {
-      proteinG: Number.isInteger(p) && p >= 0 ? p : null,
-      carbG:    Number.isInteger(c) && c >= 0 ? c : null,
-      fatG:     Number.isInteger(f) && f >= 0 ? f : null,
+      proteinG: strictInt(bProteinStr),
+      carbG:    strictInt(bCarbStr),
+      fatG:     strictInt(bFatStr),
     }
   }, [bProteinStr, bCarbStr, bFatStr])
 
@@ -362,7 +385,7 @@ function MacrosContent() {
   }, [bGrams])
 
   const modeBTargets: MacroTargets | null = useMemo(() => {
-    if (!bCalories || bCalories < 400 || bCalories > 15000) return null
+    if (!bCalories || bCalories < 1200 || bCalories > 15000) return null
     if (bGrams.proteinG == null || bGrams.carbG == null || bGrams.fatG == null) return null
     const { proteinKcal, carbKcal, fatKcal } = bContributions!
     return {
@@ -651,6 +674,8 @@ function MacrosContent() {
                 'flex items-center justify-between rounded-xl px-4 py-3',
                 overflow
                   ? 'bg-red-50 dark:bg-red-900/10 border border-red-200 dark:border-red-800/40'
+                  : underfill
+                  ? 'bg-amber-50 dark:bg-amber-900/10 border border-amber-200 dark:border-amber-800/30'
                   : 'bg-zinc-50 dark:bg-zinc-800'
               )}>
                 <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
@@ -660,7 +685,9 @@ function MacrosContent() {
                   <div className="flex items-baseline gap-1">
                     <span className={cn(
                       'text-lg font-black tabular-nums',
-                      overflow ? 'text-red-600 dark:text-red-400' : 'text-zinc-900 dark:text-white'
+                      overflow ? 'text-red-600 dark:text-red-400' :
+                      underfill ? 'text-amber-600 dark:text-amber-400' :
+                      'text-zinc-900 dark:text-white'
                     )}>
                       {contributions.totalKcal.toLocaleString()}
                     </span>
@@ -668,12 +695,20 @@ function MacrosContent() {
                   </div>
                   {overflow && (
                     <p className="text-xs text-red-500 mt-0.5">
-                      {overflowBy} kcal over target — unlock a macro to allow redistribution
+                      {Math.round(calorieDelta)} kcal over target — unlock a macro to allow redistribution
                     </p>
                   )}
-                  {!overflow && (
+                  {underfill && (
+                    <p className="text-xs text-amber-600 dark:text-amber-500 mt-0.5">
+                      {Math.round(-calorieDelta)} kcal unused — unlock a macro to fill the budget
+                    </p>
+                  )}
+                  {!overflow && !underfill && (
                     <p className="text-xs text-zinc-400">
-                      {caloriesNum! - contributions.totalKcal} kcal remaining
+                      {contributions.totalKcal <= caloriesNum!
+                        ? `${caloriesNum! - contributions.totalKcal} kcal remaining`
+                        : 'Within rounding tolerance'
+                      }
                     </p>
                   )}
                 </div>
@@ -689,16 +724,22 @@ function MacrosContent() {
                 )}
                 <Button
                   onClick={startApplyMacros}
-                  disabled={applyPhase.phase === 'loading' || !modeATargets || overflow}
+                  disabled={applyPhase.phase === 'loading' || !modeATargets || totalOutOfRange || belowClinicalFloor}
                   className="w-full"
                 >
                   {applyPhase.phase === 'loading'
                     ? <><Loader2 className="size-4 animate-spin" /> Loading current goals…</>
                     : 'Apply to Nutrition Goals'}
                 </Button>
-                {overflow && (
+                {totalOutOfRange && !belowClinicalFloor && (
                   <p className="text-xs text-zinc-400 text-center">
-                    Resolve the overflow above before applying.
+                    Macro total must be within 50 kcal of the calorie target before applying.
+                  </p>
+                )}
+                {belowClinicalFloor && (
+                  <p className="text-xs text-amber-600 dark:text-amber-500 text-center">
+                    Targets below 1 200 kcal/day cannot be applied as nutrition goals.
+                    Consider consulting a registered dietitian.
                   </p>
                 )}
               </div>
@@ -782,12 +823,12 @@ function MacrosContent() {
                 </div>
               </div>
 
-              {(bCalories < 400 || bCalories > 15000) && (
+              {(bCalories < 1200 || bCalories > 15000) && (
                 <div className="flex items-start gap-2 rounded-xl bg-amber-50 dark:bg-amber-900/10 border border-amber-100 dark:border-amber-800/30 px-3 py-2">
                   <AlertCircle className="size-3.5 text-amber-500 shrink-0 mt-0.5" />
                   <p className="text-xs text-amber-700 dark:text-amber-400">
-                    {bCalories < 400
-                      ? 'Total is below 400 kcal — values cannot be applied to nutrition goals.'
+                    {bCalories < 1200
+                      ? 'Total is below 1 200 kcal — values cannot be applied as nutrition goals. Consider consulting a registered dietitian.'
                       : 'Total exceeds 15 000 kcal — values cannot be applied to nutrition goals.'}
                   </p>
                 </div>

@@ -3,7 +3,11 @@
 import { useSyncExternalStore, useState, type FormEvent } from 'react'
 import type { ToolSlug } from '@/lib/calculators/public-tools'
 import { calcTDEE, calcBMR, tdeeAllLevels, ACTIVITY_LABELS, type ActivityLevel } from '@/lib/calculators/tdee'
-import { suggestMacros, MACRO_GOAL_LABELS, MACRO_SPLITS, type MacroGoal } from '@/lib/calculators/macros'
+import {
+  suggestMacros, redistributeMacros, macroCalorieContributions,
+  MACRO_GOAL_LABELS, MACRO_SPLITS, KCAL_PER_PROTEIN, KCAL_PER_CARB, KCAL_PER_FAT,
+  type MacroGoal,
+} from '@/lib/calculators/macros'
 import { calcOneRM, lbsToKg } from '@/lib/calculators/one-rm'
 import { calcPace, formatPace, MI_PER_KM } from '@/lib/calculators/pace'
 import { calcHRZonesFromAge } from '@/lib/calculators/heart-rate-zones'
@@ -87,11 +91,15 @@ const subscribe = () => () => {}
 const client = () => true
 const server = () => false
 
+type MacroAdj = { calories: number; proteinG: number; carbG: number; fatG: number }
+const noLocks = { protein: false, carb: false, fat: false }
+
 export function Calculator({ slug }: { slug: ToolSlug }) {
   // Prevent a native form post before the client-side handler is ready.
   const ready = useSyncExternalStore(subscribe, client, server)
   const [metric, setMetric] = useState(false)
   const [answer, setAnswer] = useState<Answer | null>(null)
+  const [macroAdj, setMacroAdj] = useState<MacroAdj | null>(null)
   const energy = slug === 'tdee-calculator' || slug === 'bmr-calculator'
   const weight = slug === 'weight-goal-calculator'
   const pace = slug === 'pace-calculator'
@@ -99,10 +107,19 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    setAnswer(calculate(slug, new FormData(event.currentTarget), metric))
+    const fd = new FormData(event.currentTarget)
+    setAnswer(calculate(slug, fd, metric))
+    if (slug === 'macro-calculator') {
+      const cal = Number(new FormData(event.currentTarget).get('calories'))
+      const goal = new FormData(event.currentTarget).get('goal') as MacroGoal
+      const r = suggestMacros(cal, goal)
+      setMacroAdj(r.ok ? { calories: cal, proteinG: r.targets.proteinG, carbG: r.targets.carbohydrateG, fatG: r.targets.fatG } : null)
+    } else {
+      setMacroAdj(null)
+    }
   }
 
-  return <form method="post" onSubmit={submit} onChange={() => setAnswer(null)}
+  return <form method="post" onSubmit={submit} onChange={() => { setAnswer(null); setMacroAdj(null) }}
     className="my-8 space-y-5 rounded-3xl border border-white/15 bg-zinc-900 p-5 text-sm text-zinc-200 sm:p-7">
     <noscript>Enable JavaScript to calculate on this device.</noscript>
     <fieldset disabled={!ready} className="min-w-0 space-y-5">
@@ -158,6 +175,49 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
         <dl className="space-y-3">{answer.rows.map(([name, value]) => <div key={name} className="flex flex-wrap items-baseline justify-between gap-2">
           <dt>{name}</dt><dd className="text-xl font-bold tabular-nums text-emerald-400">{value}</dd>
         </div>)}</dl>)}
+      {macroAdj && (() => {
+        const contr = macroCalorieContributions(macroAdj.proteinG, macroAdj.carbG, macroAdj.fatG)
+        const rows: { field: 'protein' | 'carb' | 'fat'; label: string; kcalPerG: number; color: string }[] = [
+          { field: 'protein', label: 'Protein',       kcalPerG: KCAL_PER_PROTEIN, color: '#3b82f6' },
+          { field: 'carb',    label: 'Carbohydrates', kcalPerG: KCAL_PER_CARB,    color: '#10b981' },
+          { field: 'fat',     label: 'Fat',           kcalPerG: KCAL_PER_FAT,     color: '#f59e0b' },
+        ]
+        return (
+          <div className="mt-4 border-t border-white/15 pt-4 space-y-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-zinc-400">Adjust macros</p>
+            {rows.map(({ field, label, kcalPerG, color }) => {
+              const grams = field === 'protein' ? macroAdj.proteinG : field === 'carb' ? macroAdj.carbG : macroAdj.fatG
+              const kcal  = Math.round(grams * kcalPerG)
+              const pct   = contr.totalKcal > 0 ? Math.round(kcal / contr.totalKcal * 100) : 0
+              const maxG  = Math.max(grams, Math.floor(macroAdj.calories / kcalPerG))
+              return (
+                <div key={field} className="space-y-1">
+                  <div className="flex items-center justify-between gap-2 text-sm">
+                    <span>{label}</span>
+                    <span className="tabular-nums font-bold text-emerald-400">
+                      {grams}g <span className="font-normal text-zinc-400 text-xs">({pct}% · {kcal} kcal)</span>
+                    </span>
+                  </div>
+                  <input type="range" min={0} max={maxG} value={grams}
+                    onChange={e => {
+                      const r = redistributeMacros(macroAdj.calories,
+                        { proteinG: macroAdj.proteinG, carbG: macroAdj.carbG, fatG: macroAdj.fatG },
+                        noLocks, field, Number(e.target.value))
+                      setMacroAdj(prev => prev && { ...prev, ...r.macros })
+                    }}
+                    style={{ accentColor: color }}
+                    className="w-full h-1.5 cursor-pointer"
+                  />
+                </div>
+              )
+            })}
+            <div className="flex items-center justify-between pt-1 text-sm">
+              <span className="text-zinc-400">Total</span>
+              <span className="font-black tabular-nums text-emerald-400">{contr.totalKcal.toLocaleString()} kcal</span>
+            </div>
+          </div>
+        )
+      })()}
     </div>
     <p className="text-center text-xs text-zinc-400">Estimates for adults. No account required.</p>
   </form>

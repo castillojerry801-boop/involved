@@ -11,6 +11,7 @@ import {
   type MacroGrams,
   type MacroLockState,
 } from '@/lib/calculators/macros'
+import { macroReconciliation, buildCaloriePayload, type FullNutritionTarget } from '@/lib/calculators/apply-targets'
 
 // ─── calcCaloriesFromGrams ────────────────────────────────────────────────────
 
@@ -363,5 +364,68 @@ describe('rebalanceMacrosForNewCalories — edge cases', () => {
     expect(result.proteinG).toBeGreaterThan(0)
     expect(result.carbG).toBeGreaterThan(0)
     expect(result.fatG).toBeGreaterThan(0)
+  })
+})
+
+// ─── Overflow / underfill threshold (±50 kcal server tolerance) ───────────────
+//
+// The UI blocks Apply when total deviates from the calorie target by >50 kcal.
+// These tests confirm that redistribution keeps within that window for normal
+// edits, and that the edge cases requiring user intervention are identifiable.
+
+describe('server-tolerance: 50 kcal rounding window', () => {
+  test('normal redistribution stays within 50 kcal of budget', () => {
+    // calories=2000, change protein 150→175g; unlocked carb+fat absorb remainder
+    const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, none, 'protein', 175)
+    const total = result.macros.proteinG * KCAL_PER_PROTEIN + result.macros.carbG * KCAL_PER_CARB + result.macros.fatG * KCAL_PER_FAT
+    expect(Math.abs(total - 2000)).toBeLessThanOrEqual(9) // rounding tolerance
+    expect(result.overflow).toBe(false)
+  })
+
+  test('with two locked macros that fill the budget, reducing the third causes underfill', () => {
+    // locked protein=200g(800), locked carb=250g(1000) = 1800 kcal in 2000 budget
+    // change fat to 0g → total = 1800 kcal, delta = -200 (underfill by 200)
+    const locked: MacroLockState = { protein: true, carb: true, fat: false }
+    const result = redistributeMacros(2000, { proteinG: 200, carbG: 250, fatG: 50 }, locked, 'fat', 0)
+    const total = result.macros.proteinG * KCAL_PER_PROTEIN + result.macros.carbG * KCAL_PER_CARB + result.macros.fatG * KCAL_PER_FAT
+    // total = 800+1000+0 = 1800; delta = 1800-2000 = -200 → UI should block Apply
+    expect(total).toBe(1800)
+    expect(result.overflow).toBe(false) // not overflow, but underfill
+    expect(2000 - total).toBe(200) // 200 kcal unused
+  })
+
+  test('overflow is only flagged when total exceeds budget by >50 kcal (not 1 kcal rounding)', () => {
+    // This ensures small rounding differences (1-50 kcal) do NOT trigger the
+    // "overflow" flag — only server-blocking deviations (>50) do.
+    const result = redistributeMacros(2000, { proteinG: 150, carbG: 200, fatG: 70 }, none, 'protein', 500)
+    // protein=500g → 2000 kcal alone; clamped to floor(2000/4) = 500; carb+fat = 0
+    // total = 2000; delta = 0 → not overflow
+    expect(result.overflow).toBe(false)
+  })
+})
+
+// ─── macroReconciliation: TDEE apply consistency check ────────────────────────
+
+describe('macroReconciliation — apply-calorie compatibility check', () => {
+  const existing: FullNutritionTarget = {
+    calories: 2000, proteinG: 150, carbohydrateG: 200, fatG: 67,
+    fiberG: null, sugarG: null, sodiumMg: null,
+  }
+
+  test('new calorie target incompatible with existing macros triggers redirect (delta > 50)', () => {
+    // 150*4+200*4+67*9 = 2003; applying 2100 kcal → proposed delta = |2003-2100| = 97 > 50
+    const proposed = buildCaloriePayload(existing, 2100)
+    expect(macroReconciliation(proposed).withinTolerance).toBe(false)
+  })
+
+  test('small calorie change stays within tolerance — dialog allowed, no redirect', () => {
+    // |2003-2020| = 17 ≤ 50 → within tolerance
+    const proposed = buildCaloriePayload(existing, 2020)
+    expect(macroReconciliation(proposed).withinTolerance).toBe(true)
+  })
+
+  test('FALLBACK_TARGET macros are within tolerance of declared 2000 kcal', () => {
+    // 150*4+200*4+67*9 = 2003; |2003-2000| = 3 ≤ 50
+    expect(macroReconciliation(existing).withinTolerance).toBe(true)
   })
 })

@@ -248,18 +248,24 @@ describe('POST /api/nutrition/targets', () => {
     expect((await res.json()).error).toMatch(/calories/)
   })
 
-  it('rejects calories below minimum 400', async () => {
+  it('rejects calories below minimum 1200', async () => {
     mockAuth('user_abc')
     const res = await POST(makePostRequest({ ...VALID_BODY, calories: 399 }))
     expect(res.status).toBe(422)
     expect((await res.json()).error).toMatch(/calories/)
   })
 
-  it('accepts calories at the minimum boundary 400 with consistent macros', async () => {
-    // 50*4 + 25*4 + 22*9 = 200+100+198 = 498 kcal — within 50 of 400? No.
-    // 25*4 + 50*4 + 11*9 = 100+200+99 = 399 — not consistent with 400.
-    // Use: 50*4 + 50*4 + 0 = 200+200 = 400 exactly (fatG=0)
-    const lowBody = { calories: 400, proteinG: 50, carbohydrateG: 50, fatG: 0 }
+  it('rejects calories at 1199 (just below the 1200 clinical floor)', async () => {
+    // 100*4 + 100*4 + 44*9 = 400+400+396 = 1196 — within 50 of 1199, so passes consistency check
+    mockAuth('user_abc')
+    const res = await POST(makePostRequest({ calories: 1199, proteinG: 100, carbohydrateG: 100, fatG: 44 }))
+    expect(res.status).toBe(422)
+    expect((await res.json()).error).toMatch(/calories/)
+  })
+
+  it('accepts calories at the minimum boundary 1200 with consistent macros', async () => {
+    // 100*4 + 100*4 + 44*9 = 400+400+396 = 1196 — within 50 of 1200
+    const lowBody = { calories: 1200, proteinG: 100, carbohydrateG: 100, fatG: 44 }
     mockAuth('user_abc')
     mockCreate.mockResolvedValue({ id: 't', userId: 'user_abc', ...lowBody, fiberG: null, sugarG: null, sodiumMg: null })
     const res = await POST(makePostRequest(lowBody))

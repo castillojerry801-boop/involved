@@ -22,7 +22,7 @@ import {
 } from '@/lib/calculators/tdee'
 import {
   buildCaloriePayload,
-  FALLBACK_TARGET,
+  macroReconciliation,
   type FullNutritionTarget,
 } from '@/lib/calculators/apply-targets'
 import { CalculatorSources } from '@/components/calculators/calculator-sources'
@@ -137,13 +137,29 @@ export default function TDEEPage() {
         return
       }
       const { target } = await res.json() as { target: (FullNutritionTarget & { id: string }) | null }
-      const existing = target ?? FALLBACK_TARGET
+
+      // First-time users have no macros to reconcile — guide them through full macro setup.
+      if (target === null) {
+        setApplyPhase({ phase: 'idle' })
+        router.push(`/calculators/macros?calories=${calories}`)
+        return
+      }
+
+      // If the new calorie goal is incompatible with existing macros, redirect to the
+      // macro calculator so the user can explicitly reconcile before saving.
+      const proposed = buildCaloriePayload(target, calories)
+      if (!macroReconciliation(proposed).withinTolerance) {
+        setApplyPhase({ phase: 'idle' })
+        router.push(`/calculators/macros?calories=${calories}`)
+        return
+      }
+
       setApplyPhase({
         phase: 'confirm',
-        existing,
-        proposed: buildCaloriePayload(existing, calories),
-        existingId: target?.id ?? null,
-        isFirstTarget: target === null,
+        existing: target,
+        proposed,
+        existingId: target.id,
+        isFirstTarget: false,
       })
     } catch {
       setApplyPhase({ phase: 'idle' })

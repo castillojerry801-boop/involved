@@ -61,8 +61,8 @@ export async function POST(req: NextRequest) {
 
   const b = body as Record<string, unknown>
 
-  if (!isFiniteInRange(b.calories, 400, 15000))
-    return NextResponse.json({ error: 'calories must be a number between 400 and 15000' }, { status: 422 })
+  if (!isFiniteInRange(b.calories, 1200, 15000))
+    return NextResponse.json({ error: 'calories must be a number between 1200 and 15000' }, { status: 422 })
   if (!isFiniteInRange(b.proteinG, 0, 2000))
     return NextResponse.json({ error: 'proteinG must be a number between 0 and 2000' }, { status: 422 })
   if (!isFiniteInRange(b.carbohydrateG, 0, 2000))
