@@ -13,11 +13,12 @@ export interface FullNutritionTarget {
 }
 
 // Used when the user has no saved target yet.
+// 150*4 + 200*4 + 67*9 = 600+800+603 = 2003 kcal — within ±50 of declared 2000.
 export const FALLBACK_TARGET: FullNutritionTarget = {
   calories: 2000,
   proteinG: 150,
-  carbohydrateG: 250,
-  fatG: 65,
+  carbohydrateG: 200,
+  fatG: 67,
   fiberG: null,
   sugarG: null,
   sodiumMg: null,

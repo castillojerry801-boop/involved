@@ -20,11 +20,17 @@ const BASE: FullNutritionTarget = {
 // ── FALLBACK_TARGET ─────────────────────────────────────────────────────────────
 
 describe('FALLBACK_TARGET', () => {
-  it('matches the daily route default values', () => {
+  it('declares 2000 kcal with consistent macro gram values', () => {
     expect(FALLBACK_TARGET.calories).toBe(2000)
     expect(FALLBACK_TARGET.proteinG).toBe(150)
-    expect(FALLBACK_TARGET.carbohydrateG).toBe(250)
-    expect(FALLBACK_TARGET.fatG).toBe(65)
+    expect(FALLBACK_TARGET.carbohydrateG).toBe(200)
+    expect(FALLBACK_TARGET.fatG).toBe(67)
+  })
+
+  it('macros imply calories within ±50 kcal of declared value', () => {
+    // 150*4 + 200*4 + 67*9 = 600+800+603 = 2003 — within tolerance
+    const { withinTolerance } = macroReconciliation(FALLBACK_TARGET)
+    expect(withinTolerance).toBe(true)
   })
 
   it('has null optional fields', () => {
