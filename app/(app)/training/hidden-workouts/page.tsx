@@ -7,12 +7,14 @@ import { HiddenWorkoutList } from '@/components/training/HiddenWorkoutList'
 
 export const metadata: Metadata = { title: 'Hidden Workouts' }
 
-async function getHiddenWorkouts(userId: string) {
+const PAGE_SIZE = 20
+
+async function getFirstPage(userId: string) {
   try {
-    return prisma.workout.findMany({
+    const rows = await prisma.workout.findMany({
       where: { userId, status: 'completed', hiddenFromRecent: true },
-      orderBy: [{ completedAt: 'desc' }, { createdAt: 'desc' }],
-      take: 100,
+      orderBy: [{ completedAt: 'desc' }, { id: 'desc' }],
+      take: PAGE_SIZE + 1,
       select: {
         id: true,
         title: true,
@@ -22,8 +24,21 @@ async function getHiddenWorkouts(userId: string) {
         _count: { select: { exercises: true } },
       },
     })
+    const hasMore = rows.length > PAGE_SIZE
+    const page = rows.slice(0, PAGE_SIZE)
+    return {
+      workouts: page.map(w => ({
+        id: w.id,
+        title: w.title,
+        completedAt: w.completedAt?.toISOString() ?? null,
+        startedAt: w.startedAt?.toISOString() ?? null,
+        durationSeconds: w.durationSeconds,
+        exerciseCount: w._count.exercises,
+      })),
+      nextCursor: hasMore ? page[page.length - 1].id : null,
+    }
   } catch {
-    return []
+    return { workouts: [], nextCursor: null }
   }
 }
 
@@ -31,16 +46,7 @@ export default async function HiddenWorkoutsPage() {
   const user = await getUser()
   if (!user) redirect('/login')
 
-  const hidden = await getHiddenWorkouts(user.id)
-
-  const workouts = hidden.map(w => ({
-    id: w.id,
-    title: w.title,
-    completedAt: w.completedAt?.toISOString() ?? null,
-    startedAt: w.startedAt?.toISOString() ?? null,
-    durationSeconds: w.durationSeconds,
-    exerciseCount: w._count.exercises,
-  }))
+  const { workouts, nextCursor } = await getFirstPage(user.id)
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-8 md:px-8">
@@ -49,7 +55,7 @@ export default async function HiddenWorkoutsPage() {
         backHref="/training"
         subtitle="These workouts are hidden from your Recent list but remain in history and statistics."
       />
-      <HiddenWorkoutList initialWorkouts={workouts} />
+      <HiddenWorkoutList initialWorkouts={workouts} initialNextCursor={nextCursor} />
     </div>
   )
 }

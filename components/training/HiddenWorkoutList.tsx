@@ -6,8 +6,6 @@ import Link from 'next/link'
 import { EyeOff, RotateCcw, Trash2, AlertTriangle } from 'lucide-react'
 import { formatDuration } from '@/lib/training/format'
 
-const PAGE_SIZE = 20
-
 interface HiddenWorkout {
   id: string
   title: string
@@ -157,13 +155,38 @@ function HiddenWorkoutRow({
   )
 }
 
-export function HiddenWorkoutList({ initialWorkouts }: { initialWorkouts: HiddenWorkout[] }) {
+export function HiddenWorkoutList({
+  initialWorkouts,
+  initialNextCursor,
+}: {
+  initialWorkouts: HiddenWorkout[]
+  initialNextCursor: string | null
+}) {
   const router = useRouter()
   const [workouts, setWorkouts] = useState(initialWorkouts)
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const [nextCursor, setNextCursor] = useState(initialNextCursor)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [loadError, setLoadError] = useState<string | null>(null)
 
-  const visible = workouts.slice(0, visibleCount)
-  const hasMore = workouts.length > visibleCount
+  async function loadMore() {
+    if (!nextCursor || loadingMore) return
+    setLoadingMore(true)
+    setLoadError(null)
+    try {
+      const res = await fetch(`/api/workouts/hidden?cursor=${encodeURIComponent(nextCursor)}&take=20`)
+      if (!res.ok) {
+        setLoadError('Could not load more workouts')
+        return
+      }
+      const data = await res.json() as { workouts: HiddenWorkout[]; nextCursor: string | null }
+      setWorkouts(prev => [...prev, ...data.workouts])
+      setNextCursor(data.nextCursor)
+    } catch {
+      setLoadError('Could not load more workouts')
+    } finally {
+      setLoadingMore(false)
+    }
+  }
 
   if (workouts.length === 0) {
     return (
@@ -177,7 +200,7 @@ export function HiddenWorkoutList({ initialWorkouts }: { initialWorkouts: Hidden
 
   return (
     <div className="flex flex-col gap-2">
-      {visible.map(w => (
+      {workouts.map(w => (
         <HiddenWorkoutRow
           key={w.id}
           workout={w}
@@ -188,15 +211,17 @@ export function HiddenWorkoutList({ initialWorkouts }: { initialWorkouts: Hidden
           onDelete={() => setWorkouts(prev => prev.filter(x => x.id !== w.id))}
         />
       ))}
-      {hasMore && (
+      {nextCursor && (
         <button
           type="button"
-          onClick={() => setVisibleCount(n => n + PAGE_SIZE)}
-          className="mt-1 rounded-xl border border-zinc-200 dark:border-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+          onClick={loadMore}
+          disabled={loadingMore}
+          className="mt-1 rounded-xl border border-zinc-200 dark:border-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors disabled:opacity-50"
         >
-          Load more ({workouts.length - visibleCount} remaining)
+          {loadingMore ? 'Loading…' : 'Load more'}
         </button>
       )}
+      {loadError && <p className="px-3 text-xs text-red-500">{loadError}</p>}
     </div>
   )
 }

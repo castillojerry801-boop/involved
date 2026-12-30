@@ -70,6 +70,7 @@ const baseWorkout = {
 const mockTx = {
   workout: { delete: f.del },
   personalRecord: {
+    findMany: f.prFindMany,
     deleteMany: f.prDeleteMany,
     findFirst: f.prFindFirst,
     create: f.prCreate,
@@ -292,14 +293,69 @@ describe('delete workout — personal record cleanup', () => {
     )
   })
 
-  it('preserves unrelated PRs from other exercises', async () => {
-    // Only the deleted workout's PRs are removed — other exercises unaffected
+  it('promotes a surviving set that beats the highest remaining PR', async () => {
+    // Scenario: W1=100kg (PR), W2=120kg (PR, deleted), W3=110kg (never got PR because 120 existed)
+    // After deleting W2: remaining PR=100kg, best surviving set=110kg → 110 > 100 → create new PR
     f.prFindMany.mockResolvedValue([{ exerciseId: EXERCISE_ID, metric: 'weight' }])
-    f.prFindFirst.mockResolvedValue({ id: 'pr-from-other-workout' }) // another PR still exists
+    f.prFindFirst.mockResolvedValue({ id: 'w1-pr', value: 100 }) // remaining PR is only 100kg
+    f.setsFindMany.mockResolvedValue([
+      {
+        actualWeightKg: 100,
+        actualReps: 5,
+        completedAt: new Date('2026-11-01T10:00:00Z'),
+        workoutExercise: {
+          workout: { id: 'w1', completedAt: new Date('2026-11-01T11:00:00Z'), startedAt: null },
+        },
+      },
+      {
+        actualWeightKg: 110, // best surviving — exceeded the deleted 120kg, but beats remaining 100kg
+        actualReps: 5,
+        completedAt: new Date('2026-12-15T10:00:00Z'),
+        workoutExercise: {
+          workout: { id: 'w3', completedAt: new Date('2026-12-15T11:00:00Z'), startedAt: null },
+        },
+      },
+    ])
 
     await DELETE(deleteReq(), params)
 
-    // No recalculation needed — a PR from another workout still stands
+    expect(f.prCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          metric: 'weight',
+          value: 110,
+          workoutId: 'w3',
+        }),
+      })
+    )
+  })
+
+  it('does not create a duplicate when surviving sets match or fall below the remaining PR', async () => {
+    // Remaining PR = 100kg, best surviving set = 95kg → 95 < 100 → no new record
+    f.prFindMany.mockResolvedValue([{ exerciseId: EXERCISE_ID, metric: 'weight' }])
+    f.prFindFirst.mockResolvedValue({ id: 'w1-pr', value: 100 })
+    f.setsFindMany.mockResolvedValue([
+      {
+        actualWeightKg: 95,
+        actualReps: 5,
+        completedAt: new Date('2026-11-01T10:00:00Z'),
+        workoutExercise: {
+          workout: { id: 'w1', completedAt: new Date('2026-11-01T11:00:00Z'), startedAt: null },
+        },
+      },
+    ])
+
+    await DELETE(deleteReq(), params)
+    expect(f.prCreate).not.toHaveBeenCalled()
+  })
+
+  it('does not create a new PR when surviving sets do not exceed a remaining record', async () => {
+    // Remaining PR = 100kg, no surviving sets → nothing to promote
+    f.prFindMany.mockResolvedValue([{ exerciseId: EXERCISE_ID, metric: 'weight' }])
+    f.prFindFirst.mockResolvedValue({ id: 'pr-from-other-workout', value: 100 })
+    // setsFindMany returns [] via beforeEach default
+
+    await DELETE(deleteReq(), params)
     expect(f.prCreate).not.toHaveBeenCalled()
   })
 
