@@ -24,18 +24,25 @@ function formatWorkoutDate(workout: RecentWorkout): string | null {
   return new Date(raw).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })
 }
 
+function localDateString() {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+}
+
 // ─── Single card action menu ───────────────────────────────────────────────────
 
 function WorkoutActionsMenu({
   workout,
+  isPending,
   onHide,
   onRestore,
   onDelete,
 }: {
   workout: RecentWorkout
-  onHide: () => void
-  onRestore: () => void
-  onDelete: () => void
+  isPending: boolean
+  onHide: () => Promise<void>
+  onRestore: () => Promise<void>
+  onDelete: () => Promise<void>
 }) {
   const router = useRouter()
   const [open, setOpen] = useState(false)
@@ -45,7 +52,6 @@ function WorkoutActionsMenu({
   const [error, setError] = useState<string | null>(null)
   const menuRef = useRef<HTMLDivElement>(null)
 
-  // Close on outside click
   useEffect(() => {
     if (!open) return
     function handler(e: MouseEvent) {
@@ -107,45 +113,29 @@ function WorkoutActionsMenu({
 
   async function handleHide() {
     close()
-    try {
-      await fetch(`/api/workouts/${workout.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hiddenFromRecent: true }),
-      })
-    } catch { /* non-fatal */ }
-    onHide()
+    await onHide()
   }
 
   async function handleRestore() {
     close()
-    try {
-      await fetch(`/api/workouts/${workout.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hiddenFromRecent: false }),
-      })
-    } catch { /* non-fatal */ }
-    onRestore()
+    await onRestore()
   }
 
   async function handleDelete() {
     close()
-    try {
-      await fetch(`/api/workouts/${workout.id}`, { method: 'DELETE' })
-    } catch { /* non-fatal */ }
-    onDelete()
+    await onDelete()
   }
 
-  const minDate = new Date().toISOString().split('T')[0]
+  const minDate = localDateString()
 
   return (
     <div ref={menuRef} className="relative shrink-0">
       <button
         type="button"
         aria-label="Workout options"
+        disabled={isPending}
         onClick={() => { setOpen(v => !v); setMode('menu'); setError(null) }}
-        className="flex size-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 transition-colors"
+        className="flex size-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 transition-colors disabled:opacity-40"
       >
         <MoreVertical className="size-4" />
       </button>
@@ -153,21 +143,22 @@ function WorkoutActionsMenu({
       {open && (
         <div className="absolute right-0 top-9 z-50 w-52 rounded-xl border border-zinc-200 bg-white shadow-lg dark:border-zinc-700 dark:bg-zinc-900 overflow-hidden">
 
-          {/* ── Menu ── */}
           {mode === 'menu' && (
             <div className="py-1">
               <button
                 type="button"
+                disabled={isPending}
                 onClick={() => { setMode('schedule'); setScheduledDate('') }}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800 disabled:opacity-40"
               >
                 <Calendar className="size-4 text-zinc-400 shrink-0" />
                 Schedule
               </button>
               <button
                 type="button"
+                disabled={isPending}
                 onClick={handleSaveTemplate}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800 disabled:opacity-40"
               >
                 <LayoutTemplate className="size-4 text-zinc-400 shrink-0" />
                 Save as template
@@ -176,8 +167,9 @@ function WorkoutActionsMenu({
               {workout.hiddenFromRecent ? (
                 <button
                   type="button"
+                  disabled={isPending}
                   onClick={handleRestore}
-                  className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800 disabled:opacity-40"
                 >
                   <RotateCcw className="size-4 text-zinc-400 shrink-0" />
                   Restore to recent
@@ -185,8 +177,9 @@ function WorkoutActionsMenu({
               ) : (
                 <button
                   type="button"
+                  disabled={isPending}
                   onClick={handleHide}
-                  className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800"
+                  className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-zinc-700 hover:bg-zinc-50 dark:text-zinc-200 dark:hover:bg-zinc-800 disabled:opacity-40"
                 >
                   <EyeOff className="size-4 text-zinc-400 shrink-0" />
                   Hide from recent
@@ -194,8 +187,9 @@ function WorkoutActionsMenu({
               )}
               <button
                 type="button"
+                disabled={isPending}
                 onClick={() => setMode('confirmDelete')}
-                className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+                className="flex w-full items-center gap-2.5 px-3 py-2 text-sm text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20 disabled:opacity-40"
               >
                 <Trash2 className="size-4 shrink-0" />
                 Delete workout
@@ -204,7 +198,6 @@ function WorkoutActionsMenu({
             </div>
           )}
 
-          {/* ── Schedule ── */}
           {mode === 'schedule' && (
             <div className="p-3">
               <div className="mb-2 flex items-center justify-between">
@@ -229,7 +222,6 @@ function WorkoutActionsMenu({
             </div>
           )}
 
-          {/* ── Saving template spinner ── */}
           {mode === 'savingTemplate' && (
             <div className="flex items-center gap-2 px-3 py-3 text-sm text-zinc-500">
               <span className="size-4 animate-spin rounded-full border-2 border-zinc-300 border-t-emerald-500 shrink-0" />
@@ -237,7 +229,6 @@ function WorkoutActionsMenu({
             </div>
           )}
 
-          {/* ── Template saved ── */}
           {mode === 'templateSaved' && (
             <div className="flex items-center gap-2 px-3 py-3 text-sm text-emerald-600 dark:text-emerald-400">
               <LayoutTemplate className="size-4 shrink-0" />
@@ -245,7 +236,6 @@ function WorkoutActionsMenu({
             </div>
           )}
 
-          {/* ── Delete confirmation ── */}
           {mode === 'confirmDelete' && (
             <div className="p-3">
               <div className="mb-2 flex items-start gap-2">
@@ -253,7 +243,7 @@ function WorkoutActionsMenu({
                 <div>
                   <p className="text-xs font-semibold text-zinc-900 dark:text-white">Delete &ldquo;{workout.title}&rdquo;?</p>
                   <p className="mt-1 text-xs text-zinc-500 leading-relaxed">
-                    This permanently removes the workout. Personal records linked to this session will be retained but lose their workout reference.
+                    This permanently removes the workout and recalculates any personal records affected.
                   </p>
                 </div>
               </div>
@@ -291,27 +281,103 @@ export function RecentWorkoutList({
   hiddenCount: number
 }) {
   const router = useRouter()
-  const [workouts, setWorkouts] = useState(initialWorkouts)
+  const [removedIds, setRemovedIds] = useState(() => new Set<string>())
+  const [pendingIds, setPendingIds] = useState(() => new Set<string>())
+  const [errors, setErrors] = useState<Record<string, string>>({})
   const [hiddenCount, setHiddenCount] = useState(initialHiddenCount)
-  const [deletedIds, setDeletedIds] = useState<Set<string>>(new Set())
 
-  // Sync when server re-renders (router.refresh will update props on next render)
-  const visible = workouts.filter(w => !deletedIds.has(w.id))
+  // Sync hidden count when server re-renders
+  useEffect(() => { setHiddenCount(initialHiddenCount) }, [initialHiddenCount])
 
-  function hideWorkout(id: string) {
-    setWorkouts(prev => prev.filter(w => w.id !== id))
-    setHiddenCount(n => n + 1)
+  // Clear stale removedIds when server confirms the removal (item no longer in initialWorkouts)
+  useEffect(() => {
+    setRemovedIds(prev => {
+      if (prev.size === 0) return prev
+      const stillPresent = new Set<string>()
+      prev.forEach(id => { if (initialWorkouts.some(w => w.id === id)) stillPresent.add(id) })
+      return stillPresent.size === prev.size ? prev : stillPresent
+    })
+  }, [initialWorkouts])
+
+  const visible = initialWorkouts.filter(w => !removedIds.has(w.id)).slice(0, 5)
+
+  function markPending(id: string) {
+    setPendingIds(prev => new Set([...prev, id]))
+  }
+  function clearPending(id: string) {
+    setPendingIds(prev => { const n = new Set(prev); n.delete(id); return n })
+  }
+  function setError(id: string, msg: string) {
+    setErrors(prev => ({ ...prev, [id]: msg }))
+  }
+  function clearError(id: string) {
+    setErrors(prev => { const n = { ...prev }; delete n[id]; return n })
   }
 
-  function restoreWorkout(id: string) {
-    // Simply refresh — restoring makes it re-appear via server fetch
-    setHiddenCount(n => Math.max(0, n - 1))
-    router.refresh()
+  async function handleHide(id: string) {
+    markPending(id)
+    clearError(id)
+    try {
+      const res = await fetch(`/api/workouts/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hiddenFromRecent: true }),
+      })
+      if (!res.ok) {
+        const data = await res.json() as { error?: string }
+        setError(id, data.error ?? 'Could not hide workout')
+        return
+      }
+      setRemovedIds(prev => new Set([...prev, id]))
+      setHiddenCount(n => n + 1)
+      router.refresh()
+    } catch {
+      setError(id, 'Could not hide workout')
+    } finally {
+      clearPending(id)
+    }
   }
 
-  function deleteWorkout(id: string) {
-    setDeletedIds(prev => new Set([...prev, id]))
-    setWorkouts(prev => prev.filter(w => w.id !== id))
+  async function handleRestore(id: string) {
+    markPending(id)
+    clearError(id)
+    try {
+      const res = await fetch(`/api/workouts/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hiddenFromRecent: false }),
+      })
+      if (!res.ok) {
+        const data = await res.json() as { error?: string }
+        setError(id, data.error ?? 'Could not restore workout')
+        return
+      }
+      setHiddenCount(n => Math.max(0, n - 1))
+      router.refresh()
+    } catch {
+      setError(id, 'Could not restore workout')
+    } finally {
+      clearPending(id)
+    }
+  }
+
+  async function handleDelete(id: string) {
+    markPending(id)
+    clearError(id)
+    try {
+      const res = await fetch(`/api/workouts/${id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json() as { error?: string }
+        setError(id, data.error ?? 'Could not delete workout')
+        return
+      }
+      setRemovedIds(prev => new Set([...prev, id]))
+      router.refresh()
+    } catch {
+      setError(id, 'Could not delete workout')
+    } finally {
+      clearPending(id)
+    }
   }
 
   if (visible.length === 0) {
@@ -336,38 +402,38 @@ export function RecentWorkoutList({
     <div className="flex flex-col gap-2">
       {visible.map(w => {
         const date = formatWorkoutDate(w)
+        const isPending = pendingIds.has(w.id)
+        const err = errors[w.id]
         return (
-          <div
-            key={w.id}
-            className="flex items-center gap-2 rounded-xl border border-zinc-100 bg-white px-3 py-3 dark:border-zinc-800 dark:bg-zinc-900"
-          >
-            {/* History link — takes the full flexible area */}
-            <Link href={`/training/history/${w.id}`} className="flex min-w-0 flex-1 items-center gap-3">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-50 dark:bg-zinc-800">
-                <CheckCircle2 className="size-5 text-zinc-400" />
+          <div key={w.id} className="flex flex-col gap-1">
+            <div className="flex items-center gap-2 rounded-xl border border-zinc-100 bg-white px-3 py-3 dark:border-zinc-800 dark:bg-zinc-900">
+              <Link href={`/training/history/${w.id}`} className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-50 dark:bg-zinc-800">
+                  <CheckCircle2 className="size-5 text-zinc-400" />
+                </div>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{w.title}</p>
+                  <p className="text-xs text-zinc-400">
+                    {date ?? `${w.exerciseCount} exercise${w.exerciseCount !== 1 ? 's' : ''}`}
+                    {date && ` · ${w.exerciseCount} exercise${w.exerciseCount !== 1 ? 's' : ''}`}
+                    {w.durationSeconds && w.durationSeconds >= 60 ? ` · ${formatDuration(w.durationSeconds)}` : ''}
+                  </p>
+                </div>
+              </Link>
+              <div className="shrink-0 flex items-center gap-1">
+                {w.exerciseCount > 0 && <DoAgainButton workoutId={w.id} disabled={isPending} />}
+                <WorkoutActionsMenu
+                  workout={w}
+                  isPending={isPending}
+                  onHide={() => handleHide(w.id)}
+                  onRestore={() => handleRestore(w.id)}
+                  onDelete={() => handleDelete(w.id)}
+                />
               </div>
-              <div className="min-w-0">
-                <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{w.title}</p>
-                <p className="text-xs text-zinc-400">
-                  {date ?? `${w.exerciseCount} exercise${w.exerciseCount !== 1 ? 's' : ''}`}
-                  {date && ` · ${w.exerciseCount} exercise${w.exerciseCount !== 1 ? 's' : ''}`}
-                  {w.durationSeconds && w.durationSeconds >= 60 ? ` · ${formatDuration(w.durationSeconds)}` : ''}
-                </p>
-              </div>
-            </Link>
-
-            {/* Action buttons — always right-aligned */}
-            <div className="shrink-0 flex items-center gap-1">
-              {w.exerciseCount > 0 && (
-                <DoAgainButton workoutId={w.id} />
-              )}
-              <WorkoutActionsMenu
-                workout={w}
-                onHide={() => hideWorkout(w.id)}
-                onRestore={() => restoreWorkout(w.id)}
-                onDelete={() => deleteWorkout(w.id)}
-              />
             </div>
+            {err && (
+              <p className="px-3 text-xs text-red-500">{err}</p>
+            )}
           </div>
         )
       })}
@@ -386,14 +452,14 @@ export function RecentWorkoutList({
 
 // ─── Inline "Do again" button ─────────────────────────────────────────────────
 
-function DoAgainButton({ workoutId }: { workoutId: string }) {
+function DoAgainButton({ workoutId, disabled }: { workoutId: string; disabled?: boolean }) {
   const router = useRouter()
   const busy = useRef(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function start() {
-    if (busy.current) return
+    if (busy.current || disabled) return
     busy.current = true
     setPending(true)
     setError(null)
@@ -416,7 +482,7 @@ function DoAgainButton({ workoutId }: { workoutId: string }) {
 
   return (
     <div>
-      <Button size="sm" variant="secondary" disabled={pending} onClick={start}>
+      <Button size="sm" variant="secondary" disabled={pending || disabled} onClick={start}>
         <Play className="size-3" />
         {pending ? '…' : 'Do again'}
       </Button>

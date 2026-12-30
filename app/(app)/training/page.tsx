@@ -346,7 +346,7 @@ export default async function TrainingPage() {
               startedAt: w.startedAt?.toISOString() ?? null,
               scheduledDate: w.scheduledDate?.toISOString() ?? null,
               durationSeconds: w.durationSeconds,
-              exerciseCount: w.exercises.length,
+              exerciseCount: (w as unknown as { _count: { exercises: number } })._count.exercises,
               hiddenFromRecent: false,
             } satisfies RecentWorkout))}
             hiddenCount={hiddenCount}

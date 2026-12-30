@@ -7,10 +7,8 @@ export async function getTrainingData(userId: string) {
       prisma.workout.findMany({
         where: { userId, status: 'completed', hiddenFromRecent: false },
         orderBy: { completedAt: 'desc' },
-        take: 5,
-        include: {
-          exercises: { select: { exerciseId: true }, take: 3 },
-        },
+        take: 10,
+        include: { _count: { select: { exercises: true } } },
       }),
       prisma.workout.count({ where: { userId, status: 'completed', hiddenFromRecent: true } }),
       prisma.workout.findMany({

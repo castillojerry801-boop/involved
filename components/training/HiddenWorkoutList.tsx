@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { EyeOff, RotateCcw, Trash2, AlertTriangle } from 'lucide-react'
 import { formatDuration } from '@/lib/training/format'
 
+const PAGE_SIZE = 20
+
 interface HiddenWorkout {
   id: string
   title: string
@@ -31,96 +33,126 @@ function HiddenWorkoutRow({
 }) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [working, setWorking] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const date = formatDate(workout.completedAt ?? workout.startedAt)
 
   async function restore() {
     setWorking(true)
+    setError(null)
     try {
-      await fetch(`/api/workouts/${workout.id}`, {
+      const res = await fetch(`/api/workouts/${workout.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ hiddenFromRecent: false }),
       })
-    } catch { /* non-fatal */ }
-    onRestore()
+      if (!res.ok) {
+        const data = await res.json() as { error?: string }
+        setError(data.error ?? 'Could not restore workout')
+        return
+      }
+      onRestore()
+    } catch {
+      setError('Could not restore workout')
+    } finally {
+      setWorking(false)
+    }
   }
 
   async function del() {
     setWorking(true)
+    setError(null)
     try {
-      await fetch(`/api/workouts/${workout.id}`, { method: 'DELETE' })
-    } catch { /* non-fatal */ }
-    onDelete()
+      const res = await fetch(`/api/workouts/${workout.id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json() as { error?: string }
+        setError(data.error ?? 'Could not delete workout')
+        setConfirmDelete(false)
+        return
+      }
+      onDelete()
+    } catch {
+      setError('Could not delete workout')
+      setConfirmDelete(false)
+    } finally {
+      setWorking(false)
+    }
   }
 
   if (confirmDelete) {
     return (
-      <div className="rounded-xl border border-red-200 dark:border-red-800/50 bg-red-50 dark:bg-red-900/10 px-4 py-3">
-        <div className="flex items-start gap-2 mb-3">
-          <AlertTriangle className="size-4 text-red-500 shrink-0 mt-0.5" />
-          <div>
-            <p className="text-sm font-semibold text-zinc-900 dark:text-white">Delete &ldquo;{workout.title}&rdquo;?</p>
-            <p className="mt-1 text-xs text-zinc-500 leading-relaxed">
-              This permanently removes the workout. Personal records linked to this session will be retained but lose their workout reference.
-            </p>
+      <div className="flex flex-col gap-1">
+        <div className="rounded-xl border border-red-200 dark:border-red-800/50 bg-red-50 dark:bg-red-900/10 px-4 py-3">
+          <div className="flex items-start gap-2 mb-3">
+            <AlertTriangle className="size-4 text-red-500 shrink-0 mt-0.5" />
+            <div>
+              <p className="text-sm font-semibold text-zinc-900 dark:text-white">Delete &ldquo;{workout.title}&rdquo;?</p>
+              <p className="mt-1 text-xs text-zinc-500 leading-relaxed">
+                This permanently removes the workout and recalculates any personal records affected.
+              </p>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setConfirmDelete(false)}
+              disabled={working}
+              className="flex-1 rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={del}
+              disabled={working}
+              className="flex-1 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+            >
+              {working ? 'Deleting…' : 'Delete'}
+            </button>
           </div>
         </div>
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setConfirmDelete(false)}
-            disabled={working}
-            className="flex-1 rounded-lg border border-zinc-200 dark:border-zinc-700 px-3 py-1.5 text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={del}
-            disabled={working}
-            className="flex-1 rounded-lg bg-red-600 px-3 py-1.5 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
-          >
-            {working ? 'Deleting…' : 'Delete'}
-          </button>
-        </div>
+        {error && <p className="px-3 text-xs text-red-500">{error}</p>}
       </div>
     )
   }
 
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3">
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-50 dark:bg-zinc-800">
-        <EyeOff className="size-4 text-zinc-400" />
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-3 rounded-xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-3">
+        <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-zinc-50 dark:bg-zinc-800">
+          <EyeOff className="size-4 text-zinc-400" />
+        </div>
+        <Link href={`/training/history/${workout.id}`} className="flex-1 min-w-0 hover:opacity-80 transition-opacity">
+          <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{workout.title}</p>
+          <p className="text-xs text-zinc-400">
+            {date ?? `${workout.exerciseCount} exercise${workout.exerciseCount !== 1 ? 's' : ''}`}
+            {date && ` · ${workout.exerciseCount} exercise${workout.exerciseCount !== 1 ? 's' : ''}`}
+            {workout.durationSeconds && workout.durationSeconds >= 60 ? ` · ${formatDuration(workout.durationSeconds)}` : ''}
+          </p>
+        </Link>
+        <div className="shrink-0 flex items-center gap-1.5">
+          <button
+            type="button"
+            disabled={working}
+            onClick={restore}
+            title="Restore to recent workouts"
+            className="flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors"
+          >
+            <RotateCcw className="size-3.5" />
+            Restore
+          </button>
+          <button
+            type="button"
+            disabled={working}
+            onClick={() => setConfirmDelete(true)}
+            title="Delete workout"
+            className="flex size-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 transition-colors disabled:opacity-50"
+          >
+            <Trash2 className="size-4" />
+          </button>
+        </div>
       </div>
-      <Link href={`/training/history/${workout.id}`} className="flex-1 min-w-0 hover:opacity-80 transition-opacity">
-        <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{workout.title}</p>
-        <p className="text-xs text-zinc-400">
-          {date ?? `${workout.exerciseCount} exercise${workout.exerciseCount !== 1 ? 's' : ''}`}
-          {date && ` · ${workout.exerciseCount} exercise${workout.exerciseCount !== 1 ? 's' : ''}`}
-          {workout.durationSeconds && workout.durationSeconds >= 60 ? ` · ${formatDuration(workout.durationSeconds)}` : ''}
-        </p>
-      </Link>
-      <div className="shrink-0 flex items-center gap-1.5">
-        <button
-          type="button"
-          disabled={working}
-          onClick={restore}
-          title="Restore to recent workouts"
-          className="flex items-center gap-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 px-2.5 py-1.5 text-xs font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 disabled:opacity-50 transition-colors"
-        >
-          <RotateCcw className="size-3.5" />
-          Restore
-        </button>
-        <button
-          type="button"
-          onClick={() => setConfirmDelete(true)}
-          title="Delete workout"
-          className="flex size-8 items-center justify-center rounded-lg text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400 transition-colors"
-        >
-          <Trash2 className="size-4" />
-        </button>
-      </div>
+      {error && <p className="px-3 text-xs text-red-500">{error}</p>}
     </div>
   )
 }
@@ -128,6 +160,10 @@ function HiddenWorkoutRow({
 export function HiddenWorkoutList({ initialWorkouts }: { initialWorkouts: HiddenWorkout[] }) {
   const router = useRouter()
   const [workouts, setWorkouts] = useState(initialWorkouts)
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+
+  const visible = workouts.slice(0, visibleCount)
+  const hasMore = workouts.length > visibleCount
 
   if (workouts.length === 0) {
     return (
@@ -141,7 +177,7 @@ export function HiddenWorkoutList({ initialWorkouts }: { initialWorkouts: Hidden
 
   return (
     <div className="flex flex-col gap-2">
-      {workouts.map(w => (
+      {visible.map(w => (
         <HiddenWorkoutRow
           key={w.id}
           workout={w}
@@ -152,6 +188,15 @@ export function HiddenWorkoutList({ initialWorkouts }: { initialWorkouts: Hidden
           onDelete={() => setWorkouts(prev => prev.filter(x => x.id !== w.id))}
         />
       ))}
+      {hasMore && (
+        <button
+          type="button"
+          onClick={() => setVisibleCount(n => n + PAGE_SIZE)}
+          className="mt-1 rounded-xl border border-zinc-200 dark:border-zinc-700 px-4 py-2.5 text-sm font-medium text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+        >
+          Load more ({workouts.length - visibleCount} remaining)
+        </button>
+      )}
     </div>
   )
 }

@@ -10,7 +10,7 @@ export const metadata: Metadata = { title: 'Hidden Workouts' }
 async function getHiddenWorkouts(userId: string) {
   try {
     return prisma.workout.findMany({
-      where: { userId, hiddenFromRecent: true },
+      where: { userId, status: 'completed', hiddenFromRecent: true },
       orderBy: [{ completedAt: 'desc' }, { createdAt: 'desc' }],
       take: 100,
       select: {

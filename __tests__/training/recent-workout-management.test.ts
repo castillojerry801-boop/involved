@@ -9,16 +9,28 @@ const f = vi.hoisted(() => ({
   find: vi.fn(),
   update: vi.fn(),
   del: vi.fn(),
+  prFindMany: vi.fn(),
+  prFindFirst: vi.fn(),
+  prDeleteMany: vi.fn(),
+  prCreate: vi.fn(),
+  haDeleteMany: vi.fn(),
+  setsFindMany: vi.fn(),
+  tx: vi.fn(),
 }))
 
 vi.mock('@/lib/supabase/server', () => ({ createClient: async () => ({ auth: { getUser: f.auth } }) }))
 vi.mock('@/lib/prisma', () => ({
   prisma: {
-    workout: {
-      findFirst: f.find,
-      update: f.update,
-      delete: f.del,
+    workout: { findFirst: f.find, update: f.update, delete: f.del },
+    personalRecord: {
+      findMany: f.prFindMany,
+      findFirst: f.prFindFirst,
+      deleteMany: f.prDeleteMany,
+      create: f.prCreate,
     },
+    healthActivity: { deleteMany: f.haDeleteMany },
+    workoutSet: { findMany: f.setsFindMany },
+    $transaction: f.tx,
   },
 }))
 vi.mock('@/lib/ymove/resolver', () => ({ resolveExerciseMeta: vi.fn(async () => null) }))
@@ -27,6 +39,7 @@ vi.mock('@/lib/health/link-workout', () => ({ linkOrCreateHealthActivity: vi.fn(
 const OWNER = 'user-owner-uuid'
 const OTHER = 'user-other-uuid'
 const WORKOUT_ID = 'w1-workout-uuid'
+const EXERCISE_ID = 'exercise-uuid-001'
 const params = { params: Promise.resolve({ id: WORKOUT_ID }) }
 
 function patchReq(body: unknown) {
@@ -53,12 +66,31 @@ const baseWorkout = {
   programDayId: null,
 }
 
+// Mock transaction client delegating to same f.* functions
+const mockTx = {
+  workout: { delete: f.del },
+  personalRecord: {
+    deleteMany: f.prDeleteMany,
+    findFirst: f.prFindFirst,
+    create: f.prCreate,
+  },
+  healthActivity: { deleteMany: f.haDeleteMany },
+  workoutSet: { findMany: f.setsFindMany },
+}
+
 beforeEach(() => {
   vi.resetAllMocks()
   f.auth.mockResolvedValue({ data: { user: { id: OWNER } } })
   f.find.mockResolvedValue(baseWorkout)
   f.update.mockResolvedValue({ ...baseWorkout })
   f.del.mockResolvedValue(baseWorkout)
+  f.prFindMany.mockResolvedValue([])
+  f.prFindFirst.mockResolvedValue(null)
+  f.prDeleteMany.mockResolvedValue({ count: 0 })
+  f.prCreate.mockResolvedValue({})
+  f.haDeleteMany.mockResolvedValue({ count: 0 })
+  f.setsFindMany.mockResolvedValue([])
+  f.tx.mockImplementation(async (cb: (tx: typeof mockTx) => Promise<unknown>) => cb(mockTx))
 })
 
 // ─── Hide / Restore ───────────────────────────────────────────────────────────
@@ -77,11 +109,18 @@ describe('hide and restore', () => {
     expect(f.update.mock.calls[0][0].data).toMatchObject({ hiddenFromRecent: false })
   })
 
-  it('rejects non-boolean hiddenFromRecent (string)', async () => {
+  it('rejects non-boolean hiddenFromRecent with 400', async () => {
     const res = await PATCH(patchReq({ hiddenFromRecent: 'yes' }), params)
-    // non-boolean is ignored — update called without hiddenFromRecent key
-    expect(res.status).toBe(200)
-    expect(f.update.mock.calls[0][0].data).not.toHaveProperty('hiddenFromRecent')
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toMatch(/boolean/)
+    expect(f.update).not.toHaveBeenCalled()
+  })
+
+  it('rejects numeric hiddenFromRecent with 400', async () => {
+    const res = await PATCH(patchReq({ hiddenFromRecent: 1 }), params)
+    expect(res.status).toBe(400)
+    expect(f.update).not.toHaveBeenCalled()
   })
 
   it('requires authentication to hide', async () => {
@@ -92,7 +131,7 @@ describe('hide and restore', () => {
   })
 
   it('rejects hiding a workout owned by another user', async () => {
-    f.find.mockResolvedValue(null) // findFirst returns null when userId filter doesn't match
+    f.find.mockResolvedValue(null)
     const res = await PATCH(patchReq({ hiddenFromRecent: true }), params)
     expect(res.status).toBe(404)
     expect(f.update).not.toHaveBeenCalled()
@@ -107,9 +146,9 @@ describe('hide and restore', () => {
   })
 })
 
-// ─── Delete ───────────────────────────────────────────────────────────────────
+// ─── Delete — basic ───────────────────────────────────────────────────────────
 
-describe('delete workout', () => {
+describe('delete workout — basic', () => {
   it('deletes the workout when owner requests it', async () => {
     const res = await DELETE(deleteReq(), params)
     expect(res.status).toBe(200)
@@ -134,10 +173,196 @@ describe('delete workout', () => {
 
   it('cross-user isolation: a different user cannot delete the same workout', async () => {
     f.auth.mockResolvedValue({ data: { user: { id: OTHER } } })
-    f.find.mockResolvedValue(null) // ownership filter returns nothing for OTHER
+    f.find.mockResolvedValue(null)
     const res = await DELETE(deleteReq(), params)
     expect(res.status).toBe(404)
     expect(f.del).not.toHaveBeenCalled()
+  })
+})
+
+// ─── Delete — PR cleanup ──────────────────────────────────────────────────────
+
+describe('delete workout — personal record cleanup', () => {
+  it('deletes PRs from the workout inside the transaction', async () => {
+    f.prFindMany.mockResolvedValue([
+      { exerciseId: EXERCISE_ID, metric: 'weight' },
+      { exerciseId: EXERCISE_ID, metric: 'estimated_1rm' },
+    ])
+    f.prFindFirst.mockResolvedValue(null) // no remaining PRs after deletion
+    f.setsFindMany.mockResolvedValue([])  // no surviving sets to recalculate from
+
+    const res = await DELETE(deleteReq(), params)
+    expect(res.status).toBe(200)
+    expect(f.prDeleteMany).toHaveBeenCalledWith({
+      where: { workoutId: WORKOUT_ID, userId: OWNER },
+    })
+  })
+
+  it('recalculates weight PR from surviving sets when no PR remains', async () => {
+    f.prFindMany.mockResolvedValue([{ exerciseId: EXERCISE_ID, metric: 'weight' }])
+    f.prFindFirst.mockResolvedValue(null)
+    f.setsFindMany.mockResolvedValue([
+      {
+        actualWeightKg: 100,
+        actualReps: 5,
+        completedAt: new Date('2026-12-01T10:00:00Z'),
+        workoutExercise: {
+          workout: { id: 'other-workout', completedAt: new Date('2026-12-01T11:00:00Z'), startedAt: null },
+        },
+      },
+    ])
+
+    await DELETE(deleteReq(), params)
+
+    expect(f.prCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: OWNER,
+          exerciseId: EXERCISE_ID,
+          metric: 'weight',
+          value: 100,
+          unit: 'kg',
+          workoutId: 'other-workout',
+        }),
+      })
+    )
+  })
+
+  it('recalculates estimated_1rm PR from surviving sets', async () => {
+    f.prFindMany.mockResolvedValue([{ exerciseId: EXERCISE_ID, metric: 'estimated_1rm' }])
+    f.prFindFirst.mockResolvedValue(null)
+    f.setsFindMany.mockResolvedValue([
+      {
+        actualWeightKg: 100,
+        actualReps: 5,
+        completedAt: new Date('2026-12-01T10:00:00Z'),
+        workoutExercise: {
+          workout: { id: 'other-workout', completedAt: new Date('2026-12-01T11:00:00Z'), startedAt: null },
+        },
+      },
+    ])
+
+    await DELETE(deleteReq(), params)
+
+    // Epley: 100 × (1 + 5/30) = 116.67
+    expect(f.prCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          metric: 'estimated_1rm',
+          value: expect.closeTo(116.67, 1),
+          unit: 'kg',
+        }),
+      })
+    )
+  })
+
+  it('recalculates volume PR by grouping sets per workout', async () => {
+    f.prFindMany.mockResolvedValue([{ exerciseId: EXERCISE_ID, metric: 'volume_kg' }])
+    f.prFindFirst.mockResolvedValue(null)
+    f.setsFindMany.mockResolvedValue([
+      {
+        actualWeightKg: 80,
+        actualReps: 10,
+        completedAt: new Date('2026-12-01T10:00:00Z'),
+        workoutExercise: {
+          workout: { id: 'wk-a', completedAt: new Date('2026-12-01T11:00:00Z'), startedAt: null },
+        },
+      },
+      {
+        actualWeightKg: 80,
+        actualReps: 10,
+        completedAt: new Date('2026-12-01T10:30:00Z'),
+        workoutExercise: {
+          workout: { id: 'wk-a', completedAt: new Date('2026-12-01T11:00:00Z'), startedAt: null },
+        },
+      },
+    ])
+
+    await DELETE(deleteReq(), params)
+
+    expect(f.prCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          metric: 'volume_kg',
+          value: 1600, // 80×10 + 80×10
+          unit: 'kg',
+          workoutId: 'wk-a',
+        }),
+      })
+    )
+  })
+
+  it('preserves unrelated PRs from other exercises', async () => {
+    // Only the deleted workout's PRs are removed — other exercises unaffected
+    f.prFindMany.mockResolvedValue([{ exerciseId: EXERCISE_ID, metric: 'weight' }])
+    f.prFindFirst.mockResolvedValue({ id: 'pr-from-other-workout' }) // another PR still exists
+
+    await DELETE(deleteReq(), params)
+
+    // No recalculation needed — a PR from another workout still stands
+    expect(f.prCreate).not.toHaveBeenCalled()
+  })
+
+  it('does not create a PR when no surviving sets exist', async () => {
+    f.prFindMany.mockResolvedValue([{ exerciseId: EXERCISE_ID, metric: 'weight' }])
+    f.prFindFirst.mockResolvedValue(null)
+    f.setsFindMany.mockResolvedValue([])
+
+    await DELETE(deleteReq(), params)
+    expect(f.prCreate).not.toHaveBeenCalled()
+  })
+
+  it('skips duration and distance metrics in recalculation', async () => {
+    f.prFindMany.mockResolvedValue([
+      { exerciseId: EXERCISE_ID, metric: 'duration' },
+      { exerciseId: EXERCISE_ID, metric: 'distance' },
+    ])
+    f.prFindFirst.mockResolvedValue(null)
+
+    await DELETE(deleteReq(), params)
+    // No surviving-set query or PR creation for these metrics
+    expect(f.setsFindMany).not.toHaveBeenCalled()
+    expect(f.prCreate).not.toHaveBeenCalled()
+  })
+})
+
+// ─── Delete — health activity cleanup ────────────────────────────────────────
+
+describe('delete workout — health activity cleanup', () => {
+  it('deletes the manual health activity row for the deleted workout', async () => {
+    const res = await DELETE(deleteReq(), params)
+    expect(res.status).toBe(200)
+    expect(f.haDeleteMany).toHaveBeenCalledWith({
+      where: { userId: OWNER, provider: 'manual', externalId: `involved:${WORKOUT_ID}` },
+    })
+  })
+
+  it('does not delete non-manual health activities (apple_health preserved)', async () => {
+    await DELETE(deleteReq(), params)
+    // haDeleteMany is scoped to provider:'manual' — apple_health rows untouched
+    const call = f.haDeleteMany.mock.calls[0][0]
+    expect(call.where.provider).toBe('manual')
+    expect(call.where.externalId).toBe(`involved:${WORKOUT_ID}`)
+  })
+})
+
+// ─── Delete — transaction atomicity ──────────────────────────────────────────
+
+describe('delete workout — transaction atomicity', () => {
+  it('runs PR deletion and workout deletion inside a transaction', async () => {
+    await DELETE(deleteReq(), params)
+    expect(f.tx).toHaveBeenCalledOnce()
+    // Both operations happen inside the transaction callback
+    expect(f.prDeleteMany).toHaveBeenCalled()
+    expect(f.del).toHaveBeenCalled()
+  })
+
+  it('returns 500 and does not succeed if the transaction throws', async () => {
+    f.tx.mockRejectedValue(new Error('DB error'))
+    const res = await DELETE(deleteReq(), params)
+    expect(res.status).toBe(500)
+    const data = await res.json() as { error: string }
+    expect(data.error).toBeTruthy()
   })
 })
 
@@ -163,10 +388,8 @@ describe('schedule an existing workout', () => {
 
 describe('duplicate workout name isolation', () => {
   it('hide applies only to the specific workout ID, not workouts with the same name', async () => {
-    // The API always routes by ID — there's no name-based targeting
     const res = await PATCH(patchReq({ hiddenFromRecent: true }), params)
     expect(res.status).toBe(200)
-    // Only one update call — only the addressed workout is affected
     expect(f.update).toHaveBeenCalledTimes(1)
     expect(f.update.mock.calls[0][0].where).toEqual({ id: WORKOUT_ID })
   })
@@ -185,7 +408,6 @@ describe('hidden workouts preserve history', () => {
   it('hide only sets the hiddenFromRecent flag — no other fields modified', async () => {
     await PATCH(patchReq({ hiddenFromRecent: true }), params)
     const data = f.update.mock.calls[0][0].data
-    // Status, completedAt, durationSeconds, exercises — all unchanged
     expect(Object.keys(data)).toEqual(['hiddenFromRecent'])
   })
 
