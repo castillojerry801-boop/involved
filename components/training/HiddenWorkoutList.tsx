@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { EyeOff, RotateCcw, Trash2, AlertTriangle } from 'lucide-react'
@@ -167,28 +167,46 @@ export function HiddenWorkoutList({
   const [nextCursor, setNextCursor] = useState(initialNextCursor)
   const [loadingMore, setLoadingMore] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const loadInFlight = useRef(false)
+  const removedIds = useRef(new Set<string>())
+
+  function removeWorkout(id: string) {
+    removedIds.current.add(id)
+    setWorkouts(prev => prev.filter(w => w.id !== id))
+    router.refresh()
+  }
 
   async function loadMore() {
-    if (!nextCursor || loadingMore) return
+    if (!nextCursor || loadInFlight.current) return
+    loadInFlight.current = true
     setLoadingMore(true)
     setLoadError(null)
     try {
-      const res = await fetch(`/api/workouts/hidden?cursor=${encodeURIComponent(nextCursor)}&take=20`)
+      const res = await fetch(`/api/workouts/hidden?cursor=${encodeURIComponent(nextCursor)}&take=20`, { cache: 'no-store' })
       if (!res.ok) {
         setLoadError('Could not load more workouts')
         return
       }
       const data = await res.json() as { workouts: HiddenWorkout[]; nextCursor: string | null }
-      setWorkouts(prev => [...prev, ...data.workouts])
+      setWorkouts(prev => {
+        const seen = new Set([...prev.map(w => w.id), ...removedIds.current])
+        const added = data.workouts.filter(w => {
+          if (seen.has(w.id)) return false
+          seen.add(w.id)
+          return true
+        })
+        return [...prev, ...added]
+      })
       setNextCursor(data.nextCursor)
     } catch {
       setLoadError('Could not load more workouts')
     } finally {
+      loadInFlight.current = false
       setLoadingMore(false)
     }
   }
 
-  if (workouts.length === 0) {
+  if (workouts.length === 0 && !nextCursor) {
     return (
       <div className="rounded-xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-4 py-10 text-center">
         <EyeOff className="mx-auto size-8 text-zinc-200 dark:text-zinc-700 mb-3" />
@@ -204,13 +222,13 @@ export function HiddenWorkoutList({
         <HiddenWorkoutRow
           key={w.id}
           workout={w}
-          onRestore={() => {
-            setWorkouts(prev => prev.filter(x => x.id !== w.id))
-            router.refresh()
-          }}
-          onDelete={() => setWorkouts(prev => prev.filter(x => x.id !== w.id))}
+          onRestore={() => removeWorkout(w.id)}
+          onDelete={() => removeWorkout(w.id)}
         />
       ))}
+      {workouts.length === 0 && nextCursor && (
+        <p className="text-center text-sm text-zinc-500">More hidden workouts are available.</p>
+      )}
       {nextCursor && (
         <button
           type="button"
@@ -221,7 +239,7 @@ export function HiddenWorkoutList({
           {loadingMore ? 'Loading…' : 'Load more'}
         </button>
       )}
-      {loadError && <p className="px-3 text-xs text-red-500">{loadError}</p>}
+      {loadError && <p role="alert" className="px-3 text-xs text-red-500">{loadError}</p>}
     </div>
   )
 }
