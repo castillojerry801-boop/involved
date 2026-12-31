@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { AlertCircle, Info, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { cn } from '@/lib/utils'
@@ -41,10 +41,12 @@ function fmtProjectedDate(d: Date): string {
 }
 
 export default function WeightGoalPage() {
-  const { unit, setUnit, toDisplay, fromInput } = useWeightUnit()
+  const { unit, setUnit, toDisplay, fromInput, initialized } = useWeightUnit()
 
   const [profileLoading, setProfileLoading] = useState(true)
   const [hasProfileWeight, setHasProfileWeight] = useState(false)
+  const [profileWeightKg, setProfileWeightKg] = useState<number | null>(null)
+  const prefillApplied = useRef(false)
 
   const [currentStr, setCurrentStr] = useState('')
   const [goalStr, setGoalStr]       = useState('')
@@ -57,34 +59,55 @@ export default function WeightGoalPage() {
   })
 
   const startDate = useMemo(() => {
+    if (!startDateStr.trim()) return new Date()
     const parts = startDateStr.split('-').map(Number)
-    if (parts.length !== 3 || parts.some(isNaN)) return new Date()
-    return new Date(parts[0], parts[1] - 1, parts[2])
+    if (parts.length !== 3 || parts.some(v => !Number.isInteger(v) || isNaN(v))) return new Date()
+    const [y, m, d] = parts
+    if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return new Date()
+    const date = new Date(y, m - 1, d)
+    return Number.isFinite(date.getTime()) ? date : new Date()
   }, [startDateStr])
 
+  // Profile fetch: store canonical kg only. Display conversion applied separately
+  // after the weight unit hook has initialized from localStorage (see effect below).
   useEffect(() => {
     fetch('/api/profile')
       .then(r => r.json())
       .then(({ profile }: { profile: { weightKg?: number | null } }) => {
         const wkg = profile?.weightKg != null ? Number(profile.weightKg) : null
-        if (wkg && wkg > 0) {
-          setCurrentStr(toDisplay(wkg))
+        if (wkg != null && wkg > 0) {
+          setProfileWeightKg(wkg)
           setHasProfileWeight(true)
         }
       })
       .catch(() => {})
       .finally(() => setProfileLoading(false))
-  // toDisplay changes when unit changes — intentionally re-run only on mount
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Apply the profile weight prefill exactly once, after the unit hook has read
+  // localStorage. Without this gate, `toDisplay` captures the default 'lbs' unit
+  // before a saved 'kg' preference loads, corrupting the displayed value.
+  useEffect(() => {
+    if (!initialized || prefillApplied.current || profileWeightKg == null) return
+    setCurrentStr(toDisplay(profileWeightKg))
+    prefillApplied.current = true
+  }, [initialized, profileWeightKg, toDisplay])
 
   const currentKg = useMemo(() => fromInput(currentStr) ?? null, [currentStr, fromInput])
   const goalKg    = useMemo(() => fromInput(goalStr)    ?? null, [goalStr,    fromInput])
 
-  const ageNum = useMemo(() => {
-    const n = parseInt(ageStr, 10)
-    return ageStr.trim() && Number.isInteger(n) && n > 0 ? n : null
+  // Strict integer-only age validation: "30.5", "30abc", "" all produce null.
+  const ageNum = useMemo((): number | null => {
+    if (!ageStr.trim()) return null
+    const n = Number(ageStr.trim())
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1) return null
+    return n
   }, [ageStr])
+
+  const ageBlank   = ageStr.trim() === ''
+  const isMinor    = ageNum != null && ageNum < 18
+  const ageInvalid = !ageBlank && (ageNum == null || ageNum > 120)
+  const ageAdult   = ageNum != null && ageNum >= 18 && ageNum <= 120
 
   // Derive direction from inputs so the rate selector responds before results are shown
   const direction = useMemo<WeightGoalDirection | null>(() => {
@@ -101,12 +124,11 @@ export default function WeightGoalPage() {
   // Clamp the effective rate when direction switches to gain; restores on switch back to loss
   const effectiveRateKg = direction === 'gain' && rateKg > 0.5 ? 0.5 : rateKg
 
-  const isMinor = ageNum != null && ageNum < 18
-
+  // Age is required to show any weight-change projection.
   const result = useMemo(() => {
-    if (currentKg == null || goalKg == null || isMinor) return null
+    if (currentKg == null || goalKg == null || !ageAdult) return null
     return calcWeightGoalTimeline(currentKg, goalKg, effectiveRateKg, startDate)
-  }, [currentKg, goalKg, effectiveRateKg, isMinor, startDate])
+  }, [currentKg, goalKg, effectiveRateKg, ageAdult, startDate])
 
   const milestones = useMemo(() => {
     if (!result?.ok || result.direction === 'maintain' || currentKg == null || goalKg == null) return []
@@ -246,9 +268,7 @@ export default function WeightGoalPage() {
               Estimated weekly rate
             </p>
             <p className="text-xs text-zinc-400 mt-0.5">
-              {direction === 'gain'
-                ? 'For muscle gain, a slower rate helps minimise unwanted fat accumulation.'
-                : 'A slower rate is generally more sustainable.'}
+              A slower rate is generally more sustainable.
             </p>
           </div>
           <div className="space-y-1.5">
@@ -299,8 +319,15 @@ export default function WeightGoalPage() {
       {/* Results */}
       <div className="mt-6 space-y-4">
 
+        {/* Age required prompt */}
+        {ageBlank && (
+          <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
+            <p className="text-sm text-zinc-400">Enter your age above to continue.</p>
+          </div>
+        )}
+
         {/* Under-18 block */}
-        {isMinor && (
+        {!ageBlank && isMinor && (
           <div className="rounded-2xl border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <AlertCircle className="size-5 text-amber-500 shrink-0 mt-0.5" />
@@ -311,8 +338,20 @@ export default function WeightGoalPage() {
           </div>
         )}
 
-        {/* Prompt */}
-        {!isMinor && (currentKg == null || goalKg == null) && (
+        {/* Invalid age */}
+        {ageInvalid && (
+          <div className="rounded-2xl border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-900/10 px-5 py-4">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="size-5 text-red-500 shrink-0 mt-0.5" />
+              <p className="text-sm text-red-700 dark:text-red-400">
+                Enter a valid whole-number age between 18 and 120.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Weights prompt (only shown once age is valid) */}
+        {ageAdult && (currentKg == null || goalKg == null) && (
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
             <p className="text-sm text-zinc-400">
               {currentKg == null
@@ -323,7 +362,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Error */}
-        {!isMinor && result != null && !result.ok && (
+        {ageAdult && result != null && !result.ok && (
           <div className="rounded-2xl border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <AlertCircle className="size-5 text-red-500 shrink-0 mt-0.5" />
@@ -333,7 +372,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Already at goal */}
-        {!isMinor && result?.ok && result.direction === 'maintain' && (
+        {ageAdult && result?.ok && result.direction === 'maintain' && (
           <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/40 bg-emerald-50 dark:bg-emerald-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <Info className="size-5 text-emerald-500 shrink-0 mt-0.5" />
@@ -345,7 +384,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Timeline result */}
-        {!isMinor && result?.ok && result.direction !== 'maintain' && (
+        {ageAdult && result?.ok && result.direction !== 'maintain' && (
           <>
             <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
               <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-4">
@@ -454,9 +493,9 @@ export default function WeightGoalPage() {
               <AlertCircle className="size-4 text-amber-500 shrink-0 mt-0.5" />
               <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
                 Weight change is nonlinear — weekly fluctuations, water retention, and adaptation all affect actual progress.
-                This is a mathematical projection, not a prediction or guarantee.
-                Selected rates are not universally appropriate for everyone.
-                Not medical advice. Consult a healthcare provider before starting any weight-change program.
+                This is a mathematical illustration, not a prediction or guarantee.
+                Not appropriate during pregnancy or breastfeeding, or for anyone with an eating disorder or medical condition affecting weight.
+                Not medical advice. Consult a healthcare provider before starting any weight-change programme.
               </p>
             </div>
 

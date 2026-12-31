@@ -334,6 +334,98 @@ describe('calcHRZonesAdvanced — validation', () => {
     const r = calcHRZonesAdvanced(180, NaN)
     expect(r.ok).toBe(false)
   })
+
+  test('non-integer maxHR (190.5) → error invalid_max_hr', () => {
+    const r = calcHRZonesAdvanced(190.5)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_max_hr')
+  })
+
+  test('non-integer restingHR (60.5) → error invalid_resting_hr', () => {
+    const r = calcHRZonesAdvanced(190, 60.5)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_resting_hr')
+  })
+
+  test('string-parsed non-integer (like parseInt("190abc") → 190) would need Number() check', () => {
+    // Number('190abc') = NaN → invalid; this confirms strict Number() must be used in the UI
+    expect(isNaN(Number('190abc'))).toBe(true)
+    expect(calcHRZonesAdvanced(NaN).ok).toBe(false)
+  })
+})
+
+// ─── Heart rate reserve — collapsed zones ─────────────────────────────────────
+
+describe('calcHRZonesAdvanced — hrr_too_small (HRR < 10)', () => {
+  test('HRR = 9 (maxHR 109, restingHR 100) → error hrr_too_small', () => {
+    const r = calcHRZonesAdvanced(109, 100)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('hrr_too_small')
+  })
+
+  test('HRR = 10 (maxHR 110, restingHR 100) → ok (minimum boundary)', () => {
+    const r = calcHRZonesAdvanced(110, 100)
+    expect(r.ok).toBe(true)
+  })
+
+  test('HRR = 5 (maxHR 105, restingHR 100) → error hrr_too_small', () => {
+    const r = calcHRZonesAdvanced(105, 100)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('hrr_too_small')
+  })
+
+  test('HRR = 10 produces all zones with positive bpm range after rounding', () => {
+    const r = calcHRZonesAdvanced(110, 100)
+    if (r.ok) r.zones.forEach(z => expect(z.maxBpm).toBeGreaterThan(z.minBpm))
+  })
+
+  test('resting_exceeds_max check takes precedence over hrr_too_small (restingHR = maxHR)', () => {
+    const r = calcHRZonesAdvanced(110, 110)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('resting_exceeds_max')
+  })
+})
+
+// ─── Resting HR validation message ───────────────────────────────────────────
+
+describe('calcHRZonesAdvanced — resting HR error message', () => {
+  test('invalid resting HR message mentions 120 (the actual allowed max)', () => {
+    const r = calcHRZonesAdvanced(190, 25)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.message).toContain('120')
+  })
+
+  test('resting HR 120 is valid (at the boundary)', () => {
+    // HRR = 190 - 120 = 70 ≥ 10 → ok
+    const r = calcHRZonesAdvanced(190, 120)
+    expect(r.ok).toBe(true)
+  })
+
+  test('resting HR 121 is invalid', () => {
+    const r = calcHRZonesAdvanced(190, 121)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_resting_hr')
+  })
+})
+
+// ─── Zone 2 description ───────────────────────────────────────────────────────
+
+describe('Zone 2 purpose text', () => {
+  test('Zone 2 purpose does not contain "fat oxidation"', () => {
+    const r = calcHRZonesAdvanced(190, 60)
+    if (r.ok) {
+      const zone2 = r.zones.find(z => z.zone === 2)
+      expect(zone2?.purpose).not.toContain('fat oxidation')
+    }
+  })
+
+  test('Zone 2 purpose contains "aerobic efficiency"', () => {
+    const r = calcHRZonesFromAge(30)
+    if (r.ok) {
+      const zone2 = r.zones.find(z => z.zone === 2)
+      expect(zone2?.purpose).toContain('aerobic efficiency')
+    }
+  })
 })
 
 // ─── Zone structure consistency ───────────────────────────────────────────────

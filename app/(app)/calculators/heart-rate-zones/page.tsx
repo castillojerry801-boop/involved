@@ -45,19 +45,21 @@ export default function HeartRateZonesPage() {
   const [restingHRStr, setRestingHRStr] = useState('')
 
   const ageNum = useMemo(() => {
-    const n = parseInt(ageStr, 10)
-    return Number.isInteger(n) && n >= 0 ? n : null
+    if (!ageStr.trim()) return null
+    const n = Number(ageStr)
+    return Number.isFinite(n) && Number.isInteger(n) && n >= 0 ? n : null
   }, [ageStr])
 
   const maxHRNum = useMemo(() => {
-    const n = parseInt(maxHRStr, 10)
-    return Number.isInteger(n) && n > 0 ? n : null
+    if (!maxHRStr.trim()) return null
+    const n = Number(maxHRStr)
+    return Number.isFinite(n) && Number.isInteger(n) && n > 0 ? n : null
   }, [maxHRStr])
 
   const restingHRNum = useMemo(() => {
     if (!restingHRStr.trim()) return null
-    const n = parseInt(restingHRStr, 10)
-    return Number.isInteger(n) && n > 0 ? n : null
+    const n = Number(restingHRStr)
+    return Number.isFinite(n) && Number.isInteger(n) && n > 0 ? n : null
   }, [restingHRStr])
 
   const isAgeBased = mode === 'tanaka' || mode === 'traditional'

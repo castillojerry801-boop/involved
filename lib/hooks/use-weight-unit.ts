@@ -12,6 +12,7 @@ function writeUnitCookie(u: WeightUnit) {
 
 export function useWeightUnit() {
   const [unit, setUnitState] = useState<WeightUnit>('lbs')
+  const [initialized, setInitialized] = useState(false)
 
   useEffect(() => {
     const stored = localStorage.getItem(STORAGE_KEY) as WeightUnit | null
@@ -19,6 +20,7 @@ export function useWeightUnit() {
       setUnitState(stored)
       writeUnitCookie(stored)
     }
+    setInitialized(true)
   }, [])
 
   const setUnit = useCallback((u: WeightUnit) => {
@@ -42,5 +44,5 @@ export function useWeightUnit() {
     return unit === 'lbs' ? Math.round((n / LBS_PER_KG) * 100) / 100 : n
   }, [unit])
 
-  return { unit, setUnit, toDisplay, fromInput }
+  return { unit, setUnit, toDisplay, fromInput, initialized }
 }

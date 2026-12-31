@@ -227,6 +227,12 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
         )
       })()}
     </div>
-    <p className="text-center text-xs text-zinc-400">{slug === 'macro-calculator' ? 'Mathematical breakdown of a calorie amount you supply, not a personalized diet or recommended intake.' : 'Estimates for adults. No account required.'}</p>
+    <p className="text-center text-xs text-zinc-400">
+      {slug === 'macro-calculator'
+        ? 'Mathematical breakdown of a calorie amount you supply, not a personalized diet or recommended intake.'
+        : slug === 'weight-goal-calculator'
+          ? 'Illustrative projection for adults. Not appropriate during pregnancy or breastfeeding. Not medical advice.'
+          : 'Estimates for adults. No account required.'}
+    </p>
   </form>
 }

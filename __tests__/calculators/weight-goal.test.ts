@@ -6,6 +6,9 @@ import {
   RATE_OPTIONS_KG,
   LOSS_RATE_OPTIONS_KG,
   GAIN_RATE_OPTIONS_KG,
+  MAX_LOSS_RATE_KG,
+  MAX_GAIN_RATE_KG,
+  MAX_PROJECTION_ROWS,
   type WeightGoalDirection,
 } from '@/lib/calculators/weight-goal'
 
@@ -56,9 +59,11 @@ describe('calcWeightGoalTimeline — weeks', () => {
     if (r.ok) expect(r.weeks).toBe(21)
   })
 
-  test('5 kg diff at 1.0 kg/week → 5 weeks', () => {
+  test('gain at 1.0 kg/week exceeds MAX_GAIN_RATE_KG → error rate_too_high', () => {
+    // 65→70 is gain; 1.0 kg/week > MAX_GAIN_RATE_KG (0.5)
     const r = calcWeightGoalTimeline(65, 70, 1.0, TODAY)
-    if (r.ok) expect(r.weeks).toBe(5)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('rate_too_high')
   })
 
   test('very gradual: 1 kg diff at 0.125 kg/week → 8 weeks', () => {
@@ -450,5 +455,140 @@ describe('GAIN_RATE_OPTIONS_KG', () => {
     GAIN_RATE_OPTIONS_KG.forEach(r => {
       expect(LOSS_RATE_OPTIONS_KG).toContain(r)
     })
+  })
+})
+
+// ─── Direction-specific rate caps ─────────────────────────────────────────────
+
+describe('MAX_LOSS_RATE_KG / MAX_GAIN_RATE_KG constants', () => {
+  test('MAX_LOSS_RATE_KG is 1.0', () => expect(MAX_LOSS_RATE_KG).toBe(1.0))
+  test('MAX_GAIN_RATE_KG is 0.5', () => expect(MAX_GAIN_RATE_KG).toBe(0.5))
+  test('MAX_LOSS_RATE_KG matches the last loss rate option', () => {
+    expect(MAX_LOSS_RATE_KG).toBe(LOSS_RATE_OPTIONS_KG[LOSS_RATE_OPTIONS_KG.length - 1])
+  })
+  test('MAX_GAIN_RATE_KG matches the last gain rate option', () => {
+    expect(MAX_GAIN_RATE_KG).toBe(GAIN_RATE_OPTIONS_KG[GAIN_RATE_OPTIONS_KG.length - 1])
+  })
+})
+
+describe('calcWeightGoalTimeline — direction-specific rate validation', () => {
+  test('loss at exactly MAX_LOSS_RATE_KG (1.0) → ok (boundary)', () => {
+    const r = calcWeightGoalTimeline(80, 70, 1.0, TODAY)
+    expect(r.ok).toBe(true)
+  })
+
+  test('loss at 1.01 kg/week → error rate_too_high', () => {
+    const r = calcWeightGoalTimeline(80, 70, 1.01, TODAY)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('rate_too_high')
+  })
+
+  test('gain at exactly MAX_GAIN_RATE_KG (0.5) → ok (boundary)', () => {
+    const r = calcWeightGoalTimeline(70, 80, 0.5, TODAY)
+    expect(r.ok).toBe(true)
+  })
+
+  test('gain at 0.51 kg/week → error rate_too_high', () => {
+    const r = calcWeightGoalTimeline(70, 80, 0.51, TODAY)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('rate_too_high')
+  })
+
+  test('maintain direction bypasses rate cap check entirely', () => {
+    // Rate 2.0 would fail direction-specific validation, but direction is maintain
+    const r = calcWeightGoalTimeline(70, 70, 2.0, TODAY)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.direction).toBe('maintain')
+  })
+})
+
+// ─── maxRows capping in calcWeeklyProjection ──────────────────────────────────
+
+describe('calcWeeklyProjection — maxRows cap enforcement', () => {
+  // 100 kg diff at 0.125 kg/week = 800 total weeks
+  test('maxRows = Infinity → at most MAX_PROJECTION_ROWS (104) rows', () => {
+    const rows = calcWeeklyProjection(200, 100, 0.125, TODAY, Infinity)
+    expect(rows.length).toBeLessThanOrEqual(MAX_PROJECTION_ROWS)
+  })
+
+  test('maxRows = 200 (above 104 cap) → at most MAX_PROJECTION_ROWS rows', () => {
+    const rows = calcWeeklyProjection(200, 100, 0.125, TODAY, 200)
+    expect(rows.length).toBe(MAX_PROJECTION_ROWS)
+  })
+
+  test('maxRows = NaN → falls back to MAX_PROJECTION_ROWS', () => {
+    const rows = calcWeeklyProjection(200, 100, 0.125, TODAY, NaN)
+    expect(rows.length).toBe(MAX_PROJECTION_ROWS)
+  })
+
+  test('maxRows = -1 → falls back to MAX_PROJECTION_ROWS', () => {
+    const rows = calcWeeklyProjection(200, 100, 0.125, TODAY, -1)
+    expect(rows.length).toBe(MAX_PROJECTION_ROWS)
+  })
+
+  test('maxRows = 0 → falls back to MAX_PROJECTION_ROWS', () => {
+    const rows = calcWeeklyProjection(200, 100, 0.125, TODAY, 0)
+    expect(rows.length).toBe(MAX_PROJECTION_ROWS)
+  })
+
+  test('maxRows = 50 (below total and below 104) → 50 rows', () => {
+    const rows = calcWeeklyProjection(200, 100, 0.125, TODAY, 50)
+    expect(rows.length).toBe(50)
+  })
+
+  test('total weeks < maxRows cap → returns total weeks (not capped)', () => {
+    // 10 kg diff at 0.5 kg/week = 20 total weeks
+    const rows = calcWeeklyProjection(80, 70, 0.5, TODAY, 200)
+    expect(rows.length).toBe(20)
+  })
+})
+
+// ─── Invalid start date / today ───────────────────────────────────────────────
+
+describe('calcWeeklyProjection — invalid startDate', () => {
+  test('new Date(NaN) → empty array', () => {
+    const rows = calcWeeklyProjection(80, 70, 0.5, new Date(NaN))
+    expect(rows).toEqual([])
+  })
+})
+
+describe('calcMilestones — invalid today', () => {
+  test('new Date(NaN) → empty array', () => {
+    const ms = calcMilestones(80, 70, 0.5, new Date(NaN))
+    expect(ms).toEqual([])
+  })
+})
+
+describe('calcWeightGoalTimeline — invalid today date falls back gracefully', () => {
+  test('new Date(NaN) → still returns ok result using current date as fallback', () => {
+    const r = calcWeightGoalTimeline(80, 70, 0.5, new Date(NaN))
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(Number.isFinite(r.projectedDate.getTime())).toBe(true)
+  })
+})
+
+// ─── MAINTAIN_THRESHOLD consistency ──────────────────────────────────────────
+
+describe('maintenance threshold consistency across helpers', () => {
+  const DELTA = 0.03  // below 0.05 threshold
+
+  test('calcWeightGoalTimeline: diff 0.03 → maintain', () => {
+    const r = calcWeightGoalTimeline(70, 70 + DELTA, 0.5, TODAY)
+    if (r.ok) expect(r.direction).toBe('maintain')
+  })
+
+  test('calcMilestones: diff 0.03 → empty array', () => {
+    expect(calcMilestones(70, 70 + DELTA, 0.5, TODAY)).toEqual([])
+  })
+
+  test('calcWeeklyProjection: diff 0.03 → empty array', () => {
+    expect(calcWeeklyProjection(70, 70 + DELTA, 0.5, TODAY)).toEqual([])
+  })
+
+  test('all three treat 0.04 kg as maintain/empty', () => {
+    const timeline = calcWeightGoalTimeline(70, 70.04, 0.5, TODAY)
+    if (timeline.ok) expect(timeline.direction).toBe('maintain')
+    expect(calcMilestones(70, 70.04, 0.5, TODAY)).toEqual([])
+    expect(calcWeeklyProjection(70, 70.04, 0.5, TODAY)).toEqual([])
   })
 })
