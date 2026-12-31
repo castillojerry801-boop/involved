@@ -3,11 +3,16 @@ import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { computeProgression } from '@/lib/progression/engine'
+import { getExerciseById } from '@/lib/exercises'
 import type { CompletedSet, ExerciseSession } from '@/lib/progression/types'
 
-// GET /api/training/progression
-// Query params: exerciseId (required), trackingType, equipment,
-//               targetRepsMin, targetRepsMax, targetReps
+// GET /api/training/progression?workoutExerciseId=<uuid>
+//
+// Resolves all prescription parameters (exerciseId, trackingType, targetReps*)
+// from the database — never trusts client-supplied values.
+//
+// Verifies: authenticated user owns the workout, workout is not completed,
+// workout is not trainer-assigned.
 //
 // Returns a progression recommendation without modifying any data.
 // Errors are always caught and returned as INSUFFICIENT_HISTORY to avoid
@@ -20,27 +25,71 @@ export async function GET(req: NextRequest) {
     if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 })
 
     const url = new URL(req.url)
-    const exerciseId = url.searchParams.get('exerciseId')
-    if (!exerciseId) {
-      return Response.json({ error: 'exerciseId is required' }, { status: 400 })
+    const workoutExerciseId = url.searchParams.get('workoutExerciseId')
+    if (!workoutExerciseId) {
+      return Response.json({ error: 'workoutExerciseId is required' }, { status: 400 })
     }
 
-    const trackingType   = url.searchParams.get('trackingType')  ?? 'strength'
-    const equipment      = url.searchParams.get('equipment')     ?? ''
-    const targetRepsMin  = parseIntParam(url.searchParams.get('targetRepsMin'))
-    const targetRepsMax  = parseIntParam(url.searchParams.get('targetRepsMax'))
-    const targetReps     = parseIntParam(url.searchParams.get('targetReps'))
+    // Resolve prescription entirely from the database.
+    const we = await prisma.workoutExercise.findUnique({
+      where: { id: workoutExerciseId },
+      select: {
+        exerciseId:   true,
+        trackingType: true,
+        workout: {
+          select: { userId: true, status: true, assignedById: true },
+        },
+        sets: {
+          where:   { setType: 'working' },
+          orderBy: { setNumber: 'asc' },
+          select:  { targetReps: true, targetRepsMin: true, targetRepsMax: true },
+          take: 1,
+        },
+      },
+    })
 
-    // Load pause configuration, treating a missing/errored row as "not paused".
+    if (!we || we.workout.userId !== user.id) {
+      return Response.json({ error: 'Not found' }, { status: 404 })
+    }
+    if (we.workout.status === 'completed') {
+      return Response.json({
+        recommendation: { state: 'UNSUPPORTED', message: 'Progression is not available for completed workouts.' },
+      })
+    }
+    if (we.workout.assignedById != null) {
+      return Response.json({
+        recommendation: { state: 'UNSUPPORTED', message: 'Progression tracking is not available for trainer-assigned workouts.' },
+      })
+    }
+
+    const { exerciseId, trackingType } = we
+    const firstWorkingSet  = we.sets[0]
+    const targetRepsMin    = firstWorkingSet?.targetRepsMin  ?? null
+    const targetRepsMax    = firstWorkingSet?.targetRepsMax  ?? null
+    const targetReps       = firstWorkingSet?.targetReps     ?? null
+
+    // Look up equipment from the exercise catalog (static metadata, not user data).
+    const equipment = getExerciseById(exerciseId)?.equipment ?? ''
+
+    // Load pause configuration.
+    // A config load failure returns INSUFFICIENT_HISTORY rather than silently
+    // treating the user as "not paused" — we cannot make a safe recommendation
+    // without knowing the user's pause preferences.
     let paused = false
+    let customIncrementKg: number | undefined
     try {
       const config = await prisma.progressionConfig.findUnique({
-        where: { userId: user.id },
-        select: { paused: true, pausedExerciseIds: true },
+        where:  { userId: user.id },
+        select: { paused: true, pausedExerciseIds: true, defaultIncrementKg: true },
       })
       paused = (config?.paused ?? false) || (config?.pausedExerciseIds?.includes(exerciseId) ?? false)
+      if (config?.defaultIncrementKg != null) {
+        customIncrementKg = Number(config.defaultIncrementKg)
+      }
     } catch {
-      // Table may not exist yet — treat as not paused
+      return Response.json({
+        recommendation: { state: 'INSUFFICIENT_HISTORY', message: 'Could not load progression configuration.' },
+      })
     }
 
     // Bounded history: last 10 completed sessions within the past 180 days.
@@ -58,12 +107,12 @@ export async function GET(req: NextRequest) {
       },
       include: {
         sets: {
-          where: { completed: true },
+          where:   { completed: true },
           orderBy: { setNumber: 'asc' },
           select: {
             setNumber: true,
-            setType: true,
-            actualReps: true,
+            setType:   true,
+            actualReps:     true,
             actualWeightKg: true,
           },
         },
@@ -96,6 +145,7 @@ export async function GET(req: NextRequest) {
       trackingType,
       equipment,
       paused,
+      customIncrementKg,
     })
 
     return Response.json({ recommendation })
@@ -104,10 +154,4 @@ export async function GET(req: NextRequest) {
       recommendation: { state: 'INSUFFICIENT_HISTORY', message: 'Progression data unavailable.' },
     })
   }
-}
-
-function parseIntParam(value: string | null): number | null {
-  if (value == null) return null
-  const n = parseInt(value, 10)
-  return Number.isFinite(n) ? n : null
 }

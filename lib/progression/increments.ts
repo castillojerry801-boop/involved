@@ -14,7 +14,9 @@ export const DEFAULT_INCREMENT_KG = 2.5
 
 // Returns the minimum recommended weight increment for the given equipment string.
 // Falls back to DEFAULT_INCREMENT_KG for unrecognised equipment.
-export function getWeightIncrement(equipment: string): number {
+// customIncrementKg, when positive, overrides the equipment-based lookup.
+export function getWeightIncrement(equipment: string, customIncrementKg?: number): number {
+  if (customIncrementKg != null && customIncrementKg > 0) return customIncrementKg
   const key = equipment.trim().toLowerCase().replace(/[-_]/g, ' ').replace(/\s+/g, ' ')
   return INCREMENT_TABLE[key] ?? DEFAULT_INCREMENT_KG
 }

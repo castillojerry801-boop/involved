@@ -4,9 +4,14 @@ import type { ExerciseSession, ProgressionInput } from '@/lib/progression/types'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-function makeSession(reps: number[], weightKg = 60, completedAt = '2026-01-01T00:00:00Z'): ExerciseSession {
+function makeSession(
+  reps: number[],
+  weightKg = 60,
+  completedAt = '2026-01-01T00:00:00Z',
+  workoutId?: string,
+): ExerciseSession {
   return {
-    workoutId: 'w1',
+    workoutId: workoutId ?? completedAt,
     completedAt,
     sets: reps.map((actualReps, i) => ({
       setNumber: i + 1,
@@ -40,6 +45,28 @@ describe('UNSUPPORTED', () => {
       expect(r.state).toBe('UNSUPPORTED')
     },
   )
+
+  test.each(['bodyweight', 'assisted'])(
+    '%s tracking type → UNSUPPORTED (not handled by double-progression engine)',
+    (trackingType) => {
+      const r = computeProgression(base({ trackingType }))
+      expect(r.state).toBe('UNSUPPORTED')
+    },
+  )
+
+  test('mixed working-set weights → UNSUPPORTED', () => {
+    const session: ExerciseSession = {
+      workoutId:   'w1',
+      completedAt: '2026-01-01T00:00:00Z',
+      sets: [
+        { setNumber: 1, setType: 'working', actualReps: 10, actualWeightKg: 60 },
+        { setNumber: 2, setType: 'working', actualReps: 10, actualWeightKg: 65 },
+        { setNumber: 3, setType: 'working', actualReps: 10, actualWeightKg: 70 },
+      ],
+    }
+    const r = computeProgression(base({ sessions: [session] }))
+    expect(r.state).toBe('UNSUPPORTED')
+  })
 })
 
 // ─── PAUSED ───────────────────────────────────────────────────────────────────
@@ -113,6 +140,62 @@ describe('INCREASE_WEIGHT', () => {
     expect(r.state).toBe('INCREASE_WEIGHT')
     expect(r.suggestedWeightKg).toBe(62.5)
   })
+
+  test('10% safeguard caps suggestion for large custom increments', () => {
+    // 100 kg, custom increment 20 kg (20%) → capped at 110 kg (10% = 10 kg rounded to 20 → 100 kg → use raw 120, but cap is 110)
+    // Actually: floor(100*1.1/20)*20 = floor(110/20)*20 = floor(5.5)*20 = 5*20 = 100
+    // 100 <= lastWeight(100), so use rawProposed = roundToIncrement(100+20, 20) = 120
+    // Hmm, let me think: cap = floor(100*1.10/20)*20 = floor(5.5)*20 = 5*20=100
+    // suggestedWeightKg = min(120, 100) = 100, then 100 <= 100 (lastWeight), so suggestedWeightKg = rawProposed = 120
+    // That's the safeguard fallback: when cap rounds down to current weight, use rawProposed
+    // So for a 10 kg increment at 100 kg:
+    //   rawProposed = 110, cap = floor(110/10)*10 = 110, min(110,110) = 110 ✓
+    const r = computeProgression(base({
+      sessions:         [makeSession([12, 12, 12], 100)],
+      equipment:        'barbell',
+      customIncrementKg: 10,
+    }))
+    expect(r.state).toBe('INCREASE_WEIGHT')
+    expect(r.suggestedWeightKg).toBe(110)
+  })
+
+  test('10% safeguard blocks oversized custom increment', () => {
+    // 50 kg, custom increment 15 kg → rawProposed = 65, cap = floor(55/15)*15 = floor(3.67)*15 = 3*15 = 45
+    // 45 <= 50 (lastWeight), so use rawProposed = 65
+    // This means the safeguard only helps when cap > lastWeight.
+    // Let's use: 60 kg, increment 15 kg → rawProposed = 75, cap = floor(66/15)*15 = floor(4.4)*15 = 4*15 = 60
+    // 60 <= 60 → use raw 75. So safeguard falls back for this case.
+    // Better: 60 kg, increment 10 kg → rawProposed = 70, cap = floor(66/10)*10 = 60, 60 <= 60 → use raw 70.
+    // Let's find a clean case: 50 kg, increment 10 kg → rawProposed = 60, cap = floor(55/10)*10 = 50, 50 <= 50 → raw 60.
+    // The safeguard kicks in when rawProposed > cap AND cap > lastWeight.
+    // 100 kg, increment 20 kg → raw 120, cap = floor(110/20)*20 = 100, 100 <= 100 → raw 120.
+    // 60 kg, increment 7.5 kg → raw 67.5 (round to 7.5) = 67.5, cap = floor(66/7.5)*7.5 = 8*7.5=60, 60<=60 → raw 67.5.
+    // Conclusion: safeguard fires when cap > lastWeight.
+    // 60 kg, increment 5 kg → raw 65, cap = floor(66/5)*5 = 13*5=65, min(65,65)=65 ✓ OK no safeguard needed
+    // 100 kg, increment 5 kg → raw 105, cap = floor(110/5)*5 = 22*5=110, min(105,110)=105 ✓ passes through
+    // A large increment relative to weight:
+    // 25 kg, increment 5 kg → raw 30, cap = floor(27.5/5)*5 = 5*5=25, 25<=25 → raw 30. Hm.
+    // Weight = 30 kg, increment 5 kg → raw 35, cap = floor(33/5)*5 = 6*5=30, 30<=30 → raw 35. Hm.
+    // The safeguard only fires when max > lastWeight, e.g. weight=100, increment=15:
+    //   raw=115, cap=floor(110/15)*15=7*15=105, 105>100 → suggestedWeightKg=105 ✓
+    const r = computeProgression(base({
+      sessions:         [makeSession([12, 12, 12], 100)],
+      equipment:        'barbell',
+      customIncrementKg: 15,
+    }))
+    expect(r.state).toBe('INCREASE_WEIGHT')
+    expect(r.suggestedWeightKg).toBe(105)
+  })
+
+  test('customIncrementKg overrides equipment increment', () => {
+    // barbell default = 2.5 kg; custom = 1.25 kg; 60 + 1.25 = 61.25
+    const r = computeProgression(base({
+      sessions:         [makeSession([12, 12, 12], 60)],
+      customIncrementKg: 1.25,
+    }))
+    expect(r.state).toBe('INCREASE_WEIGHT')
+    expect(r.suggestedWeightKg).toBe(61.25)
+  })
 })
 
 // ─── INCREASE_REPS ────────────────────────────────────────────────────────────
@@ -152,36 +235,44 @@ describe('MAINTAIN', () => {
     const r = computeProgression(base({ sessions: [makeSession([7, 10, 10])] }))
     expect(r.state).toBe('MAINTAIN')
   })
+
+  test('single session below min → MAINTAIN (not enough to recommend weight reduction)', () => {
+    const r = computeProgression(base({ sessions: [makeSession([5, 5, 5])] }))
+    expect(r.state).toBe('MAINTAIN')
+  })
 })
 
 // ─── REDUCE_WEIGHT ───────────────────────────────────────────────────────────
 
 describe('REDUCE_WEIGHT', () => {
-  test('all sets below targetRepsMin (1 session) → REDUCE_WEIGHT (not plateau yet)', () => {
-    const r = computeProgression(base({ sessions: [makeSession([5, 5, 5])] }))
+  test('two consecutive sessions below targetRepsMin → REDUCE_WEIGHT', () => {
+    const sessions = [
+      makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),
+    ]
+    const r = computeProgression(base({ sessions }))
     expect(r.state).toBe('REDUCE_WEIGHT')
   })
 
   test('suggests current weight − equipment increment', () => {
     // 60 kg barbell − 2.5 = 57.5 kg
-    const r = computeProgression(base({ sessions: [makeSession([5, 5, 5], 60)] }))
+    const sessions = [
+      makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),
+    ]
+    const r = computeProgression(base({ sessions }))
     expect(r.state).toBe('REDUCE_WEIGHT')
     expect(r.suggestedWeightKg).toBe(57.5)
   })
 
   test('suggested weight is never negative', () => {
-    const r = computeProgression(base({
-      sessions:  [makeSession([5, 5, 5], 2)],  // 2 kg barbell
-      equipment: 'barbell',
-    }))
+    const sessions = [
+      makeSession([5, 5, 5], 2, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([5, 5, 5], 2, '2026-01-01T00:00:00Z', 'w1'),
+    ]
+    const r = computeProgression(base({ sessions, equipment: 'barbell' }))
     expect(r.state).toBe('REDUCE_WEIGHT')
     expect(r.suggestedWeightKg).toBeGreaterThanOrEqual(0)
-  })
-
-  test('two sessions below min without plateau → REDUCE_WEIGHT', () => {
-    const sessions = [makeSession([5, 5, 5]), makeSession([5, 5, 5])]
-    const r = computeProgression(base({ sessions }))
-    expect(r.state).toBe('REDUCE_WEIGHT')
   })
 })
 
@@ -190,9 +281,9 @@ describe('REDUCE_WEIGHT', () => {
 describe('PLATEAU', () => {
   test('3 sessions all below min with flat reps → PLATEAU', () => {
     const sessions = [
-      makeSession([7, 7, 7]),
-      makeSession([7, 7, 7]),
-      makeSession([7, 7, 7]),
+      makeSession([7, 7, 7], 60, '2026-01-03T00:00:00Z', 'w3'),
+      makeSession([7, 7, 7], 60, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([7, 7, 7], 60, '2026-01-01T00:00:00Z', 'w1'),
     ]
     const r = computeProgression(base({ sessions }))
     expect(r.state).toBe('PLATEAU')
@@ -200,9 +291,9 @@ describe('PLATEAU', () => {
 
   test('3 sessions declining → PLATEAU', () => {
     const sessions = [
-      makeSession([5, 5]),
-      makeSession([6, 6]),
-      makeSession([7, 7]),
+      makeSession([5, 5], 60, '2026-01-03T00:00:00Z', 'w3'),
+      makeSession([6, 6], 60, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([7, 7], 60, '2026-01-01T00:00:00Z', 'w1'),
     ]
     const r = computeProgression(base({ sessions }))
     expect(r.state).toBe('PLATEAU')
@@ -210,9 +301,9 @@ describe('PLATEAU', () => {
 
   test('3 sessions below min but reps improving → REDUCE_WEIGHT (not plateau)', () => {
     const sessions = [
-      makeSession([7, 7]),   // newest — most reps
-      makeSession([6, 6]),
-      makeSession([5, 5]),   // oldest — fewer reps
+      makeSession([7, 7], 60, '2026-01-03T00:00:00Z', 'w3'),  // newest — most reps
+      makeSession([6, 6], 60, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),  // oldest
     ]
     const r = computeProgression(base({ sessions }))
     expect(r.state).toBe('REDUCE_WEIGHT')
@@ -230,14 +321,5 @@ describe('state priority', () => {
   test('PAUSED checked before INSUFFICIENT_HISTORY', () => {
     const r = computeProgression(base({ paused: true, sessions: [] }))
     expect(r.state).toBe('PAUSED')
-  })
-})
-
-// ─── bodyweight / assisted ───────────────────────────────────────────────────
-
-describe('supported tracking types', () => {
-  test.each(['bodyweight', 'assisted'])('%s is supported', (trackingType) => {
-    const r = computeProgression(base({ trackingType, sessions: [makeSession([12, 12, 12])] }))
-    expect(r.state).toBe('INCREASE_WEIGHT')
   })
 })

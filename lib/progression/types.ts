@@ -36,4 +36,5 @@ export interface ProgressionInput {
   trackingType: string
   equipment: string
   paused: boolean                   // global or exercise-specific pause
+  customIncrementKg?: number        // overrides equipment-based increment when set
 }

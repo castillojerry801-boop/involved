@@ -45,4 +45,20 @@ describe('getWeightIncrement', () => {
   test('empty string falls back to DEFAULT_INCREMENT_KG', () => {
     expect(getWeightIncrement('')).toBe(DEFAULT_INCREMENT_KG)
   })
+
+  test('customIncrementKg overrides table lookup', () => {
+    expect(getWeightIncrement('barbell', 1.25)).toBe(1.25)
+  })
+
+  test('customIncrementKg overrides DEFAULT_INCREMENT_KG fallback', () => {
+    expect(getWeightIncrement('resistance band', 2.0)).toBe(2.0)
+  })
+
+  test('customIncrementKg = 0 is ignored (falls back to table)', () => {
+    expect(getWeightIncrement('barbell', 0)).toBe(2.5)
+  })
+
+  test('customIncrementKg = null/undefined is ignored (falls back to table)', () => {
+    expect(getWeightIncrement('barbell', undefined)).toBe(2.5)
+  })
 })

@@ -794,15 +794,27 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
 
           {workoutEditable && (
             <ProgressionRecommendation
+              workoutExerciseId={ex.id}
               exerciseId={ex.exerciseId}
-              trackingType={trackingType}
-              equipment={ex.exercise?.equipment ?? ''}
-              targetRepsMin={sets.find(s => s.setType === 'working')?.targetRepsMin ?? null}
-              targetRepsMax={sets.find(s => s.setType === 'working')?.targetRepsMax ?? null}
-              targetReps={sets.find(s => s.setType === 'working')?.targetReps ?? null}
               displayWeight={toDisplay}
               weightUnit={unit}
               active={workoutEditable}
+              onApplied={result => {
+                const newChanges: Record<string, Draft> = { ...changes }
+                sets.forEach((set, i) => {
+                  if (set.completed || set.setType !== 'working') return
+                  const current = drafts[i]
+                  const patch: Draft = { ...current }
+                  if (result.suggestedWeightKg != null) {
+                    patch.weight = toDisplay(result.suggestedWeightKg)
+                  }
+                  if (result.suggestedReps != null) {
+                    patch.reps = String(result.suggestedReps)
+                  }
+                  newChanges[set.id] = patch
+                })
+                setChanges(newChanges)
+              }}
             />
           )}
           {showWeight && showReps && sets.every(s => s.targetWeightKg == null) && (

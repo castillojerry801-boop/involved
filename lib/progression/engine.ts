@@ -11,8 +11,10 @@ import { getWeightIncrement } from './increments'
 import { isPlateaued, PLATEAU_MIN_SESSIONS } from './plateau'
 import type { ExerciseSession, ProgressionInput, ProgressionRecommendation } from './types'
 
-// TrackingTypes that support rep-based double progression
-const SUPPORTED_TYPES = new Set(['strength', 'bodyweight', 'assisted'])
+// Only strength (barbell / cable / machine / dumbbell) supports weight-based
+// double progression. Bodyweight and assisted use a different progression
+// model (band changes, assist changes) that this engine does not handle.
+const SUPPORTED_TYPES = new Set(['strength'])
 
 function workingSets(session: ExerciseSession) {
   return session.sets.filter(s => s.setType === 'working')
@@ -23,17 +25,22 @@ function roundToIncrement(kg: number, increment: number): number {
   return Math.round(kg / increment) * increment
 }
 
-// Average of non-null working-set weights in a session.
-function sessionAvgWeight(session: ExerciseSession): number | null {
+// Returns the uniform working weight for a session.
+//   - 'mixed': working sets used different non-null weights (can't determine a single value)
+//   - null: no working sets have a non-null weight
+//   - number: all non-null working-set weights are the same
+function sessionWorkingWeight(session: ExerciseSession): number | 'mixed' | null {
   const weights = workingSets(session)
     .map(s => s.actualWeightKg)
     .filter((w): w is number => w != null)
   if (weights.length === 0) return null
-  return weights.reduce((a, b) => a + b, 0) / weights.length
+  const first = weights[0]
+  if (weights.some(w => Math.abs(w - first) > 0.01)) return 'mixed'
+  return first
 }
 
 export function computeProgression(input: ProgressionInput): ProgressionRecommendation {
-  const { sessions, targetRepsMin, targetRepsMax, targetReps, trackingType, equipment, paused } = input
+  const { sessions, targetRepsMin, targetRepsMax, targetReps, trackingType, equipment, paused, customIncrementKg } = input
 
   if (!SUPPORTED_TYPES.has(trackingType)) {
     return { state: 'UNSUPPORTED', message: 'Progression is not tracked for this exercise type.' }
@@ -59,17 +66,34 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
 
   const lastSession = validSessions[0]
   const lastWorkingSets = workingSets(lastSession)
-  const increment = getWeightIncrement(equipment)
-  const lastWeight = sessionAvgWeight(lastSession)
 
-  const allHitMax = lastWorkingSets.every(s => (s.actualReps ?? 0) >= repsMax)
-  const allHitMin = lastWorkingSets.every(s => (s.actualReps ?? 0) >= repsMin)
+  // If the last session used different weights across working sets, the engine
+  // cannot determine a single current weight to base a recommendation on.
+  const weightResult = sessionWorkingWeight(lastSession)
+  if (weightResult === 'mixed') {
+    return { state: 'UNSUPPORTED', message: 'Progression is not tracked for exercises with varying set weights.' }
+  }
+  const lastWeight = weightResult // number | null
+
+  const increment = getWeightIncrement(equipment, customIncrementKg)
+
+  const allHitMax   = lastWorkingSets.every(s => (s.actualReps ?? 0) >= repsMax)
+  const allHitMin   = lastWorkingSets.every(s => (s.actualReps ?? 0) >= repsMin)
   const allBelowMin = lastWorkingSets.every(s => (s.actualReps ?? 0) < repsMin)
 
   if (allHitMax) {
-    const suggestedWeightKg = lastWeight != null
-      ? roundToIncrement(lastWeight + increment, increment)
-      : undefined
+    let suggestedWeightKg: number | undefined
+    if (lastWeight != null) {
+      const rawProposed = roundToIncrement(lastWeight + increment, increment)
+      // 10% safeguard: for weights over 20 kg, don't suggest more than a 10% jump.
+      if (lastWeight > 20) {
+        const maxAllowed = Math.floor((lastWeight * 1.10) / increment) * increment
+        suggestedWeightKg = Math.min(rawProposed, maxAllowed)
+        if (suggestedWeightKg <= lastWeight) suggestedWeightKg = rawProposed
+      } else {
+        suggestedWeightKg = rawProposed
+      }
+    }
     return {
       state: 'INCREASE_WEIGHT',
       suggestedWeightKg,
@@ -87,15 +111,29 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
         message: `Sets have been below ${repsMin} reps for ${PLATEAU_MIN_SESSIONS}+ sessions with no improvement. Consider reducing weight or deloading.`,
       }
     }
-    const suggestedWeightKg = lastWeight != null
-      ? Math.max(0, roundToIncrement(lastWeight - increment, increment))
-      : undefined
+
+    // Require 2 consecutive sessions below minimum before recommending weight reduction.
+    const prevSession = validSessions[1]
+    const prevBelowMin = prevSession != null
+      && workingSets(prevSession).every(s => (s.actualReps ?? 0) < repsMin)
+
+    if (prevBelowMin) {
+      const suggestedWeightKg = lastWeight != null
+        ? Math.max(0, roundToIncrement(lastWeight - increment, increment))
+        : undefined
+      return {
+        state: 'REDUCE_WEIGHT',
+        suggestedWeightKg,
+        message: `Sets are below the ${repsMin} rep minimum. Consider reducing the weight${
+          suggestedWeightKg != null ? ` to ${suggestedWeightKg} kg` : ''
+        }.`,
+      }
+    }
+
+    // Only 1 session below minimum — hold position and reassess next session.
     return {
-      state: 'REDUCE_WEIGHT',
-      suggestedWeightKg,
-      message: `Sets are below the ${repsMin} rep minimum. Consider reducing the weight${
-        suggestedWeightKg != null ? ` to ${suggestedWeightKg} kg` : ''
-      }.`,
+      state: 'MAINTAIN',
+      message: `Sets dipped below ${repsMin} reps. Stay at this weight and aim for ${repsMin}–${repsMax} reps next session.`,
     }
   }
 

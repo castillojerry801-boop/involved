@@ -10,16 +10,27 @@ vi.mock('@/lib/prisma', () => ({
   prisma: {
     progressionConfig: {
       findUnique: vi.fn().mockResolvedValue(null),
+      upsert:     vi.fn().mockResolvedValue({}),
     },
     workoutExercise: {
-      findMany: vi.fn().mockResolvedValue([]),
+      findUnique: vi.fn().mockResolvedValue(null),
+      findMany:   vi.fn().mockResolvedValue([]),
+    },
+    workoutSet: {
+      updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
   },
+}))
+
+// Mock exercise catalog — returns undefined for all IDs (no equipment to look up)
+vi.mock('@/lib/exercises', () => ({
+  getExerciseById: vi.fn().mockReturnValue(undefined),
 }))
 
 import { createClient } from '@/lib/supabase/server'
 import { GET as progressionGET } from '@/app/api/training/progression/route'
 import { GET as configGET, PATCH as configPATCH } from '@/app/api/training/progression/config/route'
+import { POST as applyPOST } from '@/app/api/training/progression/apply/route'
 
 const mockCreateClient = vi.mocked(createClient)
 
@@ -39,8 +50,14 @@ function authenticatedClient(userId = 'user-123') {
   } as never)
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.clearAllMocks()
+  // Re-apply safe defaults after clearing so each test starts clean.
+  const { prisma } = await import('@/lib/prisma')
+  vi.mocked(prisma.progressionConfig.findUnique).mockResolvedValue(null)
+  vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue(null)
+  vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue([])
+  vi.mocked(prisma.workoutSet.updateMany).mockResolvedValue({ count: 0 } as never)
 })
 
 // ─── /api/training/progression ───────────────────────────────────────────────
@@ -48,25 +65,103 @@ beforeEach(() => {
 describe('GET /api/training/progression — auth guard', () => {
   test('returns 401 when unauthenticated', async () => {
     unauthenticatedClient()
-    const req = new Request('http://localhost/api/training/progression?exerciseId=bench-press')
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=we-1')
     const res = await progressionGET(req as never)
     expect(res.status).toBe(401)
   })
 
-  test('returns 400 when exerciseId is missing', async () => {
+  test('returns 400 when workoutExerciseId is missing', async () => {
     authenticatedClient()
     const req = new Request('http://localhost/api/training/progression')
     const res = await progressionGET(req as never)
     expect(res.status).toBe(400)
   })
 
-  test('returns recommendation for authenticated user', async () => {
+  test('returns 404 when workoutExercise not found', async () => {
     authenticatedClient()
-    const req = new Request('http://localhost/api/training/progression?exerciseId=bench-press')
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue(null)
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=missing')
+    const res = await progressionGET(req as never)
+    expect(res.status).toBe(404)
+  })
+
+  test('returns 404 when workoutExercise belongs to a different user', async () => {
+    authenticatedClient('user-A')
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'squat',
+      trackingType: 'strength',
+      workout: { userId: 'user-B', status: 'in_progress', assignedById: null },
+      sets: [],
+    } as never)
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=we-other')
+    const res = await progressionGET(req as never)
+    expect(res.status).toBe(404)
+  })
+
+  test('returns UNSUPPORTED for completed workout', async () => {
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'completed', assignedById: null },
+      sets: [],
+    } as never)
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=we-1')
+    const res = await progressionGET(req as never)
+    const body = await res.json() as { recommendation: { state: string } }
+    expect(res.status).toBe(200)
+    expect(body.recommendation.state).toBe('UNSUPPORTED')
+  })
+
+  test('returns UNSUPPORTED for trainer-assigned workout', async () => {
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'in_progress', assignedById: 'trainer-456' },
+      sets: [],
+    } as never)
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=we-1')
+    const res = await progressionGET(req as never)
+    const body = await res.json() as { recommendation: { state: string } }
+    expect(res.status).toBe(200)
+    expect(body.recommendation.state).toBe('UNSUPPORTED')
+  })
+
+  test('returns recommendation for authenticated user with owned workout', async () => {
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'in_progress', assignedById: null },
+      sets: [{ targetReps: null, targetRepsMin: 8, targetRepsMax: 12 }],
+    } as never)
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=we-1')
     const res = await progressionGET(req as never)
     expect(res.status).toBe(200)
     const body = await res.json() as { recommendation: { state: string } }
     expect(body.recommendation).toBeDefined()
+    expect(body.recommendation.state).toBe('INSUFFICIENT_HISTORY')
+  })
+
+  test('returns INSUFFICIENT_HISTORY when config load fails', async () => {
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'in_progress', assignedById: null },
+      sets: [{ targetReps: null, targetRepsMin: 8, targetRepsMax: 12 }],
+    } as never)
+    vi.mocked(prisma.progressionConfig.findUnique).mockRejectedValue(new Error('DB error'))
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=we-1')
+    const res = await progressionGET(req as never)
+    const body = await res.json() as { recommendation: { state: string } }
     expect(body.recommendation.state).toBe('INSUFFICIENT_HISTORY')
   })
 })
@@ -132,14 +227,116 @@ describe('PATCH /api/training/progression/config — auth guard', () => {
   })
 })
 
+// ─── /api/training/progression/apply ─────────────────────────────────────────
+
+describe('POST /api/training/progression/apply — auth guard', () => {
+  test('returns 401 when unauthenticated', async () => {
+    unauthenticatedClient()
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({ workoutExerciseId: 'we-1' }),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(401)
+  })
+
+  test('returns 400 when workoutExerciseId is missing', async () => {
+    authenticatedClient()
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(400)
+  })
+
+  test('returns 404 when workoutExercise belongs to another user', async () => {
+    authenticatedClient('user-A')
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId: 'squat',
+      trackingType: 'strength',
+      workout: { userId: 'user-B', status: 'in_progress', assignedById: null },
+      sets: [],
+    } as never)
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({ workoutExerciseId: 'we-other' }),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(404)
+  })
+
+  test('returns 400 for completed workout', async () => {
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'completed', assignedById: null },
+      sets: [],
+    } as never)
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({ workoutExerciseId: 'we-1' }),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(400)
+  })
+
+  test('returns 400 for trainer-assigned workout', async () => {
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'in_progress', assignedById: 'trainer-456' },
+      sets: [],
+    } as never)
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({ workoutExerciseId: 'we-1' }),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(400)
+  })
+
+  test('returns ok:true when no numeric suggestion to apply', async () => {
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'in_progress', assignedById: null },
+      sets: [{ setType: 'working', targetReps: null, targetRepsMin: 8, targetRepsMax: 12, completed: false }],
+    } as never)
+    // No history → INSUFFICIENT_HISTORY → applied: null
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({ workoutExerciseId: 'we-1' }),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(200)
+    const body = await res.json() as { ok: boolean; applied: null }
+    expect(body.ok).toBe(true)
+    expect(body.applied).toBeNull()
+  })
+})
+
 // ─── Cross-user isolation ────────────────────────────────────────────────────
 
 describe('Cross-user isolation', () => {
-  test('progression query is scoped to the authenticated user via Prisma where clause', async () => {
+  test('progression history query is scoped to the authenticated user via Prisma where clause', async () => {
     const { prisma } = await import('@/lib/prisma')
     authenticatedClient('user-abc')
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'squat',
+      trackingType: 'strength',
+      workout: { userId: 'user-abc', status: 'in_progress', assignedById: null },
+      sets: [],
+    } as never)
 
-    const req = new Request('http://localhost/api/training/progression?exerciseId=squat')
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=we-1')
     await progressionGET(req as never)
 
     const findManyCall = vi.mocked(prisma.workoutExercise.findMany).mock.calls[0]?.[0]
