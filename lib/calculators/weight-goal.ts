@@ -261,6 +261,12 @@ export function calcWeeklyProjection(
   // Reject non-finite week counts (consistent with calcWeightGoalTimeline).
   if (!Number.isFinite(totalWeeks)) return []
 
+  // Guard: even when totalWeeks is finite, a very small rate can make totalWeeks × 7 days
+  // overflow the JavaScript Date range. Mirror the same guard used in calcMilestones.
+  const testFinalDate = new Date(startDate)
+  testFinalDate.setDate(testFinalDate.getDate() + totalWeeks * 7)
+  if (!Number.isFinite(testFinalDate.getTime())) return []
+
   // Enforce the absolute row cap; fall back to MAX_PROJECTION_ROWS for invalid maxRows.
   const cappedMaxRows = Number.isFinite(maxRows) && maxRows >= 1
     ? Math.min(MAX_PROJECTION_ROWS, Math.floor(maxRows))

@@ -84,8 +84,8 @@ function calculate(slug: ToolSlug, data: FormData, metric: boolean): Answer {
     }
     case 'weight-goal-calculator': {
       const ageVal = num('age')
-      if (!Number.isInteger(ageVal) || ageVal < 18 || ageVal > 100) {
-        return { message: 'Enter a valid whole-number age between 18 and 100.' }
+      if (!Number.isInteger(ageVal) || ageVal < 20 || ageVal > 100) {
+        return { message: 'Enter a valid whole-number age between 20 and 100.' }
       }
       const rawHeight = num('height')
       const heightCm  = rawHeight > 0 ? (metric ? rawHeight : Math.round(rawHeight * 2.54 * 10) / 10) : undefined
@@ -141,7 +141,7 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
           onClick={() => { setMetric(!!i); setAnswer(null) }}>{name}</button>)}
       </div>}
     {(energy || slug === 'heart-rate-zones' || weight) &&
-      <NumberField name="age" label="Age in years (18+)" min={18} max={100} />}
+      <NumberField name="age" label={weight ? 'Age in years (20+)' : 'Age in years (18+)'} min={weight ? 20 : 18} max={100} />}
     {energy && <label className="block">Sex used in the formula
       <select className={field} name="sex" required defaultValue="">
         <option value="" disabled>Select one</option><option value="female">Female</option><option value="male">Male</option>

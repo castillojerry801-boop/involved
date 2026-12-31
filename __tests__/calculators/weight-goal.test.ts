@@ -777,3 +777,10 @@ describe('calcMilestones — date overflow in generated milestone dates', () => 
     expect(calcMilestones(500, 55, 1e-10, TODAY)).toEqual([])
   })
 })
+
+describe('calcWeeklyProjection — date overflow in generated dates', () => {
+  test('rate producing finite totalWeeks but overflowing dates → empty array', () => {
+    // Same scenario as calcMilestones: 445 kg diff / 1e-10 ≈ 4.45e12 weeks overflows
+    expect(calcWeeklyProjection(500, 55, 1e-10, TODAY)).toEqual([])
+  })
+})

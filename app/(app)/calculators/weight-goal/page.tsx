@@ -64,13 +64,16 @@ export default function WeightGoalPage() {
   })
 
   const startDate = useMemo(() => {
+    // Empty string → default to today (intentional, not an error).
     if (!startDateStr.trim()) return new Date()
     const parts = startDateStr.split('-').map(Number)
-    if (parts.length !== 3 || parts.some(v => !Number.isInteger(v) || isNaN(v))) return new Date()
+    if (parts.length !== 3 || parts.some(v => !Number.isInteger(v) || isNaN(v))) return new Date(NaN)
     const [y, m, d] = parts
-    if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return new Date()
+    if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return new Date(NaN)
     const date = new Date(y, m - 1, d)
-    return Number.isFinite(date.getTime()) ? date : new Date()
+    // Reject calendar rollovers: e.g. Feb 31 silently becomes Mar 3 without this check.
+    if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return new Date(NaN)
+    return Number.isFinite(date.getTime()) ? date : new Date(NaN)
   }, [startDateStr])
 
   // Profile fetch: store canonical kg only. Display conversion applied separately
@@ -124,9 +127,9 @@ export default function WeightGoalPage() {
   }, [ageStr])
 
   const ageBlank   = ageStr.trim() === ''
-  const isMinor    = ageNum != null && ageNum < 18
+  const isMinor    = ageNum != null && ageNum < 20
   const ageInvalid = !ageBlank && (ageNum == null || ageNum > 120)
-  const ageAdult   = ageNum != null && ageNum >= 18 && ageNum <= 120
+  const ageAdult   = ageNum != null && ageNum >= 20 && ageNum <= 120
 
   // Derive direction from inputs so the rate selector responds before results are shown
   const direction = useMemo<WeightGoalDirection | null>(() => {
@@ -278,7 +281,7 @@ export default function WeightGoalPage() {
               Age &amp; height
             </p>
             <p className="text-xs text-zinc-400 mt-0.5">
-              This calculator is for adults 18 and older. Height is required to screen for unsafe goals.
+              This calculator uses adult BMI references and is for ages 20 and older. Height is required to screen for unsafe goals.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -401,13 +404,13 @@ export default function WeightGoalPage() {
           </div>
         )}
 
-        {/* Under-18 block */}
+        {/* Under-20 block */}
         {!ageBlank && isMinor && (
           <div className="rounded-2xl border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <AlertCircle className="size-5 text-amber-500 shrink-0 mt-0.5" />
               <p className="text-sm text-amber-700 dark:text-amber-400">
-                This calculator is intended for adults 18 and older. For guidance on nutrition or healthy weight management for those under 18, please consult a healthcare provider or registered dietitian.
+                This calculator uses adult BMI references and is intended for ages 20 and older. For guidance on healthy weight management for those under 20, please consult a healthcare provider or registered dietitian.
               </p>
             </div>
           </div>
@@ -419,7 +422,7 @@ export default function WeightGoalPage() {
             <div className="flex items-start gap-3">
               <AlertCircle className="size-5 text-red-500 shrink-0 mt-0.5" />
               <p className="text-sm text-red-700 dark:text-red-400">
-                Enter a valid whole-number age between 18 and 120.
+                Enter a valid whole-number age between 20 and 120.
               </p>
             </div>
           </div>
