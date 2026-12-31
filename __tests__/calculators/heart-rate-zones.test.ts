@@ -1,7 +1,9 @@
 import { describe, test, expect } from 'vitest'
 import {
   estimateMaxHR,
+  estimateMaxHRTraditional,
   calcHRZonesFromAge,
+  calcHRZonesFromAgeTraditional,
   calcHRZonesAdvanced,
 } from '@/lib/calculators/heart-rate-zones'
 
@@ -16,6 +18,99 @@ describe('estimateMaxHR — Tanaka formula (208 − 0.7 × age)', () => {
     expect(estimateMaxHR(65)).toBe(163)
   })
   test('age 10 → 208 − 7 = 201', () => expect(estimateMaxHR(10)).toBe(201))
+})
+
+// ─── Traditional formula ──────────────────────────────────────────────────────
+
+describe('estimateMaxHRTraditional — 220 − age formula', () => {
+  test('age 30 → 220 − 30 = 190', () => expect(estimateMaxHRTraditional(30)).toBe(190))
+  test('age 40 → 220 − 40 = 180', () => expect(estimateMaxHRTraditional(40)).toBe(180))
+  test('age 20 → 220 − 20 = 200', () => expect(estimateMaxHRTraditional(20)).toBe(200))
+  test('age 50 → 220 − 50 = 170', () => expect(estimateMaxHRTraditional(50)).toBe(170))
+  test('age 65 → 220 − 65 = 155', () => expect(estimateMaxHRTraditional(65)).toBe(155))
+  test('age 10 → 220 − 10 = 210', () => expect(estimateMaxHRTraditional(10)).toBe(210))
+})
+
+describe('calcHRZonesFromAgeTraditional — ok result', () => {
+  const result = calcHRZonesFromAgeTraditional(30) // maxHR = 190
+
+  test('ok is true for valid age', () => expect(result.ok).toBe(true))
+
+  test('method is age_estimated_traditional', () => {
+    if (result.ok) expect(result.method).toBe('age_estimated_traditional')
+  })
+
+  test('maxHR = 220 − 30 = 190', () => {
+    if (result.ok) expect(result.maxHR).toBe(190)
+  })
+
+  test('restingHR is null', () => {
+    if (result.ok) expect(result.restingHR).toBeNull()
+  })
+
+  test('returns exactly 5 zones', () => {
+    if (result.ok) expect(result.zones.length).toBe(5)
+  })
+
+  test('Zone 1 min = round(0.50 × 190) = 95', () => {
+    if (result.ok) expect(result.zones[0].minBpm).toBe(95)
+  })
+
+  test('Zone 1 max = round(0.60 × 190) = 114', () => {
+    if (result.ok) expect(result.zones[0].maxBpm).toBe(114)
+  })
+
+  test('Zone 5 max = 190', () => {
+    if (result.ok) expect(result.zones[4].maxBpm).toBe(190)
+  })
+
+  test('zones are contiguous', () => {
+    if (result.ok) {
+      for (let i = 1; i < result.zones.length; i++) {
+        expect(result.zones[i].minBpm).toBe(result.zones[i - 1].maxBpm)
+      }
+    }
+  })
+
+  test('no zone has minBpm >= maxBpm', () => {
+    if (result.ok) result.zones.forEach(z => expect(z.minBpm).toBeLessThan(z.maxBpm))
+  })
+
+  test('Traditional gives higher maxHR than Tanaka for age 30 (208-21=187 vs 190)', () => {
+    const tanaka = calcHRZonesFromAge(30)
+    if (result.ok && tanaka.ok) expect(result.maxHR).toBeGreaterThan(tanaka.maxHR)
+  })
+})
+
+describe('calcHRZonesFromAgeTraditional — validation', () => {
+  test('age 9 → error invalid_age', () => {
+    const r = calcHRZonesFromAgeTraditional(9)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_age')
+  })
+
+  test('age 101 → error invalid_age', () => {
+    const r = calcHRZonesFromAgeTraditional(101)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_age')
+  })
+
+  test('non-integer age → error', () => {
+    const r = calcHRZonesFromAgeTraditional(30.5)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_age')
+  })
+
+  test('NaN age → error', () => {
+    expect(calcHRZonesFromAgeTraditional(NaN).ok).toBe(false)
+  })
+
+  test('Infinity age → error', () => {
+    expect(calcHRZonesFromAgeTraditional(Infinity).ok).toBe(false)
+  })
+
+  test('boundary age 10 → ok', () => expect(calcHRZonesFromAgeTraditional(10).ok).toBe(true))
+  test('boundary age 100 → ok', () => expect(calcHRZonesFromAgeTraditional(100).ok).toBe(true))
 })
 
 // ─── Basic mode (age-based) ───────────────────────────────────────────────────

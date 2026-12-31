@@ -16,7 +16,7 @@
 //   Karvonen MJ et al. (1957). Ann Med Exp Biol Fenn 35(3):307–315.
 //     zone_bpm = restingHR + pct × (maxHR − restingHR)
 
-export type HRZoneMethod = 'age_estimated' | 'measured_max' | 'karvonen'
+export type HRZoneMethod = 'age_estimated' | 'age_estimated_traditional' | 'measured_max' | 'karvonen'
 
 export interface HRZone {
   zone:    number   // 1–5
@@ -126,8 +126,16 @@ export function estimateMaxHR(age: number): number {
 }
 
 /**
- * Calculate zones from age only (basic mode).
- * Max HR is estimated via the Tanaka formula; zones are % of estimated max HR.
+ * Estimate max HR from age using the traditional formula: 220 − age.
+ * Note: this is a widely cited population average with high individual variability.
+ */
+export function estimateMaxHRTraditional(age: number): number {
+  return 220 - age
+}
+
+/**
+ * Calculate zones from age using the Tanaka (2001) formula (basic mode).
+ * Max HR is estimated; zones are % of estimated max HR.
  */
 export function calcHRZonesFromAge(age: number): HRZoneOutcome {
   if (!isValidAge(age)) {
@@ -138,6 +146,21 @@ export function calcHRZonesFromAge(age: number): HRZoneOutcome {
   }
   const maxHR = estimateMaxHR(age)
   return { ok: true, maxHR, restingHR: null, method: 'age_estimated', zones: buildZones(maxHR, null) }
+}
+
+/**
+ * Calculate zones from age using the traditional formula: 220 − age.
+ * Max HR estimation error with this formula is higher than Tanaka (2001).
+ */
+export function calcHRZonesFromAgeTraditional(age: number): HRZoneOutcome {
+  if (!isValidAge(age)) {
+    return {
+      ok: false, reason: 'invalid_age',
+      message: 'Age must be a whole number between 10 and 100.',
+    }
+  }
+  const maxHR = estimateMaxHRTraditional(age)
+  return { ok: true, maxHR, restingHR: null, method: 'age_estimated_traditional', zones: buildZones(maxHR, null) }
 }
 
 /**

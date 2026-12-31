@@ -7,6 +7,8 @@ import { cn } from '@/lib/utils'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import {
   calcWeightGoalTimeline,
+  calcMilestones,
+  calcWeeklyProjection,
   LOSS_RATE_OPTIONS_KG,
   GAIN_RATE_OPTIONS_KG,
   type WeightGoalDirection,
@@ -48,6 +50,17 @@ export default function WeightGoalPage() {
   const [goalStr, setGoalStr]       = useState('')
   const [ageStr, setAgeStr]         = useState('')
   const [rateKg, setRateKg]         = useState(0.5)
+
+  const [startDateStr, setStartDateStr] = useState(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  })
+
+  const startDate = useMemo(() => {
+    const parts = startDateStr.split('-').map(Number)
+    if (parts.length !== 3 || parts.some(isNaN)) return new Date()
+    return new Date(parts[0], parts[1] - 1, parts[2])
+  }, [startDateStr])
 
   useEffect(() => {
     fetch('/api/profile')
@@ -92,8 +105,18 @@ export default function WeightGoalPage() {
 
   const result = useMemo(() => {
     if (currentKg == null || goalKg == null || isMinor) return null
-    return calcWeightGoalTimeline(currentKg, goalKg, effectiveRateKg)
-  }, [currentKg, goalKg, effectiveRateKg, isMinor])
+    return calcWeightGoalTimeline(currentKg, goalKg, effectiveRateKg, startDate)
+  }, [currentKg, goalKg, effectiveRateKg, isMinor, startDate])
+
+  const milestones = useMemo(() => {
+    if (!result?.ok || result.direction === 'maintain' || currentKg == null || goalKg == null) return []
+    return calcMilestones(currentKg, goalKg, effectiveRateKg, startDate)
+  }, [result, currentKg, goalKg, effectiveRateKg, startDate])
+
+  const projection = useMemo(() => {
+    if (!result?.ok || result.direction === 'maintain' || currentKg == null || goalKg == null) return []
+    return calcWeeklyProjection(currentKg, goalKg, effectiveRateKg, startDate)
+  }, [result, currentKg, goalKg, effectiveRateKg, startDate])
 
   const placeholder = unit === 'lbs' ? '165' : '75'
 
@@ -256,6 +279,21 @@ export default function WeightGoalPage() {
             ))}
           </div>
         </div>
+        {/* Start date */}
+        <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+          <div>
+            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+              Start date
+            </p>
+            <p className="text-xs text-zinc-400 mt-0.5">Projected dates use this as day 0. Defaults to today.</p>
+          </div>
+          <input
+            type="date"
+            value={startDateStr}
+            onChange={e => setStartDateStr(e.target.value)}
+            className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-sm font-medium text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-500"
+          />
+        </div>
       </div>
 
       {/* Results */}
@@ -351,12 +389,72 @@ export default function WeightGoalPage() {
               </p>
             </div>
 
+            {/* Milestones */}
+            {milestones.length > 0 && (
+              <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-3">
+                  Milestones
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {milestones.map(m => (
+                    <div key={m.percent} className="rounded-xl bg-zinc-50 dark:bg-zinc-800 p-3">
+                      <p className="text-[10px] font-semibold text-zinc-400 mb-1">{m.label}</p>
+                      <p className="text-sm font-bold text-zinc-900 dark:text-white leading-tight">
+                        {fmtWeightDisplay(m.weightKg, unit)}
+                      </p>
+                      <p className="text-[10px] text-zinc-400 mt-1">Week {m.estimatedWeeks}</p>
+                      <p className="text-[10px] text-zinc-400">{fmtProjectedDate(m.estimatedDate)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Weekly projection table */}
+            {projection.length > 0 && (
+              <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-3">
+                  Weekly projection
+                </p>
+                <div className="overflow-y-auto max-h-64 -mx-1">
+                  <table className="w-full text-sm min-w-0">
+                    <thead className="sticky top-0 bg-white dark:bg-zinc-900">
+                      <tr className="text-left border-b border-zinc-100 dark:border-zinc-800">
+                        <th className="pb-2 text-xs font-semibold text-zinc-400 pl-1">Wk</th>
+                        <th className="pb-2 text-xs font-semibold text-zinc-400 text-right">Weight</th>
+                        <th className="pb-2 text-xs font-semibold text-zinc-400 text-right pr-1">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-50 dark:divide-zinc-800/50">
+                      {projection.map(row => (
+                        <tr key={row.week}>
+                          <td className="py-1.5 text-xs text-zinc-400 tabular-nums pl-1">{row.week}</td>
+                          <td className="py-1.5 text-sm font-medium text-right tabular-nums text-zinc-900 dark:text-white">
+                            {fmtWeightDisplay(row.weightKg, unit)}
+                          </td>
+                          <td className="py-1.5 text-xs text-right text-zinc-400 pr-1">
+                            {fmtProjectedDate(row.date)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {result?.ok && projection.length < result.weeks && (
+                  <p className="text-xs text-zinc-400 mt-2">
+                    Showing {projection.length} of {result.weeks} weeks.
+                  </p>
+                )}
+                <p className="text-[10px] text-zinc-400 mt-2">Mathematical projection only — not a prediction or guarantee.</p>
+              </div>
+            )}
+
             {/* Disclaimers */}
             <div className="flex items-start gap-2.5 rounded-2xl border border-amber-100 dark:border-amber-900/30 bg-amber-50 dark:bg-amber-900/10 px-4 py-3">
               <AlertCircle className="size-4 text-amber-500 shrink-0 mt-0.5" />
               <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
                 Weight change is nonlinear — weekly fluctuations, water retention, and adaptation all affect actual progress.
-                This is a rough illustrative estimate, not a guarantee or recommendation.
+                This is a mathematical projection, not a prediction or guarantee.
                 Selected rates are not universally appropriate for everyone.
                 Not medical advice. Consult a healthcare provider before starting any weight-change program.
               </p>
