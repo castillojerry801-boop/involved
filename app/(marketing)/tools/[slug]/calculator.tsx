@@ -83,8 +83,12 @@ function calculate(slug: ToolSlug, data: FormData, metric: boolean): Answer {
       return r.ok ? { rows: [['Per mile', formatPace(r.paceSecPerMi)], ['Per kilometer', formatPace(r.paceSecPerKm)]] } : r
     }
     case 'weight-goal-calculator': {
+      const ageVal = num('age')
+      if (!Number.isInteger(ageVal) || ageVal < 18 || ageVal > 100) {
+        return { message: 'Enter a valid whole-number age between 18 and 100.' }
+      }
       const rawHeight = num('height')
-      const heightCm  = rawHeight > 0 ? (metric ? rawHeight : rawHeight * 2.54) : undefined
+      const heightCm  = rawHeight > 0 ? (metric ? rawHeight : Math.round(rawHeight * 2.54 * 10) / 10) : undefined
       const r = calcWeightGoalTimeline(kg('weight'), kg('goal'), kg('rate'), new Date(), heightCm)
       if (!r.ok) return r
       // Avoid rounding an exact number of imperial weeks up after conversion.
@@ -154,7 +158,7 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
         <NumberField name="goal" label={'Goal (' + unit + ')'} max={metric ? 500 : 1102} step={0.1} />
         <div className="col-span-2"><NumberField name="rate" label={'Weekly change (' + unit + ')'} min={0.05} max={metric ? 0.5 : 1} step={0.05} /></div>
         <div className="col-span-2">
-          <NumberField name="height" label={metric ? 'Height (cm)' : 'Height (in)'} min={metric ? 50 : 20} max={metric ? 300 : 120} step={0.5} />
+          <NumberField name="height" label={metric ? 'Height (cm)' : 'Height (in)'} min={metric ? 50 : 20} max={metric ? 300 : 118} step={0.5} />
         </div>
       </>}
       {pace && <>

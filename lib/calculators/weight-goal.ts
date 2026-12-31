@@ -11,7 +11,9 @@ export type WeightGoalErrorReason =
   | 'invalid_current_weight'
   | 'invalid_goal_weight'
   | 'invalid_rate'
+  | 'invalid_start_date'
   | 'rate_too_high'
+  | 'missing_height'
   | 'underweight_goal'
 
 // Weekly-rate options in kg; UI converts to the display unit.
@@ -98,6 +100,13 @@ export function calcWeightGoalTimeline(
   today:           Date = new Date(),
   heightCm?:       number,
 ): WeightGoalOutcome {
+  // Validate the reference date first — no silent fallback to today.
+  if (!Number.isFinite(today.getTime())) {
+    return {
+      ok: false, reason: 'invalid_start_date',
+      message: 'Start date is not a valid date.',
+    }
+  }
   if (!isValidWeight(currentWeightKg)) {
     return {
       ok: false, reason: 'invalid_current_weight',
@@ -122,9 +131,9 @@ export function calcWeightGoalTimeline(
   const direction: WeightGoalDirection =
     diff < -MAINTAIN_THRESHOLD ? 'loss' : diff > MAINTAIN_THRESHOLD ? 'gain' : 'maintain'
 
+  // Maintain means no weight change — BMI screening is irrelevant.
   if (direction === 'maintain') {
-    const refDate = Number.isFinite(today.getTime()) ? today : new Date()
-    return { ok: true, direction, weightDiffKg: 0, weeks: 0, projectedDate: new Date(refDate) }
+    return { ok: true, direction, weightDiffKg: 0, weeks: 0, projectedDate: new Date(today) }
   }
 
   // Centralized conservative direction-specific rate caps.
@@ -141,15 +150,21 @@ export function calcWeightGoalTimeline(
     }
   }
 
-  // Height-based underweight goal screening.
-  if (heightCm != null && isValidHeightCm(heightCm)) {
-    const heightM  = heightCm / 100
-    const goalBmi  = goalWeightKg / (heightM * heightM)
-    if (goalBmi < BMI_UNDERWEIGHT_THRESHOLD) {
-      return {
-        ok: false, reason: 'underweight_goal',
-        message: `The goal weight corresponds to an estimated BMI of ${goalBmi.toFixed(1)}, which is below the healthy range (${BMI_UNDERWEIGHT_THRESHOLD}). Consult a healthcare provider before pursuing this goal.`,
-      }
+  // Height is required for all non-maintain directions so that BMI screening is
+  // never bypassed — missing or out-of-range values are both rejected.
+  if (heightCm == null || !isValidHeightCm(heightCm)) {
+    return {
+      ok: false, reason: 'missing_height',
+      message: 'Height is required. Enter a value between 50 and 300 cm (20–118 in) to screen for unsafe goals.',
+    }
+  }
+
+  const heightM = heightCm / 100
+  const goalBmi = goalWeightKg / (heightM * heightM)
+  if (goalBmi < BMI_UNDERWEIGHT_THRESHOLD) {
+    return {
+      ok: false, reason: 'underweight_goal',
+      message: `The goal weight corresponds to an estimated BMI of ${goalBmi.toFixed(1)}, which is below the healthy range (${BMI_UNDERWEIGHT_THRESHOLD}). BMI is a screening measure, not a diagnosis — consult a healthcare provider before pursuing this goal.`,
     }
   }
 
@@ -163,8 +178,7 @@ export function calcWeightGoalTimeline(
     }
   }
 
-  const refDate = Number.isFinite(today.getTime()) ? today : new Date()
-  const projectedDate = new Date(refDate)
+  const projectedDate = new Date(today)
   projectedDate.setDate(projectedDate.getDate() + weeks * 7)
   if (!Number.isFinite(projectedDate.getTime())) {
     return {
@@ -198,6 +212,12 @@ export function calcMilestones(
   // Reject rates that produce non-finite week counts (consistent with calcWeightGoalTimeline).
   const totalWeeks = Math.ceil(absDiff / weeklyRateKg)
   if (!Number.isFinite(totalWeeks)) return []
+
+  // Guard: even when totalWeeks is finite, a very small rate can make totalWeeks × 7 days
+  // overflow the JavaScript Date range. Check the final milestone (100%) before generating.
+  const testFinalDate = new Date(today)
+  testFinalDate.setDate(testFinalDate.getDate() + totalWeeks * 7)
+  if (!Number.isFinite(testFinalDate.getTime())) return []
 
   return MILESTONE_PERCENTS.map(percent => {
     const fraction       = percent / 100

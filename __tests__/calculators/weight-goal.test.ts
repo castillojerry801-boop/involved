@@ -16,18 +16,20 @@ import {
 
 // Fixed reference date for deterministic projection tests
 const TODAY = new Date('2026-01-01T00:00:00Z')
+// Standard height for tests that require a valid height (BMI at 70 kg = 24.2, well above 18.5)
+const VALID_HEIGHT_CM = 170
 
 // ─── Direction detection ──────────────────────────────────────────────────────
 
 describe('calcWeightGoalTimeline — direction', () => {
   test('current > goal → loss', () => {
-    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY, VALID_HEIGHT_CM)
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.direction).toBe<WeightGoalDirection>('loss')
   })
 
   test('current < goal → gain', () => {
-    const r = calcWeightGoalTimeline(60, 75, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(60, 75, 0.5, TODAY, VALID_HEIGHT_CM)
     expect(r.ok).toBe(true)
     if (r.ok) expect(r.direction).toBe<WeightGoalDirection>('gain')
   })
@@ -52,12 +54,12 @@ describe('calcWeightGoalTimeline — direction', () => {
 
 describe('calcWeightGoalTimeline — weeks', () => {
   test('10 kg diff at 0.5 kg/week → 20 weeks', () => {
-    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY, VALID_HEIGHT_CM)
     if (r.ok) expect(r.weeks).toBe(20)
   })
 
   test('ceiling applied: 10.1 kg diff at 0.5 kg/week → 21 weeks', () => {
-    const r = calcWeightGoalTimeline(80.1, 70, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(80.1, 70, 0.5, TODAY, VALID_HEIGHT_CM)
     if (r.ok) expect(r.weeks).toBe(21)
   })
 
@@ -69,17 +71,17 @@ describe('calcWeightGoalTimeline — weeks', () => {
   })
 
   test('very gradual: 1 kg diff at 0.125 kg/week → 8 weeks', () => {
-    const r = calcWeightGoalTimeline(80, 79, 0.125, TODAY)
+    const r = calcWeightGoalTimeline(80, 79, 0.125, TODAY, VALID_HEIGHT_CM)
     if (r.ok) expect(r.weeks).toBe(8)
   })
 
   test('weightDiffKg is the absolute difference', () => {
-    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY, VALID_HEIGHT_CM)
     if (r.ok) expect(r.weightDiffKg).toBeCloseTo(10, 5)
   })
 
   test('weightDiffKg is absolute for gain direction too', () => {
-    const r = calcWeightGoalTimeline(60, 70, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(60, 70, 0.5, TODAY, VALID_HEIGHT_CM)
     if (r.ok) expect(r.weightDiffKg).toBeCloseTo(10, 5)
   })
 })
@@ -88,7 +90,7 @@ describe('calcWeightGoalTimeline — weeks', () => {
 
 describe('calcWeightGoalTimeline — projected date', () => {
   test('20 weeks adds exactly 140 days', () => {
-    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY, VALID_HEIGHT_CM)
     if (r.ok) {
       // Use getTime() comparison — timezone-agnostic since both sides have the same offset
       const MS_PER_DAY = 24 * 60 * 60 * 1000
@@ -196,8 +198,8 @@ describe('calcWeightGoalTimeline — invalid inputs', () => {
 
 describe('calcWeightGoalTimeline — symmetry', () => {
   test('loss 80→70 and gain 70→80 at same rate produce the same week count', () => {
-    const loss = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
-    const gain = calcWeightGoalTimeline(70, 80, 0.5, TODAY)
+    const loss = calcWeightGoalTimeline(80, 70, 0.5, TODAY, VALID_HEIGHT_CM)
+    const gain = calcWeightGoalTimeline(70, 80, 0.5, TODAY, VALID_HEIGHT_CM)
     if (loss.ok && gain.ok) {
       expect(loss.weeks).toBe(gain.weeks)
       expect(loss.weightDiffKg).toBeCloseTo(gain.weightDiffKg, 5)
@@ -475,7 +477,7 @@ describe('MAX_LOSS_RATE_KG / MAX_GAIN_RATE_KG constants', () => {
 
 describe('calcWeightGoalTimeline — direction-specific rate validation', () => {
   test('loss at exactly MAX_LOSS_RATE_KG (1.0) → ok (boundary)', () => {
-    const r = calcWeightGoalTimeline(80, 70, 1.0, TODAY)
+    const r = calcWeightGoalTimeline(80, 70, 1.0, TODAY, VALID_HEIGHT_CM)
     expect(r.ok).toBe(true)
   })
 
@@ -486,7 +488,7 @@ describe('calcWeightGoalTimeline — direction-specific rate validation', () => 
   })
 
   test('gain at exactly MAX_GAIN_RATE_KG (0.5) → ok (boundary)', () => {
-    const r = calcWeightGoalTimeline(70, 80, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(70, 80, 0.5, TODAY, VALID_HEIGHT_CM)
     expect(r.ok).toBe(true)
   })
 
@@ -561,11 +563,11 @@ describe('calcMilestones — invalid today', () => {
   })
 })
 
-describe('calcWeightGoalTimeline — invalid today date falls back gracefully', () => {
-  test('new Date(NaN) → still returns ok result using current date as fallback', () => {
-    const r = calcWeightGoalTimeline(80, 70, 0.5, new Date(NaN))
-    expect(r.ok).toBe(true)
-    if (r.ok) expect(Number.isFinite(r.projectedDate.getTime())).toBe(true)
+describe('calcWeightGoalTimeline — invalid today date', () => {
+  test('new Date(NaN) → error invalid_start_date (no silent fallback)', () => {
+    const r = calcWeightGoalTimeline(80, 70, 0.5, new Date(NaN), VALID_HEIGHT_CM)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_start_date')
   })
 })
 
@@ -608,20 +610,22 @@ describe('maintenance threshold consistency across helpers', () => {
 
 describe('calcWeightGoalTimeline — non-finite and unrepresentable durations', () => {
   test('subnormal rate (Number.MIN_VALUE) → error invalid_rate (weeks = Infinity)', () => {
-    const r = calcWeightGoalTimeline(80, 70, Number.MIN_VALUE, TODAY)
+    // Height is provided so the check reaches the weeks computation (goal 70 kg @ 170 cm = BMI 24.2)
+    const r = calcWeightGoalTimeline(80, 70, Number.MIN_VALUE, TODAY, VALID_HEIGHT_CM)
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.reason).toBe('invalid_rate')
   })
 
   test('rate that produces astronomically large but finite weeks → error invalid_rate', () => {
-    // 499.95 kg diff / 1e-10 kg/week = ~5e12 weeks → exceeds JS Date range (~14.3M weeks)
-    const r = calcWeightGoalTimeline(500, 0.05, 1e-10, TODAY)
+    // 445 kg diff / 1e-10 kg/week ≈ 4.45e12 weeks → exceeds JS Date range (~14.3M weeks)
+    // goal 55 kg @ 170 cm = BMI 19.0, above underweight threshold
+    const r = calcWeightGoalTimeline(500, 55, 1e-10, TODAY, VALID_HEIGHT_CM)
     expect(r.ok).toBe(false)
     if (!r.ok) expect(r.reason).toBe('invalid_rate')
   })
 
   test('standard rate produces a valid projected date', () => {
-    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY, VALID_HEIGHT_CM)
     expect(r.ok).toBe(true)
     if (r.ok) expect(Number.isFinite(r.projectedDate.getTime())).toBe(true)
   })
@@ -680,14 +684,17 @@ describe('calcWeightGoalTimeline — underweight goal screening', () => {
     if (!r.ok) expect(r.message).toContain('17.')
   })
 
-  test('no height provided → no underweight check (goal accepted regardless of BMI)', () => {
+  test('no height provided → error missing_height (screening never bypassed)', () => {
     const r = calcWeightGoalTimeline(70, underweightGoalKg, 0.5, TODAY)
-    expect(r.ok).toBe(true)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('missing_height')
   })
 
-  test('invalid height provided → screening skipped (height out of range)', () => {
+  test('invalid height provided → error missing_height (out-of-range height never bypasses)', () => {
+    // 10 cm is below the 50 cm minimum accepted by isValidHeightCm
     const r = calcWeightGoalTimeline(70, underweightGoalKg, 0.5, TODAY, 10)
-    expect(r.ok).toBe(true)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('missing_height')
   })
 
   test('maintain direction bypasses underweight check', () => {
@@ -709,5 +716,64 @@ describe('calcWeightGoalTimeline — underweight goal screening', () => {
     const boundaryKg = Math.ceil(18.5 * 1.70 * 1.70 * 100) / 100  // rounds up → BMI just above 18.5
     const r = calcWeightGoalTimeline(70, boundaryKg, 0.5, TODAY, heightCm)
     expect(r.ok).toBe(true)
+  })
+})
+
+// ─── height now required for non-maintain directions ─────────────────────────
+
+describe('calcWeightGoalTimeline — height required for non-maintain directions', () => {
+  test('loss direction with no height → error missing_height', () => {
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('missing_height')
+  })
+
+  test('gain direction with no height → error missing_height', () => {
+    const r = calcWeightGoalTimeline(60, 70, 0.5, TODAY)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('missing_height')
+  })
+
+  test('height out of valid range → error missing_height', () => {
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY, 301)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('missing_height')
+  })
+
+  test('maintain direction with no height → ok (BMI screening irrelevant)', () => {
+    const r = calcWeightGoalTimeline(70, 70, 0.5, TODAY)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.direction).toBe('maintain')
+  })
+
+  test('missing_height error message mentions valid range', () => {
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
+    if (!r.ok) expect(r.message).toMatch(/50.*300|20.*118/)
+  })
+})
+
+// ─── invalid_start_date ───────────────────────────────────────────────────────
+
+describe('calcWeightGoalTimeline — invalid_start_date', () => {
+  test('maintain direction with invalid today → error invalid_start_date', () => {
+    const r = calcWeightGoalTimeline(70, 70, 0.5, new Date(NaN))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_start_date')
+  })
+
+  test('invalid today fires before the direction check', () => {
+    // Rate 2.0 would be valid for maintain but today is checked first
+    const r = calcWeightGoalTimeline(70, 70, 2.0, new Date(NaN))
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_start_date')
+  })
+})
+
+// ─── calcMilestones — date overflow in generated milestone dates ──────────────
+
+describe('calcMilestones — date overflow in generated milestone dates', () => {
+  test('rate producing finite totalWeeks but overflowing milestone dates → empty array', () => {
+    // 445 kg diff / 1e-10 rate ≈ 4.45e12 weeks; 4.45e12 × 7 days exceeds JS Date range
+    expect(calcMilestones(500, 55, 1e-10, TODAY)).toEqual([])
   })
 })

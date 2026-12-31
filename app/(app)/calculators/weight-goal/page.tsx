@@ -9,6 +9,7 @@ import {
   calcWeightGoalTimeline,
   calcMilestones,
   calcWeeklyProjection,
+  isValidHeightCm,
   LOSS_RATE_OPTIONS_KG,
   GAIN_RATE_OPTIONS_KG,
   type WeightGoalDirection,
@@ -46,7 +47,9 @@ export default function WeightGoalPage() {
   const [profileLoading, setProfileLoading] = useState(true)
   const [hasProfileWeight, setHasProfileWeight] = useState(false)
   const [profileWeightKg, setProfileWeightKg] = useState<number | null>(null)
+  const [profileHeightCm, setProfileHeightCm] = useState<number | null>(null)
   const prefillApplied = useRef(false)
+  const heightPrefillApplied = useRef(false)
 
   const [currentStr, setCurrentStr]   = useState('')
   const [goalStr, setGoalStr]         = useState('')
@@ -75,12 +78,14 @@ export default function WeightGoalPage() {
   useEffect(() => {
     fetch('/api/profile')
       .then(r => r.json())
-      .then(({ profile }: { profile: { weightKg?: number | null } }) => {
+      .then(({ profile }: { profile: { weightKg?: number | null; heightCm?: number | null } }) => {
         const wkg = profile?.weightKg != null ? Number(profile.weightKg) : null
         if (wkg != null && wkg > 0) {
           setProfileWeightKg(wkg)
           setHasProfileWeight(true)
         }
+        const hcm = profile?.heightCm != null ? Number(profile.heightCm) : null
+        if (hcm != null && isValidHeightCm(hcm)) setProfileHeightCm(hcm)
       })
       .catch(() => {})
       .finally(() => setProfileLoading(false))
@@ -94,6 +99,18 @@ export default function WeightGoalPage() {
     setCurrentStr(toDisplay(profileWeightKg))
     prefillApplied.current = true
   }, [initialized, profileWeightKg, toDisplay])
+
+  // Apply profile height prefill once after unit init. Height display depends on the
+  // unit (cm in kg mode, inches in lbs mode), so we gate on `initialized` as well.
+  useEffect(() => {
+    if (!initialized || heightPrefillApplied.current || profileHeightCm == null) return
+    setHeightStr(
+      unit === 'lbs'
+        ? String(Math.round(profileHeightCm / 2.54 * 10) / 10)
+        : String(profileHeightCm)
+    )
+    heightPrefillApplied.current = true
+  }, [initialized, profileHeightCm, unit])
 
   const currentKg = useMemo(() => fromInput(currentStr) ?? null, [currentStr, fromInput])
   const goalKg    = useMemo(() => fromInput(goalStr)    ?? null, [goalStr,    fromInput])
@@ -261,7 +278,7 @@ export default function WeightGoalPage() {
               Age &amp; height
             </p>
             <p className="text-xs text-zinc-400 mt-0.5">
-              This calculator is for adults 18 and older. Height is optional and used to screen for underweight goals.
+              This calculator is for adults 18 and older. Height is required to screen for unsafe goals.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-3">
@@ -280,7 +297,7 @@ export default function WeightGoalPage() {
             </div>
             <div>
               <p className="text-xs text-zinc-400 mb-1.5">
-                {unit === 'lbs' ? 'Height (inches)' : 'Height (cm)'} <span className="text-zinc-300 dark:text-zinc-600">optional</span>
+                {unit === 'lbs' ? 'Height (inches)' : 'Height (cm)'}
               </p>
               <input
                 type="number"
@@ -289,7 +306,7 @@ export default function WeightGoalPage() {
                 onChange={e => setHeightStr(e.target.value)}
                 placeholder={unit === 'lbs' ? '65' : '170'}
                 min={unit === 'lbs' ? 20 : 50}
-                max={unit === 'lbs' ? 120 : 300}
+                max={unit === 'lbs' ? 118 : 300}
                 step={0.5}
                 className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
               />
