@@ -48,10 +48,12 @@ export default function WeightGoalPage() {
   const [profileWeightKg, setProfileWeightKg] = useState<number | null>(null)
   const prefillApplied = useRef(false)
 
-  const [currentStr, setCurrentStr] = useState('')
-  const [goalStr, setGoalStr]       = useState('')
-  const [ageStr, setAgeStr]         = useState('')
-  const [rateKg, setRateKg]         = useState(0.5)
+  const [currentStr, setCurrentStr]   = useState('')
+  const [goalStr, setGoalStr]         = useState('')
+  const [ageStr, setAgeStr]           = useState('')
+  const [heightStr, setHeightStr]     = useState('')
+  const [affirmedNotPregnant, setAffirmedNotPregnant] = useState(false)
+  const [rateKg, setRateKg]           = useState(0.5)
 
   const [startDateStr, setStartDateStr] = useState(() => {
     const d = new Date()
@@ -124,11 +126,19 @@ export default function WeightGoalPage() {
   // Clamp the effective rate when direction switches to gain; restores on switch back to loss
   const effectiveRateKg = direction === 'gain' && rateKg > 0.5 ? 0.5 : rateKg
 
-  // Age is required to show any weight-change projection.
+  // Height in canonical cm, derived from the display-unit input.
+  const heightCm = useMemo((): number | null => {
+    if (!heightStr.trim()) return null
+    const n = Number(heightStr.trim())
+    if (!Number.isFinite(n) || n <= 0) return null
+    return unit === 'lbs' ? Math.round(n * 2.54 * 10) / 10 : n  // inches → cm or cm directly
+  }, [heightStr, unit])
+
+  // Age and pregnancy attestation are both required to show any results.
   const result = useMemo(() => {
-    if (currentKg == null || goalKg == null || !ageAdult) return null
-    return calcWeightGoalTimeline(currentKg, goalKg, effectiveRateKg, startDate)
-  }, [currentKg, goalKg, effectiveRateKg, ageAdult, startDate])
+    if (currentKg == null || goalKg == null || !ageAdult || !affirmedNotPregnant) return null
+    return calcWeightGoalTimeline(currentKg, goalKg, effectiveRateKg, startDate, heightCm ?? undefined)
+  }, [currentKg, goalKg, effectiveRateKg, ageAdult, affirmedNotPregnant, startDate, heightCm])
 
   const milestones = useMemo(() => {
     if (!result?.ok || result.direction === 'maintain' || currentKg == null || goalKg == null) return []
@@ -156,6 +166,14 @@ export default function WeightGoalPage() {
         next === 'lbs'
           ? String(Math.round(goalKg * LBS_PER_KG * 10) / 10)
           : String(goalKg)
+      )
+    }
+    // Convert height: lbs mode shows inches, kg mode shows cm (1 in = 2.54 cm)
+    if (heightCm != null) {
+      setHeightStr(
+        next === 'lbs'
+          ? String(Math.round(heightCm / 2.54 * 10) / 10)
+          : String(heightCm)
       )
     }
     setUnit(next)
@@ -236,29 +254,62 @@ export default function WeightGoalPage() {
           )}
         </div>
 
-        {/* Age input */}
+        {/* Age + height inputs */}
         <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
           <div>
             <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
-              Age
+              Age &amp; height
             </p>
             <p className="text-xs text-zinc-400 mt-0.5">
-              This calculator is for adults 18 and older. Not saved to your profile.
+              This calculator is for adults 18 and older. Height is optional and used to screen for underweight goals.
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            <input
-              type="number"
-              inputMode="numeric"
-              value={ageStr}
-              onChange={e => setAgeStr(e.target.value)}
-              placeholder="30"
-              min={1}
-              max={120}
-              className="w-24 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
-            />
-            <p className="text-sm text-zinc-400">years old</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <p className="text-xs text-zinc-400 mb-1.5">Age (years)</p>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={ageStr}
+                onChange={e => setAgeStr(e.target.value)}
+                placeholder="30"
+                min={1}
+                max={120}
+                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <p className="text-xs text-zinc-400 mb-1.5">
+                {unit === 'lbs' ? 'Height (inches)' : 'Height (cm)'} <span className="text-zinc-300 dark:text-zinc-600">optional</span>
+              </p>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={heightStr}
+                onChange={e => setHeightStr(e.target.value)}
+                placeholder={unit === 'lbs' ? '65' : '170'}
+                min={unit === 'lbs' ? 20 : 50}
+                max={unit === 'lbs' ? 120 : 300}
+                step={0.5}
+                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
           </div>
+        </div>
+
+        {/* Eligibility attestation */}
+        <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={affirmedNotPregnant}
+              onChange={e => setAffirmedNotPregnant(e.target.checked)}
+              className="mt-0.5 size-4 accent-emerald-500 shrink-0"
+            />
+            <span className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              I confirm I am not currently pregnant or breastfeeding, and I am not under medical supervision for a weight-related condition.
+            </span>
+          </label>
         </div>
 
         {/* Rate selector */}
@@ -319,6 +370,13 @@ export default function WeightGoalPage() {
       {/* Results */}
       <div className="mt-6 space-y-4">
 
+        {/* Attestation prompt */}
+        {!affirmedNotPregnant && ageAdult && (
+          <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
+            <p className="text-sm text-zinc-400">Confirm the eligibility statement above to view your plan.</p>
+          </div>
+        )}
+
         {/* Age required prompt */}
         {ageBlank && (
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
@@ -350,8 +408,8 @@ export default function WeightGoalPage() {
           </div>
         )}
 
-        {/* Weights prompt (only shown once age is valid) */}
-        {ageAdult && (currentKg == null || goalKg == null) && (
+        {/* Weights prompt (only shown once age and attestation are satisfied) */}
+        {ageAdult && affirmedNotPregnant && (currentKg == null || goalKg == null) && (
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
             <p className="text-sm text-zinc-400">
               {currentKg == null
@@ -362,7 +420,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Error */}
-        {ageAdult && result != null && !result.ok && (
+        {ageAdult && affirmedNotPregnant && result != null && !result.ok && (
           <div className="rounded-2xl border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <AlertCircle className="size-5 text-red-500 shrink-0 mt-0.5" />
@@ -372,7 +430,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Already at goal */}
-        {ageAdult && result?.ok && result.direction === 'maintain' && (
+        {ageAdult && affirmedNotPregnant && result?.ok && result.direction === 'maintain' && (
           <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/40 bg-emerald-50 dark:bg-emerald-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <Info className="size-5 text-emerald-500 shrink-0 mt-0.5" />
@@ -384,7 +442,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Timeline result */}
-        {ageAdult && result?.ok && result.direction !== 'maintain' && (
+        {ageAdult && affirmedNotPregnant && result?.ok && result.direction !== 'maintain' && (
           <>
             <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
               <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-4">

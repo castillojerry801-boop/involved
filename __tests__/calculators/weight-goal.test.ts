@@ -9,6 +9,8 @@ import {
   MAX_LOSS_RATE_KG,
   MAX_GAIN_RATE_KG,
   MAX_PROJECTION_ROWS,
+  BMI_UNDERWEIGHT_THRESHOLD,
+  isValidHeightCm,
   type WeightGoalDirection,
 } from '@/lib/calculators/weight-goal'
 
@@ -590,5 +592,122 @@ describe('maintenance threshold consistency across helpers', () => {
     if (timeline.ok) expect(timeline.direction).toBe('maintain')
     expect(calcMilestones(70, 70.04, 0.5, TODAY)).toEqual([])
     expect(calcWeeklyProjection(70, 70.04, 0.5, TODAY)).toEqual([])
+  })
+
+  test('boundary: absDiff = exactly 0.05 → maintain/empty in all three helpers', () => {
+    // calcWeightGoalTimeline: diff > MAINTAIN_THRESHOLD is strictly > 0.05, so 0.05 → maintain
+    const timeline = calcWeightGoalTimeline(70, 70.05, 0.5, TODAY)
+    if (timeline.ok) expect(timeline.direction).toBe('maintain')
+    // helpers use <=, so 0.05 → empty
+    expect(calcMilestones(70, 70.05, 0.5, TODAY)).toEqual([])
+    expect(calcWeeklyProjection(70, 70.05, 0.5, TODAY)).toEqual([])
+  })
+})
+
+// ─── Non-finite weeks / invalid projected date ────────────────────────────────
+
+describe('calcWeightGoalTimeline — non-finite and unrepresentable durations', () => {
+  test('subnormal rate (Number.MIN_VALUE) → error invalid_rate (weeks = Infinity)', () => {
+    const r = calcWeightGoalTimeline(80, 70, Number.MIN_VALUE, TODAY)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_rate')
+  })
+
+  test('rate that produces astronomically large but finite weeks → error invalid_rate', () => {
+    // 499.95 kg diff / 1e-10 kg/week = ~5e12 weeks → exceeds JS Date range (~14.3M weeks)
+    const r = calcWeightGoalTimeline(500, 0.05, 1e-10, TODAY)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('invalid_rate')
+  })
+
+  test('standard rate produces a valid projected date', () => {
+    const r = calcWeightGoalTimeline(80, 70, 0.5, TODAY)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(Number.isFinite(r.projectedDate.getTime())).toBe(true)
+  })
+})
+
+describe('calcMilestones — non-finite week counts', () => {
+  test('subnormal rate → empty array (consistent with calcWeightGoalTimeline rejection)', () => {
+    expect(calcMilestones(80, 70, Number.MIN_VALUE, TODAY)).toEqual([])
+  })
+})
+
+describe('calcWeeklyProjection — non-finite week counts', () => {
+  test('subnormal rate → empty array (consistent with calcWeightGoalTimeline rejection)', () => {
+    expect(calcWeeklyProjection(80, 70, Number.MIN_VALUE, TODAY)).toEqual([])
+  })
+})
+
+// ─── isValidHeightCm ─────────────────────────────────────────────────────────
+
+describe('isValidHeightCm', () => {
+  test('50 → valid (lower boundary)', () => expect(isValidHeightCm(50)).toBe(true))
+  test('300 → valid (upper boundary)', () => expect(isValidHeightCm(300)).toBe(true))
+  test('170 → valid', () => expect(isValidHeightCm(170)).toBe(true))
+  test('49 → invalid (below lower boundary)', () => expect(isValidHeightCm(49)).toBe(false))
+  test('301 → invalid (above upper boundary)', () => expect(isValidHeightCm(301)).toBe(false))
+  test('0 → invalid', () => expect(isValidHeightCm(0)).toBe(false))
+  test('NaN → invalid', () => expect(isValidHeightCm(NaN)).toBe(false))
+  test('Infinity → invalid', () => expect(isValidHeightCm(Infinity)).toBe(false))
+})
+
+// ─── Underweight goal screening ───────────────────────────────────────────────
+
+describe('BMI_UNDERWEIGHT_THRESHOLD', () => {
+  test('is 18.5', () => expect(BMI_UNDERWEIGHT_THRESHOLD).toBe(18.5))
+})
+
+describe('calcWeightGoalTimeline — underweight goal screening', () => {
+  // Person: 170 cm tall. Healthy BMI ≥ 18.5 → weight ≥ 18.5 × 1.70² = 53.5 kg
+  const heightCm = 170
+  const healthyGoalKg  = 54    // BMI = 54 / 1.7² = 18.69 → ok
+  const underweightGoalKg = 50 // BMI = 50 / 1.7² = 17.30 → rejected
+
+  test('goal BMI ≥ 18.5 with valid height → ok', () => {
+    const r = calcWeightGoalTimeline(70, healthyGoalKg, 0.5, TODAY, heightCm)
+    expect(r.ok).toBe(true)
+  })
+
+  test('goal BMI < 18.5 with valid height → error underweight_goal', () => {
+    const r = calcWeightGoalTimeline(70, underweightGoalKg, 0.5, TODAY, heightCm)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('underweight_goal')
+  })
+
+  test('error message contains the computed BMI value', () => {
+    const r = calcWeightGoalTimeline(70, underweightGoalKg, 0.5, TODAY, heightCm)
+    if (!r.ok) expect(r.message).toContain('17.')
+  })
+
+  test('no height provided → no underweight check (goal accepted regardless of BMI)', () => {
+    const r = calcWeightGoalTimeline(70, underweightGoalKg, 0.5, TODAY)
+    expect(r.ok).toBe(true)
+  })
+
+  test('invalid height provided → screening skipped (height out of range)', () => {
+    const r = calcWeightGoalTimeline(70, underweightGoalKg, 0.5, TODAY, 10)
+    expect(r.ok).toBe(true)
+  })
+
+  test('maintain direction bypasses underweight check', () => {
+    // Current weight is underweight but direction is maintain (no change)
+    const r = calcWeightGoalTimeline(underweightGoalKg, underweightGoalKg, 0.5, TODAY, heightCm)
+    expect(r.ok).toBe(true)
+    if (r.ok) expect(r.direction).toBe('maintain')
+  })
+
+  test('gain direction toward an underweight goal is also blocked', () => {
+    // Starting at 45 kg (very low), gaining to 50 kg (still underweight for 170 cm)
+    const r = calcWeightGoalTimeline(45, underweightGoalKg, 0.25, TODAY, heightCm)
+    expect(r.ok).toBe(false)
+    if (!r.ok) expect(r.reason).toBe('underweight_goal')
+  })
+
+  test('boundary: goal BMI exactly at 18.5 → ok', () => {
+    // BMI 18.5 at 170 cm → weight = 18.5 × 1.7² = 53.465 kg
+    const boundaryKg = Math.ceil(18.5 * 1.70 * 1.70 * 100) / 100  // rounds up → BMI just above 18.5
+    const r = calcWeightGoalTimeline(70, boundaryKg, 0.5, TODAY, heightCm)
+    expect(r.ok).toBe(true)
   })
 })

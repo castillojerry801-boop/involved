@@ -12,6 +12,7 @@ export type WeightGoalErrorReason =
   | 'invalid_goal_weight'
   | 'invalid_rate'
   | 'rate_too_high'
+  | 'underweight_goal'
 
 // Weekly-rate options in kg; UI converts to the display unit.
 // Loss allows up to 1.0 kg/week; gain is capped at 0.5 kg/week.
@@ -25,8 +26,13 @@ export const RATE_OPTIONS_KG = LOSS_RATE_OPTIONS_KG
 export const MAX_LOSS_RATE_KG = 1.0
 export const MAX_GAIN_RATE_KG = 0.5
 
+// Goal weights producing a BMI below this threshold are rejected as potentially
+// unsafe when a height is provided.
+export const BMI_UNDERWEIGHT_THRESHOLD = 18.5
+
 // Treat differences smaller than this as "already at goal" to avoid
 // floating-point noise generating a spurious week.
+// All three helpers use the same boundary: absDiff <= MAINTAIN_THRESHOLD → maintain.
 const MAINTAIN_THRESHOLD = 0.05
 
 export interface WeightGoalResult {
@@ -66,21 +72,31 @@ function isValidRate(kgPerWeek: number): boolean {
   return isFinite(kgPerWeek) && kgPerWeek > 0 && kgPerWeek <= 10
 }
 
+export function isValidHeightCm(cm: number): boolean {
+  return Number.isFinite(cm) && cm >= 50 && cm <= 300
+}
+
 /**
  * Estimate weeks and projected date to reach a weight goal.
  *
- * All inputs in kg; the `today` parameter lets callers pin the reference date
- * (useful for testing without real-time dependency).
+ * All inputs in kg; the `today` parameter lets callers pin the reference date.
  *
  * Enforces conservative direction-specific rate caps:
  *   weight loss  — max MAX_LOSS_RATE_KG kg/week
  *   weight gain  — max MAX_GAIN_RATE_KG kg/week
+ *
+ * When `heightCm` is provided and valid, rejects goal weights that would result
+ * in a BMI below BMI_UNDERWEIGHT_THRESHOLD (18.5).
+ *
+ * Rejects rates that produce a non-finite number of weeks or a projected date
+ * outside the representable JavaScript Date range.
  */
 export function calcWeightGoalTimeline(
   currentWeightKg: number,
   goalWeightKg:    number,
   weeklyRateKg:    number,
   today:           Date = new Date(),
+  heightCm?:       number,
 ): WeightGoalOutcome {
   if (!isValidWeight(currentWeightKg)) {
     return {
@@ -125,10 +141,37 @@ export function calcWeightGoalTimeline(
     }
   }
 
-  const refDate = Number.isFinite(today.getTime()) ? today : new Date()
+  // Height-based underweight goal screening.
+  if (heightCm != null && isValidHeightCm(heightCm)) {
+    const heightM  = heightCm / 100
+    const goalBmi  = goalWeightKg / (heightM * heightM)
+    if (goalBmi < BMI_UNDERWEIGHT_THRESHOLD) {
+      return {
+        ok: false, reason: 'underweight_goal',
+        message: `The goal weight corresponds to an estimated BMI of ${goalBmi.toFixed(1)}, which is below the healthy range (${BMI_UNDERWEIGHT_THRESHOLD}). Consult a healthcare provider before pursuing this goal.`,
+      }
+    }
+  }
+
   const weeks = Math.ceil(absDiff / weeklyRateKg)
+  // Guard: a subnormal rate can produce Infinity weeks; a very small but finite rate
+  // can produce a week count that overflows the JavaScript Date range (±100 million days).
+  if (!Number.isFinite(weeks)) {
+    return {
+      ok: false, reason: 'invalid_rate',
+      message: 'The weekly rate is too small to compute a representable timeline.',
+    }
+  }
+
+  const refDate = Number.isFinite(today.getTime()) ? today : new Date()
   const projectedDate = new Date(refDate)
   projectedDate.setDate(projectedDate.getDate() + weeks * 7)
+  if (!Number.isFinite(projectedDate.getTime())) {
+    return {
+      ok: false, reason: 'invalid_rate',
+      message: 'The rate would produce a timeline too long to represent as a projected date.',
+    }
+  }
 
   return { ok: true, direction, weightDiffKg: absDiff, weeks, projectedDate }
 }
@@ -136,6 +179,8 @@ export function calcWeightGoalTimeline(
 /**
  * Calculate milestone weights at 25%, 50%, 75%, and 100% of the planned change.
  * Returns an empty array when inputs are invalid or the goal is to maintain.
+ * Uses the same MAINTAIN_THRESHOLD boundary as calcWeightGoalTimeline
+ * (absDiff <= threshold → empty).
  */
 export function calcMilestones(
   currentKg:    number,
@@ -146,9 +191,13 @@ export function calcMilestones(
   if (!isValidWeight(currentKg) || !isValidWeight(goalKg) || !isValidRate(weeklyRateKg)) return []
   const diff    = goalKg - currentKg
   const absDiff = Math.abs(diff)
-  if (absDiff < MAINTAIN_THRESHOLD) return []
+  if (absDiff <= MAINTAIN_THRESHOLD) return []
   if (!Number.isFinite(today.getTime())) return []
   const sign = diff > 0 ? 1 : -1
+
+  // Reject rates that produce non-finite week counts (consistent with calcWeightGoalTimeline).
+  const totalWeeks = Math.ceil(absDiff / weeklyRateKg)
+  if (!Number.isFinite(totalWeeks)) return []
 
   return MILESTONE_PERCENTS.map(percent => {
     const fraction       = percent / 100
@@ -170,6 +219,9 @@ export function calcMilestones(
  * maxRows argument. Invalid maxRows (NaN, Infinity, negative, zero) fall back to
  * MAX_PROJECTION_ROWS. A truncated projection does not falsely show the goal weight
  * in the last row.
+ *
+ * Uses the same MAINTAIN_THRESHOLD boundary as calcWeightGoalTimeline
+ * (absDiff <= threshold → empty).
  */
 export function calcWeeklyProjection(
   currentKg:    number,
@@ -181,11 +233,13 @@ export function calcWeeklyProjection(
   if (!isValidWeight(currentKg) || !isValidWeight(goalKg) || !isValidRate(weeklyRateKg)) return []
   const diff    = goalKg - currentKg
   const absDiff = Math.abs(diff)
-  if (absDiff < MAINTAIN_THRESHOLD) return []
+  if (absDiff <= MAINTAIN_THRESHOLD) return []
   if (!Number.isFinite(startDate.getTime())) return []
   const sign = diff > 0 ? 1 : -1
 
   const totalWeeks = Math.ceil(absDiff / weeklyRateKg)
+  // Reject non-finite week counts (consistent with calcWeightGoalTimeline).
+  if (!Number.isFinite(totalWeeks)) return []
 
   // Enforce the absolute row cap; fall back to MAX_PROJECTION_ROWS for invalid maxRows.
   const cappedMaxRows = Number.isFinite(maxRows) && maxRows >= 1

@@ -83,7 +83,9 @@ function calculate(slug: ToolSlug, data: FormData, metric: boolean): Answer {
       return r.ok ? { rows: [['Per mile', formatPace(r.paceSecPerMi)], ['Per kilometer', formatPace(r.paceSecPerKm)]] } : r
     }
     case 'weight-goal-calculator': {
-      const r = calcWeightGoalTimeline(kg('weight'), kg('goal'), kg('rate'))
+      const rawHeight = num('height')
+      const heightCm  = rawHeight > 0 ? (metric ? rawHeight : rawHeight * 2.54) : undefined
+      const r = calcWeightGoalTimeline(kg('weight'), kg('goal'), kg('rate'), new Date(), heightCm)
       if (!r.ok) return r
       // Avoid rounding an exact number of imperial weeks up after conversion.
       const weeks = r.direction === 'maintain' ? 0 : Math.ceil(Math.abs(num('goal') - num('weight')) / num('rate') - 1e-9)
@@ -151,6 +153,9 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
       {weight && <>
         <NumberField name="goal" label={'Goal (' + unit + ')'} max={metric ? 500 : 1102} step={0.1} />
         <div className="col-span-2"><NumberField name="rate" label={'Weekly change (' + unit + ')'} min={0.05} max={metric ? 0.5 : 1} step={0.05} /></div>
+        <div className="col-span-2">
+          <NumberField name="height" label={metric ? 'Height (cm)' : 'Height (in)'} min={metric ? 50 : 20} max={metric ? 300 : 120} step={0.5} />
+        </div>
       </>}
       {pace && <>
         <div className="col-span-2"><NumberField name="distance" label={metric ? 'Distance (km)' : 'Distance (miles)'} min={0.001} max={metric ? 1000 : 621} step={0.001} /></div>
@@ -173,6 +178,14 @@ export function Calculator({ slug }: { slug: ToolSlug }) {
         {Object.entries(ACTIVITY_LABELS).map(([key, label]) => <option key={key} value={key}>{label}</option>)}
       </select>
     </label>}
+    {weight && (
+      <label className="flex items-start gap-3 cursor-pointer">
+        <input type="checkbox" required name="not_pregnant" className="mt-0.5 size-4 accent-emerald-500 shrink-0" />
+        <span className="text-xs text-zinc-400 leading-relaxed">
+          I confirm I am not currently pregnant or breastfeeding, and I am not under medical supervision for a weight-related condition.
+        </span>
+      </label>
+    )}
     <button className="w-full rounded-xl bg-emerald-400 py-3 text-base font-bold text-black hover:bg-emerald-300" type="submit">Calculate</button>
     </fieldset>
     <div aria-live="polite">
