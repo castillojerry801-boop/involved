@@ -9,6 +9,9 @@ import {
   // Re-exported from lib/training/one-rm — verifies reuse, not re-implementation
   estimated1RM,
   isValid1RMEstimate,
+  brzycki1RM,
+  lander1RM,
+  compareFormulas,
 } from '@/lib/calculators/one-rm'
 
 // ─── Unit conversion ──────────────────────────────────────────────────────────
@@ -292,4 +295,170 @@ describe('calcOneRM → trainingPercentages integration', () => {
       expect(full?.weightLbs).toBeCloseTo(200, 0)
     }
   })
+})
+
+// ─── brzycki1RM ───────────────────────────────────────────────────────────────
+//
+// Formula: weight × 36 / (37 − reps). Valid range: 2–10 reps.
+// 100 kg × 5 reps: 100 × 36 / (37−5) = 100 × 36/32 = 112.5
+
+describe('brzycki1RM', () => {
+  test('100 kg × 5 reps → 112.5 kg', () => {
+    expect(brzycki1RM(100, 5)).toBeCloseTo(112.5, 2)
+  })
+
+  test('80 kg × 10 reps → 106.67 kg (36/(37-10))', () => {
+    expect(brzycki1RM(80, 10)).toBeCloseTo(80 * 36 / 27, 2)
+  })
+
+  test('returns non-null for all valid reps 2–10', () => {
+    for (let r = 2; r <= 10; r++) {
+      const v = brzycki1RM(100, r)
+      expect(v).not.toBeNull()
+      expect(v!).toBeGreaterThan(0)
+    }
+  })
+
+  test('increases as reps increase (same weight)', () => {
+    for (let r = 2; r < 10; r++) {
+      expect(brzycki1RM(100, r + 1)!).toBeGreaterThan(brzycki1RM(100, r)!)
+    }
+  })
+
+  test('reps 1 returns null (out of range)', () => {
+    expect(brzycki1RM(100, 1)).toBeNull()
+  })
+
+  test('reps 11 returns null (out of range)', () => {
+    expect(brzycki1RM(100, 11)).toBeNull()
+  })
+
+  test('zero weight returns null', () => {
+    expect(brzycki1RM(0, 5)).toBeNull()
+  })
+
+  test('Infinity weight returns null', () => {
+    expect(brzycki1RM(Infinity, 5)).toBeNull()
+  })
+
+  test('NUMBER.MAX_VALUE weight returns null (rounded result not display-safe)', () => {
+    expect(brzycki1RM(Number.MAX_VALUE, 5)).toBeNull()
+  })
+})
+
+// ─── lander1RM ────────────────────────────────────────────────────────────────
+//
+// Formula: weight × 100 / (101.3 − 2.67123 × reps). Valid range: 2–10 reps.
+
+describe('lander1RM', () => {
+  test('100 kg × 5 reps ≈ correct', () => {
+    expect(lander1RM(100, 5)).toBeCloseTo(100 * 100 / (101.3 - 2.67123 * 5), 2)
+  })
+
+  test('returns non-null for all valid reps 2–10', () => {
+    for (let r = 2; r <= 10; r++) {
+      const v = lander1RM(100, r)
+      expect(v).not.toBeNull()
+      expect(v!).toBeGreaterThan(0)
+    }
+  })
+
+  test('increases as reps increase (same weight)', () => {
+    for (let r = 2; r < 10; r++) {
+      expect(lander1RM(100, r + 1)!).toBeGreaterThan(lander1RM(100, r)!)
+    }
+  })
+
+  test('reps 1 returns null', () => { expect(lander1RM(100, 1)).toBeNull() })
+  test('reps 11 returns null', () => { expect(lander1RM(100, 11)).toBeNull() })
+  test('zero weight returns null', () => { expect(lander1RM(0, 5)).toBeNull() })
+  test('Infinity weight returns null', () => { expect(lander1RM(Infinity, 5)).toBeNull() })
+})
+
+// ─── compareFormulas ─────────────────────────────────────────────────────────
+
+describe('compareFormulas — reps 2–10 (all three formulas)', () => {
+  test('returns non-null for valid input at reps 2–10', () => {
+    for (let r = 2; r <= 10; r++) expect(compareFormulas(100, r)).not.toBeNull()
+  })
+
+  test('includes exactly Epley, Brzycki, Lander estimates', () => {
+    const c = compareFormulas(100, 5)!
+    const tags = c.estimates.map(e => e.formula)
+    expect(tags).toContain('epley')
+    expect(tags).toContain('brzycki')
+    expect(tags).toContain('lander')
+    expect(c.estimates).toHaveLength(3)
+  })
+
+  test('formula values match raw formula results', () => {
+    for (const w of [10, 45.5, 100, 200]) {
+      for (let r = 2; r <= 10; r++) {
+        const c = compareFormulas(w, r)!
+        const e = c.estimates.find(e => e.formula === 'epley')!
+        const b = c.estimates.find(e => e.formula === 'brzycki')!
+        const l = c.estimates.find(e => e.formula === 'lander')!
+        expect(e.valueKg).toBeCloseTo(w * (1 + r / 30), 1)
+        expect(b.valueKg).toBeCloseTo(w * 36 / (37 - r), 1)
+        expect(l.valueKg).toBeCloseTo(w * 100 / (101.3 - 2.67123 * r), 1)
+      }
+    }
+  })
+
+  test('uncertainty is false for reps 2–10', () => {
+    for (let r = 2; r <= 10; r++) expect(compareFormulas(100, r)?.uncertainty).toBe(false)
+  })
+
+  test('range min ≤ all estimates ≤ range max', () => {
+    const c = compareFormulas(100, 5)!
+    c.estimates.forEach(e => {
+      expect(e.valueKg).toBeGreaterThanOrEqual(c.rangeMinKg)
+      expect(e.valueKg).toBeLessThanOrEqual(c.rangeMaxKg)
+    })
+  })
+
+  test('range min equals minimum of all estimate values', () => {
+    const c = compareFormulas(100, 5)!
+    expect(c.rangeMinKg).toBe(Math.min(...c.estimates.map(e => e.valueKg)))
+    expect(c.rangeMaxKg).toBe(Math.max(...c.estimates.map(e => e.valueKg)))
+  })
+
+  test('lbs values correspond to kg values', () => {
+    compareFormulas(100, 5)!.estimates.forEach(e => {
+      expect(e.valueLbs).toBeCloseTo(kgToLbs(e.valueKg), 0)
+    })
+  })
+})
+
+describe('compareFormulas — reps 11–12 (Epley only, uncertainty)', () => {
+  test('returns non-null for reps 11 and 12', () => {
+    expect(compareFormulas(100, 11)).not.toBeNull()
+    expect(compareFormulas(100, 12)).not.toBeNull()
+  })
+
+  test('only Epley estimate returned; uncertainty true', () => {
+    for (const r of [11, 12] as const) {
+      const c = compareFormulas(100, r)!
+      expect(c.estimates).toHaveLength(1)
+      expect(c.estimates[0].formula).toBe('epley')
+      expect(c.uncertainty).toBe(true)
+    }
+  })
+
+  test('range min equals range max (single estimate)', () => {
+    const c = compareFormulas(100, 11)!
+    expect(c.rangeMinKg).toBe(c.rangeMaxKg)
+  })
+})
+
+describe('compareFormulas — invalid inputs return null', () => {
+  test('reps 1 returns null', () => { expect(compareFormulas(100, 1)).toBeNull() })
+  test('reps 13 returns null', () => { expect(compareFormulas(100, 13)).toBeNull() })
+  test('zero weight', () => { expect(compareFormulas(0, 5)).toBeNull() })
+  test('negative weight', () => { expect(compareFormulas(-50, 5)).toBeNull() })
+  test('Infinity weight', () => { expect(compareFormulas(Infinity, 5)).toBeNull() })
+  test('NaN weight', () => { expect(compareFormulas(NaN, 5)).toBeNull() })
+  test('non-integer reps', () => { expect(compareFormulas(100, 5.5)).toBeNull() })
+  test('Number.MAX_VALUE weight', () => { expect(compareFormulas(Number.MAX_VALUE, 5)).toBeNull() })
+  test('Number.MIN_VALUE weight', () => { expect(compareFormulas(Number.MIN_VALUE, 5)).toBeNull() })
 })

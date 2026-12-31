@@ -9,6 +9,7 @@ import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
 import {
   calcPace,
   calcFinishTime,
+  calcEvenSplits,
   projectRaceTimes,
   formatPace,
   formatTime,
@@ -57,17 +58,20 @@ function TimeColon() {
   return <span className="text-xl font-bold text-zinc-400 self-end pb-3">:</span>
 }
 
-// Parse a string to a non-negative integer, or null
+// Parse a string to a non-negative integer, or null.
+// Uses Number() (not parseInt) so "3.5" or "3abc" are rejected, not truncated.
 function parseIntOrNull(s: string): number | null {
   if (!s.trim()) return null
-  const n = parseInt(s, 10)
-  return Number.isInteger(n) && n >= 0 ? n : null
+  const n = Number(s.trim())
+  return Number.isFinite(n) && Number.isInteger(n) && n >= 0 ? n : null
 }
 
 export default function PacePage() {
   const { unit: distUnit } = useDistanceUnit()
 
   const [mode, setMode] = useState<CalcMode>('pace')
+  const [splitUnit, setSplitUnit] = useState<'km' | 'mi' | null>(null)
+  const effectiveSplitUnit = splitUnit ?? distUnit
 
   // Shared: distance selection
   const [distKey, setDistKey] = useState('5k')
@@ -114,9 +118,11 @@ export default function PacePage() {
   const paceResult = useMemo(() => {
     if (mode !== 'pace') return null
     if (selectedDistM == null) return null
-    const h = parseIntOrNull(ph) ?? 0
-    const m = parseIntOrNull(pm) ?? 0
-    const s = parseIntOrNull(ps) ?? 0
+    // Reject nonblank fields that are not valid integers (no parseInt truncation)
+    const hVal = parseIntOrNull(ph);  if (ph.trim()  && hVal === null) return { ok: false as const, reason: 'invalid_time' as const, message: 'Hours must be a whole number.' }
+    const mVal = parseIntOrNull(pm);  if (pm.trim()  && mVal === null) return { ok: false as const, reason: 'invalid_time' as const, message: 'Minutes must be a whole number.' }
+    const sVal = parseIntOrNull(ps);  if (ps.trim()  && sVal === null) return { ok: false as const, reason: 'invalid_time' as const, message: 'Seconds must be a whole number.' }
+    const h = hVal ?? 0, m = mVal ?? 0, s = sVal ?? 0
     if (h + m + s === 0) return null
     return calcPace(selectedDistM, h, m, s)
   }, [mode, selectedDistM, ph, pm, ps])
@@ -124,8 +130,10 @@ export default function PacePage() {
   const finishResult = useMemo(() => {
     if (mode !== 'finish_time') return null
     if (selectedDistM == null) return null
-    const min = parseIntOrNull(paceMin)
-    const sec = parseIntOrNull(paceSec) ?? 0
+    const minVal = parseIntOrNull(paceMin); if (paceMin.trim() && minVal === null) return { ok: false as const, reason: 'invalid_pace' as const, message: 'Pace minutes must be a whole number.' }
+    const secVal = parseIntOrNull(paceSec); if (paceSec.trim() && secVal === null) return { ok: false as const, reason: 'invalid_pace' as const, message: 'Pace seconds must be a whole number.' }
+    const min = minVal ?? null
+    const sec = secVal ?? 0
     if (min == null || (min === 0 && sec === 0)) return null
     return calcFinishTime(selectedDistM, min, sec, distUnit)
   }, [mode, selectedDistM, paceMin, paceSec, distUnit])
@@ -133,13 +141,23 @@ export default function PacePage() {
   const projResult = useMemo(() => {
     if (mode !== 'race_projection') return null
     if (selectedDistM == null) return null
-    const h = parseIntOrNull(rph) ?? 0
-    const m = parseIntOrNull(rpm) ?? 0
-    const s = parseIntOrNull(rps) ?? 0
+    const hVal = parseIntOrNull(rph); if (rph.trim() && hVal === null) return { ok: false as const, reason: 'invalid_time' as const, message: 'Hours must be a whole number.' }
+    const mVal = parseIntOrNull(rpm); if (rpm.trim() && mVal === null) return { ok: false as const, reason: 'invalid_time' as const, message: 'Minutes must be a whole number.' }
+    const sVal = parseIntOrNull(rps); if (rps.trim() && sVal === null) return { ok: false as const, reason: 'invalid_time' as const, message: 'Seconds must be a whole number.' }
+    const h = hVal ?? 0, m = mVal ?? 0, s = sVal ?? 0
     if (h + m + s === 0) return null
-    const totalSec = h * 3600 + m * 60 + s
-    return projectRaceTimes(selectedDistM, totalSec)
+    // Validate time components (including m<60, s<60) via calcPace before projecting
+    const validation = calcPace(selectedDistM, h, m, s)
+    if (!validation.ok) return { ok: false as const, reason: validation.reason, message: validation.message }
+    return projectRaceTimes(selectedDistM, validation.totalSeconds)
   }, [mode, selectedDistM, rph, rpm, rps])
+
+  const splitsResult = useMemo(() => {
+    if (mode !== 'pace') return null
+    if (!paceResult?.ok) return null
+    const splitDistM = effectiveSplitUnit === 'mi' ? 1609.344 : 1000
+    return calcEvenSplits(paceResult.totalSeconds, paceResult.distanceM, splitDistM)
+  }, [mode, paceResult, effectiveSplitUnit])
 
   const activeResult = mode === 'pace' ? paceResult : mode === 'finish_time' ? finishResult : null
   const hasError = activeResult != null && !activeResult.ok
@@ -315,6 +333,87 @@ export default function PacePage() {
                 </p>
                 <p className="text-xs text-zinc-400">{distUnit === 'mi' ? 'km/h' : 'mph'}</p>
               </div>
+            </div>
+          </div>
+        )}
+
+        {/* Even-pace splits */}
+        {mode === 'pace' && splitsResult?.ok && (
+          <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+                Even-pace splits
+              </p>
+              <div
+                className="flex rounded-lg border border-zinc-200 dark:border-zinc-700 overflow-hidden text-[11px]"
+                role="group"
+                aria-label="Split unit"
+              >
+                {(['km', 'mi'] as const).map(u => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => setSplitUnit(u)}
+                    aria-pressed={effectiveSplitUnit === u}
+                    className={cn(
+                      'px-2.5 py-1 transition-colors',
+                      effectiveSplitUnit === u
+                        ? 'bg-zinc-900 dark:bg-white text-white dark:text-zinc-900 font-semibold'
+                        : 'text-zinc-500 hover:bg-zinc-50 dark:hover:bg-zinc-800'
+                    )}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {splitsResult.truncated && (
+              <p className="text-xs text-zinc-400">
+                Showing first {splitsResult.rows.length} of {splitsResult.totalRows} splits.
+              </p>
+            )}
+
+            <div className="overflow-x-auto -mx-1">
+              <table className="w-full text-sm min-w-0">
+                <thead>
+                  <tr className="text-left border-b border-zinc-100 dark:border-zinc-800">
+                    <th scope="col" className="pb-2 text-xs font-semibold text-zinc-400 w-6">#</th>
+                    <th scope="col" className="pb-2 text-xs font-semibold text-zinc-400 text-right">Segment</th>
+                    <th scope="col" className="pb-2 text-xs font-semibold text-zinc-400 pl-3 text-right">Split</th>
+                    <th scope="col" className="pb-2 text-xs font-semibold text-zinc-400 pl-3 text-right">Elapsed</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-50 dark:divide-zinc-800/50">
+                  {splitsResult.rows.map(row => {
+                    const unitM = effectiveSplitUnit === 'mi' ? 1609.344 : 1000
+                    const startLabel = effectiveSplitUnit === 'mi'
+                      ? (row.startM / unitM).toFixed(2)
+                      : (row.startM / unitM).toFixed(2)
+                    const endLabel = effectiveSplitUnit === 'mi'
+                      ? (row.endM / unitM).toFixed(2)
+                      : (row.endM / unitM).toFixed(2)
+                    return (
+                      <tr key={row.segment} className={cn(
+                        'text-zinc-700 dark:text-zinc-300',
+                        row.isPartial && 'text-zinc-500 dark:text-zinc-400'
+                      )}>
+                        <td className="py-2 text-xs tabular-nums text-zinc-400">{row.segment}</td>
+                        <td className="py-2 text-right text-xs tabular-nums">
+                          {startLabel}–{endLabel} {effectiveSplitUnit}
+                          {row.isPartial && <span className="text-zinc-400 ml-1">(partial)</span>}
+                        </td>
+                        <td className="py-2 pl-3 text-right tabular-nums font-semibold">
+                          {formatTime(row.segmentSec)}
+                        </td>
+                        <td className="py-2 pl-3 text-right tabular-nums text-zinc-500 dark:text-zinc-400">
+                          {formatTime(row.cumulativeSec)}
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
             </div>
           </div>
         )}

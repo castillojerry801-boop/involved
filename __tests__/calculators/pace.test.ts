@@ -7,6 +7,7 @@ import {
   calcPace,
   calcFinishTime,
   projectRaceTimes,
+  calcEvenSplits,
   STANDARD_DISTANCES,
   MI_PER_KM,
 } from '@/lib/calculators/pace'
@@ -373,5 +374,171 @@ describe('pace unit consistency — MI_PER_KM matches', () => {
     if (r.ok) {
       expect(r.speedMph).toBeCloseTo(r.speedKmh * MI_PER_KM, 5)
     }
+  })
+})
+
+// ─── calcEvenSplits ───────────────────────────────────────────────────────────
+
+describe('calcEvenSplits — 5K in 25:00 at 1km splits', () => {
+  const r = calcEvenSplits(1500, 5000, 1000)
+
+  test('ok is true', () => expect(r.ok).toBe(true))
+  test('exactly 5 rows', () => { if (r.ok) expect(r.rows).toHaveLength(5) })
+  test('totalSec = 1500', () => { if (r.ok) expect(r.totalSec).toBe(1500) })
+  test('not truncated', () => { if (r.ok) expect(r.truncated).toBe(false) })
+  test('all segments have equal time (300s each)', () => {
+    if (r.ok) r.rows.forEach(row => expect(row.segmentSec).toBe(300))
+  })
+  test('cumulative times sum correctly', () => {
+    if (r.ok) r.rows.forEach((row, i) => expect(row.cumulativeSec).toBe((i + 1) * 300))
+  })
+  test('last row endM = 5000', () => { if (r.ok) expect(r.rows.at(-1)?.endM).toBe(5000) })
+  test('no partial rows (exact multiple)', () => {
+    if (r.ok) expect(r.rows.some(row => row.isPartial)).toBe(false)
+  })
+  test('split durations sum to totalSec', () => {
+    if (r.ok) {
+      const sum = r.rows.reduce((acc, row) => acc + row.segmentSec, 0)
+      expect(sum).toBe(r.totalSec)
+    }
+  })
+})
+
+describe('calcEvenSplits — 5K at 1mi splits (partial last segment)', () => {
+  // 5000m / 1609.344m ≈ 3.107 miles → 3 full + 1 partial
+  const r = calcEvenSplits(1500, 5000, 1609.344)
+
+  test('ok is true', () => expect(r.ok).toBe(true))
+  test('4 rows (3 full + 1 partial)', () => { if (r.ok) expect(r.rows).toHaveLength(4) })
+  test('last row is partial', () => { if (r.ok) expect(r.rows.at(-1)?.isPartial).toBe(true) })
+  test('last row endM = 5000', () => { if (r.ok) expect(r.rows.at(-1)?.endM).toBe(5000) })
+  test('splits sum to totalSec', () => {
+    if (r.ok) expect(r.rows.reduce((s, row) => s + row.segmentSec, 0)).toBe(r.totalSec)
+  })
+})
+
+// Regression: exact integer mile multiples 1–100 must produce exactly n rows
+// (floating-point arithmetic could make n×1609.344 / 1609.344 resolve to n+ε).
+describe('calcEvenSplits — exact mile multiples 1–100 (regression)', () => {
+  for (let miles = 1; miles <= 100; miles++) {
+    const distance = miles * 1609.344
+    test(`${miles} mile(s): exactly ${miles} row(s), no partial, sum correct`, () => {
+      const result = calcEvenSplits(1200 + miles, distance, 1609.344)
+      expect(result.ok).toBe(true)
+      if (!result.ok) return
+      expect(result.rows).toHaveLength(miles)
+      expect(result.rows.at(-1)?.endM).toBe(distance)
+      expect(result.rows.some(row => row.isPartial)).toBe(false)
+      expect(result.rows.reduce((s, r) => s + r.segmentSec, 0)).toBe(result.totalSec)
+    })
+  }
+})
+
+describe('calcEvenSplits — partial segment and rounding', () => {
+  test('5201m in 1234.4s at 1km: 6 rows, last partial, sum = 1234', () => {
+    const r = calcEvenSplits(1234.4, 5201, 1000)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.rows).toHaveLength(6)
+    expect(r.rows.at(-1)?.endM).toBe(5201)
+    expect(r.rows.at(-1)?.isPartial).toBe(true)
+    expect(r.rows.reduce((s, row) => s + row.segmentSec, 0)).toBe(1234)
+  })
+
+  test('split > distance: single row covering whole distance', () => {
+    const r = calcEvenSplits(300, 1000, 2000)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.rows).toHaveLength(1)
+    expect(r.rows[0].endM).toBe(1000)
+    expect(r.rows[0].isPartial).toBe(true)
+    expect(r.rows[0].cumulativeSec).toBe(300)
+  })
+
+  test('exact boundary: 10000m at 1000m splits has 10 rows no partial', () => {
+    const r = calcEvenSplits(2500, 10000, 1000)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.rows).toHaveLength(10)
+    expect(r.rows.some(row => row.isPartial)).toBe(false)
+    expect(r.rows.reduce((s, row) => s + row.segmentSec, 0)).toBe(2500)
+  })
+})
+
+describe('calcEvenSplits — 100-row cap', () => {
+  test('101 km splits on 101km: truncated, 100 rows, totalRows=101', () => {
+    const r = calcEvenSplits(50000, 101000, 1000)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.truncated).toBe(true)
+    expect(r.rows).toHaveLength(100)
+    expect(r.totalRows).toBe(101)
+  })
+})
+
+describe('calcEvenSplits — invalid inputs', () => {
+  test('zero time → error', () => {
+    expect(calcEvenSplits(0, 5000, 1000).ok).toBe(false)
+  })
+  test('negative time → error', () => {
+    expect(calcEvenSplits(-100, 5000, 1000).ok).toBe(false)
+  })
+  test('time rounds to 0 (0.01s) → error', () => {
+    expect(calcEvenSplits(0.01, 1000, 1000).ok).toBe(false)
+  })
+  test('zero distance → error', () => {
+    expect(calcEvenSplits(300, 0, 1000).ok).toBe(false)
+  })
+  test('negative distance → error', () => {
+    expect(calcEvenSplits(300, -100, 1000).ok).toBe(false)
+  })
+  test('zero split distance → error', () => {
+    expect(calcEvenSplits(300, 5000, 0).ok).toBe(false)
+  })
+  test('Infinity time → error', () => {
+    expect(calcEvenSplits(Infinity, 5000, 1000).ok).toBe(false)
+  })
+  test('Number.MAX_VALUE time → error (not safe integer when rounded)', () => {
+    expect(calcEvenSplits(Number.MAX_VALUE, 1000, 1000).ok).toBe(false)
+  })
+})
+
+describe('calcEvenSplits — extreme valid inputs', () => {
+  test('very small distance (1m) succeeds', () => {
+    const r = calcEvenSplits(60, 1, 1)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.rows).toHaveLength(1)
+  })
+
+  test('1mi race with 1mi split: 1 row, not partial, sum correct', () => {
+    const r = calcEvenSplits(480, 1609.344, 1609.344)
+    expect(r.ok).toBe(true)
+    if (!r.ok) return
+    expect(r.rows).toHaveLength(1)
+    expect(r.rows[0].isPartial).toBe(false)
+    expect(r.rows[0].endM).toBe(1609.344)
+    expect(r.rows[0].cumulativeSec).toBe(480)
+  })
+})
+
+describe('calcPace — guards on extreme values', () => {
+  test('Number.MAX_VALUE hours → error', () => {
+    expect(calcPace(1000, Number.MAX_VALUE, 0, 0).ok).toBe(false)
+  })
+  test('Number.MIN_VALUE distance → error (pace sec would overflow)', () => {
+    expect(calcPace(Number.MIN_VALUE, 0, 1, 0).ok).toBe(false)
+  })
+})
+
+describe('calcFinishTime — zero-rounded result', () => {
+  test('1m at 0:01/km: total rounds to 0 → error', () => {
+    expect(calcFinishTime(1, 0, 1, 'km').ok).toBe(false)
+  })
+})
+
+describe('projectRaceTimes — guards', () => {
+  test('Number.MIN_VALUE reference distance → error', () => {
+    expect(projectRaceTimes(Number.MIN_VALUE, 1200).ok).toBe(false)
   })
 })

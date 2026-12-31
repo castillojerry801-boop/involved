@@ -50,6 +50,26 @@ export type RaceProjectionOutcome =
   | { ok: true;  projections: RaceProjection[] }
   | ({ ok: false } & { reason: PaceErrorReason; message: string })
 
+export interface SplitRow {
+  segment:       number  // 1-indexed
+  startM:        number
+  endM:          number
+  cumulativeSec: number  // rounded once at this boundary
+  segmentSec:    number  // derived: cumulativeSec[i] − cumulativeSec[i−1]
+  isPartial:     boolean // true when shorter than the requested split distance
+}
+
+export interface SplitResult {
+  rows:      SplitRow[]
+  truncated: boolean     // true when more than MAX_SPLIT_ROWS segments exist
+  totalRows: number      // total segment count (including beyond the cap)
+  totalSec:  number      // round(totalSeconds) — sum of all segmentSec if not truncated
+}
+
+export type SplitOutcome =
+  | ({ ok: true  } & SplitResult)
+  | ({ ok: false } & { reason: PaceErrorReason; message: string })
+
 // ─── Validation helpers ──────────────────────────────────────────────────────
 
 function isValidDistanceM(m: number): boolean {
@@ -103,6 +123,12 @@ export function formatTime(totalSec: number): string {
   return h > 0 ? `${h}:${mm}:${ss}` : `${m}:${ss}`
 }
 
+function validPaceResult(result: PaceResult): boolean {
+  return Number.isSafeInteger(result.totalSeconds) && result.totalSeconds > 0 &&
+    [result.paceSecPerKm, result.paceSecPerMi].every(v => Number.isSafeInteger(Math.round(v)) && Math.round(v) > 0) &&
+    [result.speedKmh, result.speedMph].every(v => Number.isFinite(v) && v > 0)
+}
+
 // ─── Core calculations ────────────────────────────────────────────────────────
 
 /**
@@ -130,11 +156,12 @@ export function calcPace(
   }
 
   const totalSeconds = hmsToSeconds(hours, minutes, seconds)
+  if (!Number.isSafeInteger(totalSeconds) || totalSeconds <= 0) return { ok: false, reason: 'invalid_time', message: 'Time is outside the supported range.' }
   const distanceKm   = distanceM / 1000
   const distanceMi   = distanceKm * MI_PER_KM
 
-  return {
-    ok:           true,
+  const result = {
+    ok:           true as const,
     totalSeconds,
     distanceM,
     paceSecPerKm: totalSeconds / distanceKm,
@@ -142,6 +169,8 @@ export function calcPace(
     speedKmh:     (distanceKm / totalSeconds) * 3600,
     speedMph:     (distanceMi / totalSeconds) * 3600,
   }
+  if (!validPaceResult(result)) return { ok: false, reason: 'invalid_time', message: 'Distance or time is outside the supported calculation range.' }
+  return result
 }
 
 /**
@@ -188,7 +217,9 @@ export function calcFinishTime(
   const speedKmh = (distanceKm / totalSeconds) * 3600
   const speedMph = (distanceMi / totalSeconds) * 3600
 
-  return { ok: true, totalSeconds, distanceM, paceSecPerKm, paceSecPerMi, speedKmh, speedMph }
+  const result = { ok: true as const, totalSeconds, distanceM, paceSecPerKm, paceSecPerMi, speedKmh, speedMph }
+  if (!validPaceResult(result)) return { ok: false, reason: 'invalid_pace', message: 'Distance or pace is outside the supported calculation range.' }
+  return result
 }
 
 /**
@@ -229,5 +260,84 @@ export function projectRaceTimes(
       predictedSeconds: Math.round(knownSeconds * Math.pow(meters / knownDistanceM, 1.06)),
     }))
 
+  if (!projections.every(p => Number.isSafeInteger(p.predictedSeconds) && p.predictedSeconds > 0)) {
+    return { ok: false, reason: 'invalid_time', message: 'Reference performance is outside the supported projection range.' }
+  }
   return { ok: true, projections }
+}
+
+// ─── Even-pace split helper ───────────────────────────────────────────────────
+
+const MAX_SPLIT_ROWS = 100
+
+/**
+ * Compute even-pace splits for a completed run.
+ *
+ * Rounding: each cumulative time boundary is rounded once via
+ * totalSeconds × (endM / distanceM). Segment durations are derived as the
+ * difference of successive rounded cumulatives, so displayed splits always sum
+ * to the displayed total (round(totalSeconds)).
+ *
+ * The final partial segment (when distance is not evenly divisible by
+ * splitDistanceM) is included. No duplicate row is emitted for an exact finish.
+ * Returns at most MAX_SPLIT_ROWS rows; sets truncated=true with totalRows when more exist.
+ */
+export function calcEvenSplits(
+  totalSeconds:   number,
+  distanceM:      number,
+  splitDistanceM: number,
+): SplitOutcome {
+  if (!isFinite(totalSeconds) || totalSeconds <= 0) {
+    return { ok: false, reason: 'zero_time', message: 'Total time must be positive.' }
+  }
+  if (!isValidDistanceM(distanceM)) {
+    return {
+      ok: false,
+      reason: distanceM <= 0 ? 'zero_distance' : 'invalid_distance',
+      message: 'Distance must be a positive number.',
+    }
+  }
+  if (!isFinite(splitDistanceM) || splitDistanceM <= 0) {
+    return { ok: false, reason: 'invalid_distance', message: 'Split distance must be positive.' }
+  }
+
+  const totalRounded = Math.round(totalSeconds)
+  if (!Number.isSafeInteger(totalRounded) || totalRounded <= 0) {
+    return { ok: false, reason: 'invalid_time', message: 'Total time must round to a positive supported number of seconds.' }
+  }
+
+  // Detect exact multiples robustly — floating-point arithmetic can make
+  // n × 1609.344 / 1609.344 resolve to n ± ε, so snap to the nearest integer
+  // when within a machine-epsilon tolerance of it.
+  const rawCount = distanceM / splitDistanceM
+  const nearest  = Math.round(rawCount)
+  const isExact  = nearest >= 1 && Math.abs(rawCount - nearest) <= Number.EPSILON * Math.max(1, rawCount) * 4
+  const totalSegs = Math.max(1, isExact ? nearest : Math.ceil(rawCount))
+  if (!Number.isSafeInteger(totalSegs)) return { ok: false, reason: 'invalid_distance', message: 'Split count is outside the supported range.' }
+  const truncated = totalSegs > MAX_SPLIT_ROWS
+  const rowsToGenerate = Math.min(totalSegs, MAX_SPLIT_ROWS)
+
+  const rows: SplitRow[] = []
+  let prevCumSec = 0
+
+  for (let i = 0; i < rowsToGenerate; i++) {
+    const segment = i + 1
+    const startM  = i * splitDistanceM
+    const isFinal = segment === totalSegs
+    const isPartial = isFinal && !isExact
+    const endM = isFinal ? distanceM : segment * splitDistanceM
+    const cumulativeSec = isFinal ? totalRounded : Math.round(totalSeconds * (endM / distanceM))
+
+    const segmentSec = cumulativeSec - prevCumSec
+    rows.push({ segment, startM, endM, cumulativeSec, segmentSec, isPartial })
+    prevCumSec = cumulativeSec
+  }
+
+  return {
+    ok: true,
+    rows,
+    truncated,
+    totalRows: totalSegs,
+    totalSec:  totalRounded,
+  }
 }

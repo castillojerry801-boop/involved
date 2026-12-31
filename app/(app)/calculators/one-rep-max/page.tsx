@@ -8,6 +8,7 @@ import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import {
   calcOneRM,
   trainingPercentages,
+  compareFormulas,
   kgToLbs,
 } from '@/lib/calculators/one-rm'
 import { CalculatorSources } from '@/components/calculators/calculator-sources'
@@ -32,8 +33,9 @@ export default function OneRepMaxPage() {
 
   const rows = useMemo(() => {
     if (!oneRMResult?.ok) return []
+    if (reps === 1) return []  // 1 rep: the lifted weight is the observed value; percentage table not meaningful
     return trainingPercentages(oneRMResult.oneRMKg)
-  }, [oneRMResult])
+  }, [oneRMResult, reps])
 
   const displayOneRM = useMemo(() => {
     if (!oneRMResult?.ok) return null
@@ -41,6 +43,11 @@ export default function OneRepMaxPage() {
       ? { primary: oneRMResult.oneRMLbs, secondary: oneRMResult.oneRMKg, primaryUnit: 'lbs', secondaryUnit: 'kg' }
       : { primary: oneRMResult.oneRMKg, secondary: oneRMResult.oneRMLbs, primaryUnit: 'kg', secondaryUnit: 'lbs' }
   }, [oneRMResult, unit])
+
+  const formulaComp = useMemo(() => {
+    if (weightKg == null) return null
+    return compareFormulas(weightKg, reps)
+  }, [weightKg, reps])
 
   return (
     <div className="mx-auto max-w-lg px-4 py-8 md:px-8">
@@ -136,7 +143,7 @@ export default function OneRepMaxPage() {
           {/* 1RM summary */}
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
             <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-3">
-              Estimated 1-rep max
+              {reps === 1 ? 'Observed single-rep weight' : 'Estimated 1-rep max (Epley)'}
             </p>
             <div className="flex items-end gap-3">
               <div>
@@ -153,11 +160,62 @@ export default function OneRepMaxPage() {
             </div>
           </div>
 
+          {/* Formula comparison — reps 2–12 only */}
+          {formulaComp && (
+            <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+              <div>
+                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+                  Formula comparison
+                </p>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {formulaComp.uncertainty
+                    ? 'At 11–12 reps, only the Epley formula is shown — estimation uncertainty is higher at this rep range.'
+                    : 'Different formulas yield slightly different estimates. The range below shows the spread across three published models.'}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                {formulaComp.estimates.map(e => (
+                  <div key={e.formula} className="flex items-center justify-between px-3 py-2 rounded-xl bg-zinc-50 dark:bg-zinc-800">
+                    <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 w-16">{e.label}</span>
+                    <span className="text-sm font-bold tabular-nums text-zinc-900 dark:text-white">
+                      {unit === 'lbs' ? e.valueLbs : e.valueKg}
+                      <span className="text-xs font-normal text-zinc-400 ml-1">{unit}</span>
+                    </span>
+                    <span className="text-xs tabular-nums text-zinc-400">
+                      {unit === 'lbs' ? e.valueKg : e.valueLbs} {unit === 'lbs' ? 'kg' : 'lbs'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              {!formulaComp.uncertainty && formulaComp.rangeMinKg !== formulaComp.rangeMaxKg && (
+                <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-zinc-200 dark:border-zinc-700">
+                  <span className="text-xs font-semibold text-zinc-500 dark:text-zinc-400">Formula disagreement</span>
+                  <span className="text-xs tabular-nums font-semibold text-zinc-700 dark:text-zinc-300">
+                    {unit === 'lbs'
+                      ? `${formulaComp.rangeMinLbs}–${formulaComp.rangeMaxLbs} lbs`
+                      : `${formulaComp.rangeMinKg}–${formulaComp.rangeMaxKg} kg`}
+                  </span>
+                </div>
+              )}
+
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                Informational only — not a safe lifting target or confidence interval.
+                {formulaComp.uncertainty ? '' : ' Disagreement reflects formula differences, not measurement precision.'}
+                {' '}Individual response to training varies.
+              </p>
+            </div>
+          )}
+
           {/* Training percentage table */}
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
-            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-3">
-              Training loads
-            </p>
+            <div className="mb-3">
+              <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+                Training loads
+              </p>
+              <p className="text-xs text-zinc-400 mt-0.5">Math reference only — not a training prescription.</p>
+            </div>
             <div className="overflow-x-auto -mx-1">
               <table className="w-full text-sm min-w-0">
                 <thead>
@@ -214,13 +272,16 @@ export default function OneRepMaxPage() {
           <div className="flex items-start gap-2.5 rounded-2xl border border-amber-100 dark:border-amber-900/30 bg-amber-50 dark:bg-amber-900/10 px-4 py-3">
             <AlertTriangle className="size-4 text-amber-500 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
-              These are statistical estimates using the Epley formula. They do not represent a safe lifting
-              target. Always use a spotter or safety equipment when training near your maximum capacity.
+              These are statistical estimates — not safe lifting targets. Always use a spotter or safety
+              equipment when training near your maximum capacity. Formula outputs vary; treat all values as
+              informational only.
             </p>
           </div>
 
           <CalculatorSources sources={[
             { label: 'Epley B (1985) — 1RM estimation from submaximal reps (Predicting Barbell Velocity)', href: 'https://www.sciencedirect.com/science/article/abs/pii/0360310985900282' },
+            { label: 'Mayhew et al. (2008) — Accuracy of 1RM prediction equations in women (J Strength Cond Res, PMID 18714230)', href: 'https://pubmed.ncbi.nlm.nih.gov/18714230/' },
+            { label: 'Reynolds, Gordon & Robergs (2006) — Prediction of 1RM from multiple-RM testing (J Strength Cond Res, PMID 16937972)', href: 'https://pubmed.ncbi.nlm.nih.gov/16937972/' },
             { label: 'ACSM/NSCA roundtable on resistance exercise testing (J Strength Cond Res, 2009)', href: 'https://journals.lww.com/nsca-jscr/fulltext/2009/08000/american_college_of_sports_medicine_roundtable.aspx' },
           ]} />
         </div>
