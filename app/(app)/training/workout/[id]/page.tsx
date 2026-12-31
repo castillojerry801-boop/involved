@@ -36,6 +36,7 @@ import {
 } from '@/lib/native/workout-live-activity'
 import { buildActiveSetState, buildRestingState, type LAExercise } from '@/lib/training/live-activity-state'
 import { createClient as createSupabaseBrowserClient } from '@/lib/supabase/client'
+import { ProgressionRecommendation } from '@/components/training/ProgressionRecommendation'
 
 // Fire-and-forget behavioral signal — never blocks the workout UI
 function recordBehaviorEvent(
@@ -791,6 +792,19 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
             </div>
           )}
 
+          {workoutEditable && (
+            <ProgressionRecommendation
+              exerciseId={ex.exerciseId}
+              trackingType={trackingType}
+              equipment={ex.exercise?.equipment ?? ''}
+              targetRepsMin={sets.find(s => s.setType === 'working')?.targetRepsMin ?? null}
+              targetRepsMax={sets.find(s => s.setType === 'working')?.targetRepsMax ?? null}
+              targetReps={sets.find(s => s.setType === 'working')?.targetReps ?? null}
+              displayWeight={toDisplay}
+              weightUnit={unit}
+              active={workoutEditable}
+            />
+          )}
           {showWeight && showReps && sets.every(s => s.targetWeightKg == null) && (
             <div className="flex items-center gap-2 text-xs py-1">
               <label><input type="checkbox" checked={progressive} onChange={e => changeProgression(e.target.checked, step)} /> Progressive</label>
