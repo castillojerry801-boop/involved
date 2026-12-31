@@ -6,17 +6,27 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { cn } from '@/lib/utils'
 import {
   calcHRZonesFromAge,
+  calcHRZonesFromAgeTraditional,
   calcHRZonesAdvanced,
   estimateMaxHR,
+  estimateMaxHRTraditional,
 } from '@/lib/calculators/heart-rate-zones'
 import { CalculatorSources } from '@/components/calculators/calculator-sources'
 
-type Mode = 'basic' | 'advanced'
+type Mode = 'tanaka' | 'traditional' | 'measured_max' | 'karvonen'
+
+const MODE_OPTIONS: Array<{ mode: Mode; label: string; description: string }> = [
+  { mode: 'tanaka',       label: 'Tanaka (age)',      description: 'Modern: 208 − 0.7 × age' },
+  { mode: 'traditional',  label: 'Traditional (age)', description: 'Classic: 220 − age' },
+  { mode: 'measured_max', label: 'Measured max',      description: '% of measured max HR' },
+  { mode: 'karvonen',     label: 'Karvonen',          description: 'Max + resting HR reserve' },
+]
 
 const METHOD_LABELS: Record<string, string> = {
-  age_estimated: 'Tanaka formula (estimated)',
-  measured_max:  '% of measured max HR',
-  karvonen:      'Karvonen heart-rate-reserve',
+  age_estimated:             'Tanaka formula (estimated)',
+  age_estimated_traditional: 'Traditional formula (estimated)',
+  measured_max:              '% of measured max HR',
+  karvonen:                  'Karvonen heart-rate-reserve',
 }
 
 const ZONE_TEXT_COLORS = [
@@ -28,48 +38,60 @@ const ZONE_TEXT_COLORS = [
 ]
 
 export default function HeartRateZonesPage() {
-  const [mode, setMode] = useState<Mode>('basic')
+  const [mode, setMode] = useState<Mode>('tanaka')
 
-  // Basic mode
-  const [ageStr, setAgeStr] = useState('')
-
-  // Advanced mode
+  const [ageStr, setAgeStr]           = useState('')
   const [maxHRStr, setMaxHRStr]       = useState('')
   const [restingHRStr, setRestingHRStr] = useState('')
 
   const ageNum = useMemo(() => {
-    const n = parseInt(ageStr, 10)
-    return Number.isInteger(n) && n >= 0 ? n : null
+    if (!ageStr.trim()) return null
+    const n = Number(ageStr)
+    return Number.isFinite(n) && Number.isInteger(n) && n >= 0 ? n : null
   }, [ageStr])
 
   const maxHRNum = useMemo(() => {
-    const n = parseInt(maxHRStr, 10)
-    return Number.isInteger(n) && n > 0 ? n : null
+    if (!maxHRStr.trim()) return null
+    const n = Number(maxHRStr)
+    return Number.isFinite(n) && Number.isInteger(n) && n > 0 ? n : null
   }, [maxHRStr])
 
   const restingHRNum = useMemo(() => {
     if (!restingHRStr.trim()) return null
-    const n = parseInt(restingHRStr, 10)
-    return Number.isInteger(n) && n > 0 ? n : null
+    const n = Number(restingHRStr)
+    return Number.isFinite(n) && Number.isInteger(n) && n > 0 ? n : null
   }, [restingHRStr])
 
+  const isAgeBased = mode === 'tanaka' || mode === 'traditional'
+
   const result = useMemo(() => {
-    if (mode === 'basic') {
+    if (mode === 'tanaka') {
       if (ageNum == null) return null
       return calcHRZonesFromAge(ageNum)
-    } else {
-      if (maxHRNum == null) return null
-      return calcHRZonesAdvanced(maxHRNum, restingHRNum)
     }
-  }, [mode, ageNum, maxHRNum, restingHRNum])
+    if (mode === 'traditional') {
+      if (ageNum == null) return null
+      return calcHRZonesFromAgeTraditional(ageNum)
+    }
+    if (mode === 'karvonen') {
+      if (maxHRNum == null) return null
+      if (!restingHRStr.trim()) return null
+      return calcHRZonesAdvanced(maxHRNum, restingHRNum ?? -1)
+    }
+    if (maxHRNum == null) return null
+    return calcHRZonesAdvanced(maxHRNum)
+  }, [mode, ageNum, maxHRNum, restingHRNum, restingHRStr])
 
   const estimatedPreview = useMemo(() => {
-    if (mode !== 'basic' || ageNum == null) return null
-    if (ageNum < 10 || ageNum > 100) return null
-    return estimateMaxHR(ageNum)
-  }, [mode, ageNum])
+    if (!isAgeBased || ageNum == null || ageNum < 10 || ageNum > 100) return null
+    return mode === 'tanaka' ? estimateMaxHR(ageNum) : estimateMaxHRTraditional(ageNum)
+  }, [mode, isAgeBased, ageNum])
 
-  const missingInput = mode === 'basic' ? ageStr.trim() === '' : maxHRStr.trim() === ''
+  const missingInput = isAgeBased
+    ? ageStr.trim() === ''
+    : mode === 'karvonen'
+      ? maxHRStr.trim() === '' || restingHRStr.trim() === ''
+      : maxHRStr.trim() === ''
 
   return (
     <div className="mx-auto max-w-lg px-4 py-8 md:px-8">
@@ -81,36 +103,37 @@ export default function HeartRateZonesPage() {
 
       <div className="mt-6 space-y-4">
 
-        {/* Mode toggle */}
+        {/* Method selector */}
         <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
           <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
             Calculation method
           </p>
           <div className="grid grid-cols-2 gap-2">
-            {(['basic', 'advanced'] as const).map(m => (
+            {MODE_OPTIONS.map(({ mode: m, label, description }) => (
               <button
                 key={m}
                 onClick={() => setMode(m)}
                 className={cn(
-                  'rounded-xl border py-2.5 text-sm font-medium transition-all',
+                  'rounded-xl border px-3 py-2.5 text-left transition-all',
                   mode === m
-                    ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/10 text-emerald-700 dark:text-emerald-400'
-                    : 'border-zinc-200 dark:border-zinc-700 text-zinc-600 dark:text-zinc-400 hover:border-zinc-300'
+                    ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-900/10'
+                    : 'border-zinc-200 dark:border-zinc-700 hover:border-zinc-300'
                 )}
               >
-                {m === 'basic' ? 'Basic (age)' : 'Advanced'}
+                <p className={cn(
+                  'text-xs font-semibold leading-tight',
+                  mode === m ? 'text-emerald-700 dark:text-emerald-400' : 'text-zinc-700 dark:text-zinc-300'
+                )}>
+                  {label}
+                </p>
+                <p className="text-[10px] text-zinc-400 mt-0.5 leading-tight">{description}</p>
               </button>
             ))}
           </div>
-          <p className="text-xs text-zinc-400 leading-relaxed">
-            {mode === 'basic'
-              ? 'Estimates max HR from age using the Tanaka (2001) formula: 208 − 0.7 × age.'
-              : 'Uses a heart-rate you\'ve measured. Optionally provide resting HR for the Karvonen method.'}
-          </p>
         </div>
 
-        {/* Basic inputs */}
-        {mode === 'basic' && (
+        {/* Age input (Tanaka / Traditional) */}
+        {isAgeBased && (
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
             <label className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide block">
               Age (years)
@@ -128,14 +151,14 @@ export default function HeartRateZonesPage() {
             {estimatedPreview != null && (
               <p className="text-xs text-zinc-400">
                 Estimated max HR: <strong className="text-zinc-500">{estimatedPreview} bpm</strong>
-                {' '}(Tanaka). Zones are a percentage of this estimate.
+                {' '}({mode === 'tanaka' ? 'Tanaka, 2001' : 'traditional 220 − age'}). Zones are a percentage of this estimate. This is a population average — your individual max HR may differ significantly.
               </p>
             )}
           </div>
         )}
 
-        {/* Advanced inputs */}
-        {mode === 'advanced' && (
+        {/* Max HR / Karvonen inputs */}
+        {!isAgeBased && (
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-4">
             <div>
               <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-1.5">
@@ -150,28 +173,30 @@ export default function HeartRateZonesPage() {
                 className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-4 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
               />
               <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
-                Use a value from a supervised test, a structured protocol, or a field test.
-                Note: peak HR recorded by a wearable during exercise may not represent your true maximum.
+                Use a value from a supervised test or structured field protocol.
+                Peak HR recorded by a wearable may not represent your true maximum.
+                Do not attempt to test your maximum heart rate without qualified supervision.
               </p>
             </div>
 
-            <div>
-              <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-1.5">
-                Resting heart rate (bpm) — optional
-              </p>
-              <input
-                type="number"
-                inputMode="numeric"
-                value={restingHRStr}
-                onChange={e => setRestingHRStr(e.target.value)}
-                placeholder="60"
-                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-4 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
-              />
-              <p className="text-xs text-zinc-400 mt-1.5">
-                If provided, zones use the Karvonen heart-rate-reserve method. Measure resting HR after
-                several minutes of quiet rest.
-              </p>
-            </div>
+            {mode === 'karvonen' && (
+              <div>
+                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-1.5">
+                  Resting heart rate (bpm)
+                </p>
+                <input
+                  type="number"
+                  inputMode="numeric"
+                  value={restingHRStr}
+                  onChange={e => setRestingHRStr(e.target.value)}
+                  placeholder="60"
+                  className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-4 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+                />
+                <p className="text-xs text-zinc-400 mt-1.5">
+                  Measure resting HR after several minutes of quiet rest, ideally in the morning before getting up.
+                </p>
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -183,7 +208,11 @@ export default function HeartRateZonesPage() {
         {missingInput && (
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
             <p className="text-sm text-zinc-400">
-              {mode === 'basic' ? 'Enter your age above to see your zones.' : 'Enter your max HR above to see your zones.'}
+              {isAgeBased
+                ? 'Enter your age above to see your zones.'
+                : mode === 'karvonen'
+                  ? 'Enter your max HR and resting HR above to see your zones.'
+                  : 'Enter your max HR above to see your zones.'}
             </p>
           </div>
         )}
@@ -201,7 +230,7 @@ export default function HeartRateZonesPage() {
         {/* Zones */}
         {result?.ok && (
           <>
-            {/* Summary row */}
+            {/* Summary */}
             <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
               <div className="flex items-center justify-between mb-3">
                 <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
@@ -215,7 +244,9 @@ export default function HeartRateZonesPage() {
               <div className="flex items-center gap-3 mb-3">
                 <div className="rounded-xl bg-zinc-50 dark:bg-zinc-800 px-4 py-2.5 flex-1 text-center">
                   <p className="text-[10px] text-zinc-400">
-                    {result.method === 'age_estimated' ? 'Est. max HR' : 'Max HR'}
+                    {result.method === 'age_estimated' || result.method === 'age_estimated_traditional'
+                      ? 'Est. max HR'
+                      : 'Max HR'}
                   </p>
                   <p className="text-2xl font-black text-zinc-900 dark:text-white">{result.maxHR}</p>
                   <p className="text-[10px] text-zinc-400">bpm</p>
@@ -236,6 +267,21 @@ export default function HeartRateZonesPage() {
                     <p className="text-[10px] text-zinc-400">bpm</p>
                   </div>
                 )}
+              </div>
+
+              {/* Horizontal zone color bar */}
+              <div
+                className="flex gap-0.5 rounded-lg overflow-hidden mb-3"
+                role="img"
+                aria-label="Heart rate zone chart"
+              >
+                {result.zones.map(zone => (
+                  <div
+                    key={zone.zone}
+                    className={cn('flex-1 h-2.5', zone.color)}
+                    title={`${zone.name}: ${zone.minBpm}–${zone.maxBpm} bpm`}
+                  />
+                ))}
               </div>
 
               <div className="space-y-2">
@@ -264,24 +310,21 @@ export default function HeartRateZonesPage() {
               </div>
             </div>
 
-            {/* Method note */}
-            {result.method === 'age_estimated' && (
+            {/* Age-estimated note */}
+            {(result.method === 'age_estimated' || result.method === 'age_estimated_traditional') && (
               <div className="flex items-start gap-2.5 rounded-2xl border border-sky-100 dark:border-sky-900/30 bg-sky-50 dark:bg-sky-900/10 px-4 py-3">
                 <Info className="size-4 text-sky-500 shrink-0 mt-0.5" />
                 <p className="text-xs text-sky-700 dark:text-sky-400 leading-relaxed">
-                  Zones are based on an estimated max HR (Tanaka, 2001). For more accurate zones,
-                  switch to Advanced mode and enter a measured max HR from a structured test.
+                  Zones are based on an estimated max HR ({result.method === 'age_estimated' ? 'Tanaka, 2001' : '220 − age formula'}). Estimated max HR is a population average — individual values can differ by ±10–20 bpm or more. For more accurate zones, switch to Measured max or Karvonen and enter a value from a structured test.
                 </p>
               </div>
             )}
 
-            {/* Disclaimer */}
+            {/* Safety disclaimer */}
             <div className="flex items-start gap-2.5 rounded-2xl border border-amber-100 dark:border-amber-900/30 bg-amber-50 dark:bg-amber-900/10 px-4 py-3">
               <AlertCircle className="size-4 text-amber-500 shrink-0 mt-0.5" />
               <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
-                Zone boundaries are guidance only — not precise physiological thresholds. Individual
-                response varies. Consult a qualified coach or exercise physiologist to calibrate zones
-                for your specific physiology.
+                Zone boundaries are guidance only — not precise physiological thresholds. Individual response varies by fitness level, genetics, and health status. Some medications, including beta-blockers, significantly lower heart rate response; if you take any cardiovascular medications, consult your doctor before using heart rate targets. Not medical advice.
               </p>
             </div>
 

@@ -1,12 +1,15 @@
 'use client'
 
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useRef } from 'react'
 import { AlertCircle, Info, Loader2 } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { cn } from '@/lib/utils'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import {
   calcWeightGoalTimeline,
+  calcMilestones,
+  calcWeeklyProjection,
+  isValidHeightCm,
   LOSS_RATE_OPTIONS_KG,
   GAIN_RATE_OPTIONS_KG,
   type WeightGoalDirection,
@@ -39,39 +42,94 @@ function fmtProjectedDate(d: Date): string {
 }
 
 export default function WeightGoalPage() {
-  const { unit, setUnit, toDisplay, fromInput } = useWeightUnit()
+  const { unit, setUnit, toDisplay, fromInput, initialized } = useWeightUnit()
 
   const [profileLoading, setProfileLoading] = useState(true)
   const [hasProfileWeight, setHasProfileWeight] = useState(false)
+  const [profileWeightKg, setProfileWeightKg] = useState<number | null>(null)
+  const [profileHeightCm, setProfileHeightCm] = useState<number | null>(null)
+  const prefillApplied = useRef(false)
+  const heightPrefillApplied = useRef(false)
 
-  const [currentStr, setCurrentStr] = useState('')
-  const [goalStr, setGoalStr]       = useState('')
-  const [ageStr, setAgeStr]         = useState('')
-  const [rateKg, setRateKg]         = useState(0.5)
+  const [currentStr, setCurrentStr]   = useState('')
+  const [goalStr, setGoalStr]         = useState('')
+  const [ageStr, setAgeStr]           = useState('')
+  const [heightStr, setHeightStr]     = useState('')
+  const [affirmedNotPregnant, setAffirmedNotPregnant] = useState(false)
+  const [rateKg, setRateKg]           = useState(0.5)
 
+  const [startDateStr, setStartDateStr] = useState(() => {
+    const d = new Date()
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  })
+
+  const startDate = useMemo(() => {
+    // Empty string → default to today (intentional, not an error).
+    if (!startDateStr.trim()) return new Date()
+    const parts = startDateStr.split('-').map(Number)
+    if (parts.length !== 3 || parts.some(v => !Number.isInteger(v) || isNaN(v))) return new Date(NaN)
+    const [y, m, d] = parts
+    if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return new Date(NaN)
+    const date = new Date(y, m - 1, d)
+    // Reject calendar rollovers: e.g. Feb 31 silently becomes Mar 3 without this check.
+    if (date.getFullYear() !== y || date.getMonth() !== m - 1 || date.getDate() !== d) return new Date(NaN)
+    return Number.isFinite(date.getTime()) ? date : new Date(NaN)
+  }, [startDateStr])
+
+  // Profile fetch: store canonical kg only. Display conversion applied separately
+  // after the weight unit hook has initialized from localStorage (see effect below).
   useEffect(() => {
     fetch('/api/profile')
       .then(r => r.json())
-      .then(({ profile }: { profile: { weightKg?: number | null } }) => {
+      .then(({ profile }: { profile: { weightKg?: number | null; heightCm?: number | null } }) => {
         const wkg = profile?.weightKg != null ? Number(profile.weightKg) : null
-        if (wkg && wkg > 0) {
-          setCurrentStr(toDisplay(wkg))
+        if (wkg != null && wkg > 0) {
+          setProfileWeightKg(wkg)
           setHasProfileWeight(true)
         }
+        const hcm = profile?.heightCm != null ? Number(profile.heightCm) : null
+        if (hcm != null && isValidHeightCm(hcm)) setProfileHeightCm(hcm)
       })
       .catch(() => {})
       .finally(() => setProfileLoading(false))
-  // toDisplay changes when unit changes — intentionally re-run only on mount
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // Apply the profile weight prefill exactly once, after the unit hook has read
+  // localStorage. Without this gate, `toDisplay` captures the default 'lbs' unit
+  // before a saved 'kg' preference loads, corrupting the displayed value.
+  useEffect(() => {
+    if (!initialized || prefillApplied.current || profileWeightKg == null) return
+    setCurrentStr(toDisplay(profileWeightKg))
+    prefillApplied.current = true
+  }, [initialized, profileWeightKg, toDisplay])
+
+  // Apply profile height prefill once after unit init. Height display depends on the
+  // unit (cm in kg mode, inches in lbs mode), so we gate on `initialized` as well.
+  useEffect(() => {
+    if (!initialized || heightPrefillApplied.current || profileHeightCm == null) return
+    setHeightStr(
+      unit === 'lbs'
+        ? String(Math.round(profileHeightCm / 2.54 * 10) / 10)
+        : String(profileHeightCm)
+    )
+    heightPrefillApplied.current = true
+  }, [initialized, profileHeightCm, unit])
 
   const currentKg = useMemo(() => fromInput(currentStr) ?? null, [currentStr, fromInput])
   const goalKg    = useMemo(() => fromInput(goalStr)    ?? null, [goalStr,    fromInput])
 
-  const ageNum = useMemo(() => {
-    const n = parseInt(ageStr, 10)
-    return ageStr.trim() && Number.isInteger(n) && n > 0 ? n : null
+  // Strict integer-only age validation: "30.5", "30abc", "" all produce null.
+  const ageNum = useMemo((): number | null => {
+    if (!ageStr.trim()) return null
+    const n = Number(ageStr.trim())
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1) return null
+    return n
   }, [ageStr])
+
+  const ageBlank   = ageStr.trim() === ''
+  const isMinor    = ageNum != null && ageNum < 20
+  const ageInvalid = !ageBlank && (ageNum == null || ageNum > 120)
+  const ageAdult   = ageNum != null && ageNum >= 20 && ageNum <= 120
 
   // Derive direction from inputs so the rate selector responds before results are shown
   const direction = useMemo<WeightGoalDirection | null>(() => {
@@ -88,12 +146,29 @@ export default function WeightGoalPage() {
   // Clamp the effective rate when direction switches to gain; restores on switch back to loss
   const effectiveRateKg = direction === 'gain' && rateKg > 0.5 ? 0.5 : rateKg
 
-  const isMinor = ageNum != null && ageNum < 18
+  // Height in canonical cm, derived from the display-unit input.
+  const heightCm = useMemo((): number | null => {
+    if (!heightStr.trim()) return null
+    const n = Number(heightStr.trim())
+    if (!Number.isFinite(n) || n <= 0) return null
+    return unit === 'lbs' ? Math.round(n * 2.54 * 10) / 10 : n  // inches → cm or cm directly
+  }, [heightStr, unit])
 
+  // Age and pregnancy attestation are both required to show any results.
   const result = useMemo(() => {
-    if (currentKg == null || goalKg == null || isMinor) return null
-    return calcWeightGoalTimeline(currentKg, goalKg, effectiveRateKg)
-  }, [currentKg, goalKg, effectiveRateKg, isMinor])
+    if (currentKg == null || goalKg == null || !ageAdult || !affirmedNotPregnant) return null
+    return calcWeightGoalTimeline(currentKg, goalKg, effectiveRateKg, startDate, heightCm ?? undefined)
+  }, [currentKg, goalKg, effectiveRateKg, ageAdult, affirmedNotPregnant, startDate, heightCm])
+
+  const milestones = useMemo(() => {
+    if (!result?.ok || result.direction === 'maintain' || currentKg == null || goalKg == null) return []
+    return calcMilestones(currentKg, goalKg, effectiveRateKg, startDate)
+  }, [result, currentKg, goalKg, effectiveRateKg, startDate])
+
+  const projection = useMemo(() => {
+    if (!result?.ok || result.direction === 'maintain' || currentKg == null || goalKg == null) return []
+    return calcWeeklyProjection(currentKg, goalKg, effectiveRateKg, startDate)
+  }, [result, currentKg, goalKg, effectiveRateKg, startDate])
 
   const placeholder = unit === 'lbs' ? '165' : '75'
 
@@ -111,6 +186,14 @@ export default function WeightGoalPage() {
         next === 'lbs'
           ? String(Math.round(goalKg * LBS_PER_KG * 10) / 10)
           : String(goalKg)
+      )
+    }
+    // Convert height: lbs mode shows inches, kg mode shows cm (1 in = 2.54 cm)
+    if (heightCm != null) {
+      setHeightStr(
+        next === 'lbs'
+          ? String(Math.round(heightCm / 2.54 * 10) / 10)
+          : String(heightCm)
       )
     }
     setUnit(next)
@@ -191,29 +274,62 @@ export default function WeightGoalPage() {
           )}
         </div>
 
-        {/* Age input */}
+        {/* Age + height inputs */}
         <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
           <div>
             <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
-              Age
+              Age &amp; height
             </p>
             <p className="text-xs text-zinc-400 mt-0.5">
-              This calculator is for adults 18 and older. Not saved to your profile.
+              This calculator uses adult BMI references and is for ages 20 and older. Height is required to screen for unsafe goals.
             </p>
           </div>
-          <div className="flex items-center gap-3">
-            <input
-              type="number"
-              inputMode="numeric"
-              value={ageStr}
-              onChange={e => setAgeStr(e.target.value)}
-              placeholder="30"
-              min={1}
-              max={120}
-              className="w-24 rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
-            />
-            <p className="text-sm text-zinc-400">years old</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <p className="text-xs text-zinc-400 mb-1.5">Age (years)</p>
+              <input
+                type="number"
+                inputMode="numeric"
+                value={ageStr}
+                onChange={e => setAgeStr(e.target.value)}
+                placeholder="30"
+                min={1}
+                max={120}
+                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <p className="text-xs text-zinc-400 mb-1.5">
+                {unit === 'lbs' ? 'Height (inches)' : 'Height (cm)'}
+              </p>
+              <input
+                type="number"
+                inputMode="decimal"
+                value={heightStr}
+                onChange={e => setHeightStr(e.target.value)}
+                placeholder={unit === 'lbs' ? '65' : '170'}
+                min={unit === 'lbs' ? 20 : 50}
+                max={unit === 'lbs' ? 118 : 300}
+                step={0.5}
+                className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-lg font-bold text-center text-zinc-900 dark:text-white placeholder:text-zinc-300 dark:placeholder:text-zinc-600 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
           </div>
+        </div>
+
+        {/* Eligibility attestation */}
+        <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+          <label className="flex items-start gap-3 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={affirmedNotPregnant}
+              onChange={e => setAffirmedNotPregnant(e.target.checked)}
+              className="mt-0.5 size-4 accent-emerald-500 shrink-0"
+            />
+            <span className="text-xs text-zinc-500 dark:text-zinc-400 leading-relaxed">
+              I confirm I am not currently pregnant or breastfeeding, and I am not under medical supervision for a weight-related condition.
+            </span>
+          </label>
         </div>
 
         {/* Rate selector */}
@@ -223,9 +339,7 @@ export default function WeightGoalPage() {
               Estimated weekly rate
             </p>
             <p className="text-xs text-zinc-400 mt-0.5">
-              {direction === 'gain'
-                ? 'For muscle gain, a slower rate helps minimise unwanted fat accumulation.'
-                : 'A slower rate is generally more sustainable.'}
+              A slower rate is generally more sustainable.
             </p>
           </div>
           <div className="space-y-1.5">
@@ -256,25 +370,66 @@ export default function WeightGoalPage() {
             ))}
           </div>
         </div>
+        {/* Start date */}
+        <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4 space-y-3">
+          <div>
+            <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">
+              Start date
+            </p>
+            <p className="text-xs text-zinc-400 mt-0.5">Projected dates use this as day 0. Defaults to today.</p>
+          </div>
+          <input
+            type="date"
+            value={startDateStr}
+            onChange={e => setStartDateStr(e.target.value)}
+            className="w-full rounded-xl border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-3 py-3 text-sm font-medium text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-500"
+          />
+        </div>
       </div>
 
       {/* Results */}
       <div className="mt-6 space-y-4">
 
-        {/* Under-18 block */}
-        {isMinor && (
+        {/* Attestation prompt */}
+        {!affirmedNotPregnant && ageAdult && (
+          <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
+            <p className="text-sm text-zinc-400">Confirm the eligibility statement above to view your plan.</p>
+          </div>
+        )}
+
+        {/* Age required prompt */}
+        {ageBlank && (
+          <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
+            <p className="text-sm text-zinc-400">Enter your age above to continue.</p>
+          </div>
+        )}
+
+        {/* Under-20 block */}
+        {!ageBlank && isMinor && (
           <div className="rounded-2xl border border-amber-200 dark:border-amber-800/40 bg-amber-50 dark:bg-amber-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <AlertCircle className="size-5 text-amber-500 shrink-0 mt-0.5" />
               <p className="text-sm text-amber-700 dark:text-amber-400">
-                This calculator is intended for adults 18 and older. For guidance on nutrition or healthy weight management for those under 18, please consult a healthcare provider or registered dietitian.
+                This calculator uses adult BMI references and is intended for ages 20 and older. For guidance on healthy weight management for those under 20, please consult a healthcare provider or registered dietitian.
               </p>
             </div>
           </div>
         )}
 
-        {/* Prompt */}
-        {!isMinor && (currentKg == null || goalKg == null) && (
+        {/* Invalid age */}
+        {ageInvalid && (
+          <div className="rounded-2xl border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-900/10 px-5 py-4">
+            <div className="flex items-start gap-3">
+              <AlertCircle className="size-5 text-red-500 shrink-0 mt-0.5" />
+              <p className="text-sm text-red-700 dark:text-red-400">
+                Enter a valid whole-number age between 20 and 120.
+              </p>
+            </div>
+          </div>
+        )}
+
+        {/* Weights prompt (only shown once age and attestation are satisfied) */}
+        {ageAdult && affirmedNotPregnant && (currentKg == null || goalKg == null) && (
           <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 px-5 py-4 text-center">
             <p className="text-sm text-zinc-400">
               {currentKg == null
@@ -285,7 +440,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Error */}
-        {!isMinor && result != null && !result.ok && (
+        {ageAdult && affirmedNotPregnant && result != null && !result.ok && (
           <div className="rounded-2xl border border-red-200 dark:border-red-800/40 bg-red-50 dark:bg-red-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <AlertCircle className="size-5 text-red-500 shrink-0 mt-0.5" />
@@ -295,7 +450,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Already at goal */}
-        {!isMinor && result?.ok && result.direction === 'maintain' && (
+        {ageAdult && affirmedNotPregnant && result?.ok && result.direction === 'maintain' && (
           <div className="rounded-2xl border border-emerald-200 dark:border-emerald-800/40 bg-emerald-50 dark:bg-emerald-900/10 px-5 py-4">
             <div className="flex items-start gap-3">
               <Info className="size-5 text-emerald-500 shrink-0 mt-0.5" />
@@ -307,7 +462,7 @@ export default function WeightGoalPage() {
         )}
 
         {/* Timeline result */}
-        {!isMinor && result?.ok && result.direction !== 'maintain' && (
+        {ageAdult && affirmedNotPregnant && result?.ok && result.direction !== 'maintain' && (
           <>
             <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
               <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-4">
@@ -351,14 +506,74 @@ export default function WeightGoalPage() {
               </p>
             </div>
 
+            {/* Milestones */}
+            {milestones.length > 0 && (
+              <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-3">
+                  Milestones
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {milestones.map(m => (
+                    <div key={m.percent} className="rounded-xl bg-zinc-50 dark:bg-zinc-800 p-3">
+                      <p className="text-[10px] font-semibold text-zinc-400 mb-1">{m.label}</p>
+                      <p className="text-sm font-bold text-zinc-900 dark:text-white leading-tight">
+                        {fmtWeightDisplay(m.weightKg, unit)}
+                      </p>
+                      <p className="text-[10px] text-zinc-400 mt-1">Week {m.estimatedWeeks}</p>
+                      <p className="text-[10px] text-zinc-400">{fmtProjectedDate(m.estimatedDate)}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Weekly projection table */}
+            {projection.length > 0 && (
+              <div className="rounded-2xl border border-zinc-100 dark:border-zinc-800 bg-white dark:bg-zinc-900 p-4">
+                <p className="text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-3">
+                  Weekly projection
+                </p>
+                <div className="overflow-y-auto max-h-64 -mx-1">
+                  <table className="w-full text-sm min-w-0">
+                    <thead className="sticky top-0 bg-white dark:bg-zinc-900">
+                      <tr className="text-left border-b border-zinc-100 dark:border-zinc-800">
+                        <th className="pb-2 text-xs font-semibold text-zinc-400 pl-1">Wk</th>
+                        <th className="pb-2 text-xs font-semibold text-zinc-400 text-right">Weight</th>
+                        <th className="pb-2 text-xs font-semibold text-zinc-400 text-right pr-1">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-50 dark:divide-zinc-800/50">
+                      {projection.map(row => (
+                        <tr key={row.week}>
+                          <td className="py-1.5 text-xs text-zinc-400 tabular-nums pl-1">{row.week}</td>
+                          <td className="py-1.5 text-sm font-medium text-right tabular-nums text-zinc-900 dark:text-white">
+                            {fmtWeightDisplay(row.weightKg, unit)}
+                          </td>
+                          <td className="py-1.5 text-xs text-right text-zinc-400 pr-1">
+                            {fmtProjectedDate(row.date)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {result?.ok && projection.length < result.weeks && (
+                  <p className="text-xs text-zinc-400 mt-2">
+                    Showing {projection.length} of {result.weeks} weeks.
+                  </p>
+                )}
+                <p className="text-[10px] text-zinc-400 mt-2">Mathematical projection only — not a prediction or guarantee.</p>
+              </div>
+            )}
+
             {/* Disclaimers */}
             <div className="flex items-start gap-2.5 rounded-2xl border border-amber-100 dark:border-amber-900/30 bg-amber-50 dark:bg-amber-900/10 px-4 py-3">
               <AlertCircle className="size-4 text-amber-500 shrink-0 mt-0.5" />
               <p className="text-xs text-amber-700 dark:text-amber-400 leading-relaxed">
                 Weight change is nonlinear — weekly fluctuations, water retention, and adaptation all affect actual progress.
-                This is a rough illustrative estimate, not a guarantee or recommendation.
-                Selected rates are not universally appropriate for everyone.
-                Not medical advice. Consult a healthcare provider before starting any weight-change program.
+                This is a mathematical illustration, not a prediction or guarantee.
+                Not appropriate during pregnancy or breastfeeding, or for anyone with an eating disorder or medical condition affecting weight.
+                Not medical advice. Consult a healthcare provider before starting any weight-change programme.
               </p>
             </div>
 

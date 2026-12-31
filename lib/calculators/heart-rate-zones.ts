@@ -16,7 +16,7 @@
 //   Karvonen MJ et al. (1957). Ann Med Exp Biol Fenn 35(3):307–315.
 //     zone_bpm = restingHR + pct × (maxHR − restingHR)
 
-export type HRZoneMethod = 'age_estimated' | 'measured_max' | 'karvonen'
+export type HRZoneMethod = 'age_estimated' | 'age_estimated_traditional' | 'measured_max' | 'karvonen'
 
 export interface HRZone {
   zone:    number   // 1–5
@@ -32,6 +32,7 @@ export type HRZoneErrorReason =
   | 'invalid_max_hr'
   | 'invalid_resting_hr'
   | 'resting_exceeds_max'
+  | 'hrr_too_small'
 
 export type HRZoneOutcome =
   | { ok: true;  maxHR: number; restingHR: number | null; method: HRZoneMethod; zones: HRZone[] }
@@ -56,7 +57,7 @@ const ZONE_DEFS: Array<{
   {
     zone:    2,
     name:    'Zone 2 — Aerobic Base',
-    purpose: 'Base endurance, fat oxidation, conversational pace',
+    purpose: 'Base endurance, aerobic efficiency, conversational pace',
     color:   'bg-emerald-400',
     lo: 0.60, hi: 0.70,
   },
@@ -83,18 +84,23 @@ const ZONE_DEFS: Array<{
   },
 ]
 
+// Minimum heart rate reserve required for Karvonen zones to be meaningfully
+// distinct after rounding. With HRR < 10, adjacent zone boundaries collapse
+// to the same bpm value (each 10% step = < 1 bpm).
+const MIN_KARVONEN_HRR = 10
+
 // ─── Input validation ────────────────────────────────────────────────────────
 
 function isValidAge(age: number): boolean {
-  return isFinite(age) && Number.isInteger(age) && age >= 10 && age <= 100
+  return Number.isFinite(age) && Number.isInteger(age) && age >= 10 && age <= 100
 }
 
 function isValidMaxHR(hr: number): boolean {
-  return isFinite(hr) && hr >= 100 && hr <= 230
+  return Number.isFinite(hr) && Number.isInteger(hr) && hr >= 100 && hr <= 230
 }
 
 function isValidRestingHR(hr: number): boolean {
-  return isFinite(hr) && hr >= 30 && hr <= 120
+  return Number.isFinite(hr) && Number.isInteger(hr) && hr >= 30 && hr <= 120
 }
 
 // ─── Zone builder ─────────────────────────────────────────────────────────────
@@ -126,8 +132,16 @@ export function estimateMaxHR(age: number): number {
 }
 
 /**
- * Calculate zones from age only (basic mode).
- * Max HR is estimated via the Tanaka formula; zones are % of estimated max HR.
+ * Estimate max HR from age using the traditional formula: 220 − age.
+ * Note: this is a widely cited population average with high individual variability.
+ */
+export function estimateMaxHRTraditional(age: number): number {
+  return 220 - age
+}
+
+/**
+ * Calculate zones from age using the Tanaka (2001) formula (basic mode).
+ * Max HR is estimated; zones are % of estimated max HR.
  */
 export function calcHRZonesFromAge(age: number): HRZoneOutcome {
   if (!isValidAge(age)) {
@@ -141,10 +155,28 @@ export function calcHRZonesFromAge(age: number): HRZoneOutcome {
 }
 
 /**
+ * Calculate zones from age using the traditional formula: 220 − age.
+ * Max HR estimation error with this formula is higher than Tanaka (2001).
+ */
+export function calcHRZonesFromAgeTraditional(age: number): HRZoneOutcome {
+  if (!isValidAge(age)) {
+    return {
+      ok: false, reason: 'invalid_age',
+      message: 'Age must be a whole number between 10 and 100.',
+    }
+  }
+  const maxHR = estimateMaxHRTraditional(age)
+  return { ok: true, maxHR, restingHR: null, method: 'age_estimated_traditional', zones: buildZones(maxHR, null) }
+}
+
+/**
  * Calculate zones from a measured max HR and optional resting HR (advanced mode).
  *
  * With restingHR → Karvonen heart-rate-reserve method.
  * Without        → direct % of measured maxHR.
+ *
+ * Rejects restingHR combinations where the heart-rate reserve is too small
+ * (< 10 bpm) for zones to be meaningfully distinct after rounding.
  */
 export function calcHRZonesAdvanced(
   maxHR:      number,
@@ -160,13 +192,19 @@ export function calcHRZonesAdvanced(
     if (!isValidRestingHR(restingHR)) {
       return {
         ok: false, reason: 'invalid_resting_hr',
-        message: 'Resting heart rate must be between 30 and 100 bpm.',
+        message: 'Resting heart rate must be a whole number between 30 and 120 bpm.',
       }
     }
     if (restingHR >= maxHR) {
       return {
         ok: false, reason: 'resting_exceeds_max',
         message: 'Resting heart rate must be lower than maximum heart rate.',
+      }
+    }
+    if (maxHR - restingHR < MIN_KARVONEN_HRR) {
+      return {
+        ok: false, reason: 'hrr_too_small',
+        message: `The difference between max and resting heart rate must be at least ${MIN_KARVONEN_HRR} bpm for zones to be meaningful.`,
       }
     }
   }
