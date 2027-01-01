@@ -2,7 +2,7 @@ import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
-import { computeProgression } from '@/lib/progression/engine'
+import { computeProgression, isSessionComplete } from '@/lib/progression/engine'
 import { fingerprintSets } from '@/lib/progression/fingerprint'
 import { getExerciseById } from '@/lib/exercises'
 import type { CompletedSet, ExerciseSession } from '@/lib/progression/types'
@@ -59,9 +59,9 @@ export async function GET(req: NextRequest) {
     if (!we || we.workout.userId !== user.id) {
       return Response.json({ error: 'Not found' }, { status: 404 })
     }
-    if (we.workout.status === 'completed') {
+    if (!['planned', 'in_progress'].includes(we.workout.status)) {
       return Response.json({
-        recommendation: { state: 'UNSUPPORTED', message: 'Progression is not available for completed workouts.' },
+        recommendation: { state: 'UNSUPPORTED', message: 'Progression is only available for planned or in-progress personal workouts.' },
       })
     }
     if (we.workout.assignedById != null) {
@@ -76,6 +76,15 @@ export async function GET(req: NextRequest) {
     const targetRepsMax    = firstWorkingSet?.targetRepsMax  ?? null
     const targetReps       = firstWorkingSet?.targetReps     ?? null
     const prescriptionFingerprint = fingerprintSets(we.sets)
+
+    // Compute the current prescribed weight from uncompleted working sets.
+    // When sets have mixed targetWeightKg, use the minimum (conservative).
+    const uncompletedWorkingWeights = we.sets
+      .filter(s => s.setType === 'working' && !s.completed && s.targetWeightKg != null)
+      .map(s => Number(s.targetWeightKg))
+    const currentPrescribedWeightKg = uncompletedWorkingWeights.length > 0
+      ? Math.min(...uncompletedWorkingWeights)
+      : undefined
 
     // Look up equipment from the exercise catalog (static metadata, not user data).
     const equipment = getExerciseById(exerciseId)?.equipment ?? ''
@@ -105,6 +114,8 @@ export async function GET(req: NextRequest) {
     }
 
     // Bounded history: last 10 completed sessions within the past 180 days.
+    // All working sets are fetched (not just completed ones) so that incomplete
+    // sessions (user logged no actual data) can be detected and excluded.
     const since = new Date()
     since.setDate(since.getDate() - 180)
 
@@ -119,13 +130,13 @@ export async function GET(req: NextRequest) {
       },
       include: {
         sets: {
-          where:   { completed: true },
           orderBy: { setNumber: 'asc' },
           select: {
-            setNumber: true,
-            setType:   true,
+            setNumber:      true,
+            setType:        true,
             actualReps:     true,
             actualWeightKg: true,
+            completed:      true,
           },
         },
         workout: {
@@ -141,13 +152,16 @@ export async function GET(req: NextRequest) {
       .map(r => ({
         workoutId:   r.workout.id,
         completedAt: r.workout.completedAt!.toISOString(),
+        prescribedRepsMin: targetRepsMin ?? undefined,
         sets: r.sets.map(s => ({
           setNumber:      s.setNumber,
           setType:        s.setType,
           actualReps:     s.actualReps,
           actualWeightKg: s.actualWeightKg != null ? Number(s.actualWeightKg) : null,
+          completed:      s.completed,
         } satisfies CompletedSet)),
       }))
+      .filter(isSessionComplete)
 
     const recommendation = computeProgression({
       sessions,
@@ -158,6 +172,7 @@ export async function GET(req: NextRequest) {
       equipment,
       paused,
       customIncrementKg,
+      currentPrescribedWeightKg,
     })
 
     return Response.json({ recommendation, prescriptionFingerprint, globallyPaused })

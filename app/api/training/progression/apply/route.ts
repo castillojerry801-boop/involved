@@ -1,27 +1,30 @@
 import 'server-only'
 import { NextRequest } from 'next/server'
+import { Prisma } from '@prisma/client'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
-import { computeProgression } from '@/lib/progression/engine'
+import { computeProgression, isSessionComplete } from '@/lib/progression/engine'
 import { fingerprintSets } from '@/lib/progression/fingerprint'
 import { getExerciseById } from '@/lib/exercises'
 import type { CompletedSet, ExerciseSession, ProgressionState } from '@/lib/progression/types'
 
 // POST /api/training/progression/apply
-// Body: { workoutExerciseId, prescriptionFingerprint, expectedState?, expectedWeightKg? }
+// Body: {
+//   workoutExerciseId:       string
+//   prescriptionFingerprint: string   — SHA-256 of prescribed sets at fetch time
+//   expectedState:           ProgressionState — state the user saw; required for actionable states
+//   expectedWeightKg?:       number   — required when expectedState is INCREASE_WEIGHT or REDUCE_WEIGHT
+//   expectedReps?:           number   — optional when expectedState is INCREASE_REPS (not applied)
+// }
 //
-// Recomputes the progression recommendation server-side (never trusts client
-// weights/reps) and updates target weight/reps on uncompleted working sets.
+// INCREASE_REPS recommendations are rejected — rep targets are set by the coach/trainer.
+// Individualized set weights (mixed targetWeightKg) are rejected.
+// The critical section runs in a Serializable transaction with a conditional update
+// (optimistic lock) so concurrent Apply requests cannot produce duplicate weight increases.
 //
 // Never modifies completed sets or historical data.
-// Requires: authenticated user owns the workout, workout is not completed,
+// Requires: authenticated user owns the workout, workout is planned or in_progress,
 // workout is not trainer-assigned.
-//
-// The critical section (fingerprint check, alreadyApplied guard, ownership
-// re-check, and updateMany) runs inside a Prisma interactive transaction so
-// that concurrent Apply requests cannot produce duplicate weight increases and
-// a workout completed or reassigned after the recommendation was fetched is
-// caught atomically.
 
 export async function POST(req: NextRequest) {
   try {
@@ -37,7 +40,7 @@ export async function POST(req: NextRequest) {
     if (typeof body !== 'object' || body === null) {
       return Response.json({ error: 'Invalid request body' }, { status: 400 })
     }
-    const { workoutExerciseId, prescriptionFingerprint, expectedState, expectedWeightKg } =
+    const { workoutExerciseId, prescriptionFingerprint, expectedState, expectedWeightKg, expectedReps } =
       body as Record<string, unknown>
 
     if (typeof workoutExerciseId !== 'string') {
@@ -45,7 +48,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Fast-fail ownership + status checks before the expensive history query.
-    // These are re-checked atomically inside the transaction below.
+    // Re-checked atomically inside the serializable transaction below.
     const we = await prisma.workoutExercise.findUnique({
       where: { id: workoutExerciseId },
       select: {
@@ -73,8 +76,12 @@ export async function POST(req: NextRequest) {
     if (!we || we.workout.userId !== user.id) {
       return Response.json({ error: 'Not found' }, { status: 404 })
     }
-    if (we.workout.status === 'completed') {
-      return Response.json({ error: 'Cannot apply progression to a completed workout' }, { status: 400 })
+    // Only planned and in-progress personal workouts may receive progression updates.
+    if (!['planned', 'in_progress'].includes(we.workout.status)) {
+      return Response.json({
+        error:   'ineligible_workout',
+        message: 'Progression can only be applied to planned or in-progress personal workouts.',
+      }, { status: 409 })
     }
     if (we.workout.assignedById != null) {
       return Response.json({ error: 'Cannot apply progression to trainer-assigned workouts' }, { status: 400 })
@@ -86,6 +93,14 @@ export async function POST(req: NextRequest) {
     const targetRepsMax   = firstWorkingSet?.targetRepsMax ?? null
     const targetReps      = firstWorkingSet?.targetReps    ?? null
     const equipment       = getExerciseById(exerciseId)?.equipment ?? ''
+
+    // Current prescription weight from uncompleted working sets (conservative: use minimum).
+    const uncompletedWorkingWeights = we.sets
+      .filter(s => s.setType === 'working' && !s.completed && s.targetWeightKg != null)
+      .map(s => Number(s.targetWeightKg))
+    const currentPrescribedWeightKg = uncompletedWorkingWeights.length > 0
+      ? Math.min(...uncompletedWorkingWeights)
+      : undefined
 
     let paused = false
     let customIncrementKg: number | undefined
@@ -116,13 +131,13 @@ export async function POST(req: NextRequest) {
       },
       include: {
         sets: {
-          where:   { completed: true },
           orderBy: { setNumber: 'asc' },
           select: {
-            setNumber: true,
-            setType:   true,
+            setNumber:      true,
+            setType:        true,
             actualReps:     true,
             actualWeightKg: true,
+            completed:      true,
           },
         },
         workout: {
@@ -136,15 +151,18 @@ export async function POST(req: NextRequest) {
     const sessions: ExerciseSession[] = rows
       .filter(r => r.workout.completedAt != null)
       .map(r => ({
-        workoutId:   r.workout.id,
-        completedAt: r.workout.completedAt!.toISOString(),
+        workoutId:        r.workout.id,
+        completedAt:      r.workout.completedAt!.toISOString(),
+        prescribedRepsMin: targetRepsMin ?? undefined,
         sets: r.sets.map(s => ({
           setNumber:      s.setNumber,
           setType:        s.setType,
           actualReps:     s.actualReps,
           actualWeightKg: s.actualWeightKg != null ? Number(s.actualWeightKg) : null,
+          completed:      s.completed,
         } satisfies CompletedSet)),
       }))
+      .filter(isSessionComplete)
 
     const recommendation = computeProgression({
       sessions,
@@ -155,59 +173,100 @@ export async function POST(req: NextRequest) {
       equipment,
       paused,
       customIncrementKg,
+      currentPrescribedWeightKg,
     })
 
-    // Ensure the recommendation the server just computed matches what the user
-    // saw when they clicked Apply. If history, config, or pause state changed
-    // since the recommendation was displayed, return 409 so the UI re-fetches.
-    if (typeof expectedState === 'string' && recommendation.state !== (expectedState as ProgressionState)) {
-      return Response.json({
-        error:   'recommendation_changed',
-        message: 'The recommendation changed since it was displayed. Please review the updated recommendation.',
-      }, { status: 409 })
-    }
-    if (
-      expectedState === 'INCREASE_WEIGHT' &&
-      typeof expectedWeightKg === 'number' &&
-      recommendation.suggestedWeightKg != null &&
-      Math.abs(recommendation.suggestedWeightKg - expectedWeightKg) > 0.01
-    ) {
-      return Response.json({
-        error:   'recommendation_changed',
-        message: 'The recommendation changed since it was displayed. Please review the updated recommendation.',
-      }, { status: 409 })
+    const ACTIONABLE_STATES = new Set<ProgressionState>(['INCREASE_WEIGHT', 'INCREASE_REPS', 'REDUCE_WEIGHT'])
+
+    // For actionable recommendations, validate that the user is accepting what the server computed.
+    if (ACTIONABLE_STATES.has(recommendation.state)) {
+      // expectedState is required for all actionable states.
+      if (typeof expectedState !== 'string') {
+        return Response.json({ error: 'expectedState is required for actionable recommendations' }, { status: 400 })
+      }
+      // State must match.
+      if (recommendation.state !== (expectedState as ProgressionState)) {
+        return Response.json({
+          error:   'recommendation_changed',
+          message: 'The recommendation changed since it was displayed. Please review the updated recommendation.',
+        }, { status: 409 })
+      }
+      // Weight must match for weight-change states.
+      if (
+        (recommendation.state === 'INCREASE_WEIGHT' || recommendation.state === 'REDUCE_WEIGHT') &&
+        recommendation.suggestedWeightKg != null
+      ) {
+        if (typeof expectedWeightKg !== 'number') {
+          return Response.json({ error: 'expectedWeightKg is required for weight-change recommendations' }, { status: 400 })
+        }
+        if (Math.abs(recommendation.suggestedWeightKg - expectedWeightKg) > 0.01) {
+          return Response.json({
+            error:   'recommendation_changed',
+            message: 'The recommendation changed since it was displayed. Please review the updated recommendation.',
+          }, { status: 409 })
+        }
+      }
+      // Rep count must match for INCREASE_REPS (optional field — checked when provided).
+      if (
+        recommendation.state === 'INCREASE_REPS' &&
+        typeof expectedReps === 'number' &&
+        recommendation.suggestedReps != null &&
+        recommendation.suggestedReps !== expectedReps
+      ) {
+        return Response.json({
+          error:   'recommendation_changed',
+          message: 'The recommendation changed since it was displayed. Please review the updated recommendation.',
+        }, { status: 409 })
+      }
     }
 
-    // States without a numeric suggestion — nothing to apply.
-    if (
-      recommendation.state !== 'INCREASE_WEIGHT' &&
-      recommendation.state !== 'INCREASE_REPS' &&
-      recommendation.state !== 'REDUCE_WEIGHT'
-    ) {
+    // Non-actionable states (MAINTAIN, PAUSED, etc.) — nothing to apply.
+    if (!ACTIONABLE_STATES.has(recommendation.state)) {
       return Response.json({ ok: true, applied: null, state: recommendation.state })
     }
 
-    // Actionable state: require a fingerprint.
+    // INCREASE_REPS: rep targets are set by the coach/trainer and must not be auto-applied.
+    if (recommendation.state === 'INCREASE_REPS') {
+      return Response.json({
+        error:   'rep_changes_not_applicable',
+        message: 'Rep changes must be applied manually.',
+      }, { status: 400 })
+    }
+
+    // Actionable weight states require a prescription fingerprint.
     if (typeof prescriptionFingerprint !== 'string') {
       return Response.json({ error: 'prescriptionFingerprint is required' }, { status: 400 })
     }
 
     const suggestedWeightKg = recommendation.suggestedWeightKg
-    const suggestedReps     = recommendation.suggestedReps
+    if (suggestedWeightKg == null) {
+      return Response.json({ ok: true, applied: null, state: recommendation.state })
+    }
 
-    if (
-      (recommendation.state === 'INCREASE_WEIGHT' || recommendation.state === 'REDUCE_WEIGHT') &&
-      suggestedWeightKg != null
-    ) {
-      // Run the fingerprint check, alreadyApplied guard, ownership re-check, and
-      // update atomically to prevent TOCTOU races (concurrent Apply requests,
-      // workout completion between check and write, trainer assignment changes).
-      type TxOutcome = 'completed' | 'assigned' | 'stale' | 'alreadyApplied' | 'applied'
-      const outcome = await prisma.$transaction(async (tx) => {
+    // Serializable transaction with optimistic-lock conditional update.
+    // Revalidates: ownership, workout eligibility, trainer assignment, global pause,
+    // prescription fingerprint, individualized set detection, alreadyApplied guard.
+    // The conditional update (targetWeightKg = currentWeight in WHERE) ensures that
+    // two concurrent Apply requests cannot both succeed — one will match 0 rows.
+    type TxOutcome =
+      | 'not_found'
+      | 'ineligible'
+      | 'assigned'
+      | 'paused'
+      | 'stale'
+      | 'mixed_prescriptions'
+      | 'alreadyApplied'
+      | 'concurrent_update'
+      | 'applied'
+
+    let outcome: TxOutcome
+    try {
+      outcome = await prisma.$transaction(async (tx) => {
+        // 1. Re-load workout exercise with fresh prescribed sets.
         const freshWe = await tx.workoutExercise.findUnique({
           where: { id: workoutExerciseId },
           select: {
-            workout: { select: { status: true, assignedById: true } },
+            workout: { select: { userId: true, status: true, assignedById: true } },
             sets: {
               orderBy: { setNumber: 'asc' },
               select: {
@@ -219,97 +278,102 @@ export async function POST(req: NextRequest) {
           },
         })
 
-        if (!freshWe || freshWe.workout.status === 'completed') return 'completed' as TxOutcome
+        // 2. Re-verify ownership, workout eligibility, trainer assignment.
+        if (!freshWe || freshWe.workout.userId !== user.id) return 'not_found' as TxOutcome
+        if (!['planned', 'in_progress'].includes(freshWe.workout.status)) return 'ineligible' as TxOutcome
         if (freshWe.workout.assignedById != null) return 'assigned' as TxOutcome
 
+        // 3. Re-check pause state (global pause may have been enabled since the recommendation was fetched).
+        const freshConfig = await tx.progressionConfig.findUnique({
+          where:  { userId: user.id },
+          select: { paused: true, pausedExerciseIds: true },
+        })
+        const freshPaused = (freshConfig?.paused ?? false) || (freshConfig?.pausedExerciseIds?.includes(exerciseId) ?? false)
+        if (freshPaused) return 'paused' as TxOutcome
+
+        // 4. Fingerprint check — detects any prescription change since the recommendation was fetched.
         const serverFingerprint = fingerprintSets(freshWe.sets)
         if (serverFingerprint !== prescriptionFingerprint) return 'stale' as TxOutcome
 
+        // 5. Mixed prescription check — reject individualized weight prescriptions.
         const uncompleted = freshWe.sets.filter(s => s.setType === 'working' && !s.completed)
+        const weightValues = uncompleted.map(s => (s.targetWeightKg != null ? Number(s.targetWeightKg) : null))
+        const uniqueWeightKeys = new Set(weightValues.map(w => (w != null ? String(w) : 'null')))
+        if (uniqueWeightKeys.size > 1) return 'mixed_prescriptions' as TxOutcome
+
+        const currentWeight = weightValues[0] ?? null  // uniform value (null or a single number)
+
+        // 6. Already-applied guard — idempotency for duplicate requests.
         const alreadyApplied = uncompleted.some(
           s => s.targetWeightKg != null && Math.abs(Number(s.targetWeightKg) - suggestedWeightKg) < 0.01
         )
         if (alreadyApplied) return 'alreadyApplied' as TxOutcome
 
-        await tx.workoutSet.updateMany({
-          where: { workoutExerciseId, setType: 'working', completed: false },
-          data:  { targetWeightKg: suggestedWeightKg },
-        })
-        return 'applied' as TxOutcome
-      })
-
-      if (outcome === 'completed') {
-        return Response.json({ error: 'Cannot apply progression to a completed workout' }, { status: 400 })
-      }
-      if (outcome === 'assigned') {
-        return Response.json({ error: 'Cannot apply progression to trainer-assigned workouts' }, { status: 400 })
-      }
-      if (outcome === 'stale') {
-        return Response.json({
-          error:   'stale_recommendation',
-          message: 'The prescription has changed since this recommendation was generated. Please refresh.',
-        }, { status: 409 })
-      }
-      if (outcome === 'alreadyApplied') {
-        return Response.json({ ok: true, alreadyApplied: true })
-      }
-      return Response.json({ ok: true, applied: 'weight', suggestedWeightKg })
-    }
-
-    if (recommendation.state === 'INCREASE_REPS' && suggestedReps != null) {
-      type TxOutcome = 'completed' | 'assigned' | 'stale' | 'alreadyApplied' | 'applied'
-      const outcome = await prisma.$transaction(async (tx) => {
-        const freshWe = await tx.workoutExercise.findUnique({
-          where: { id: workoutExerciseId },
-          select: {
-            workout: { select: { status: true, assignedById: true } },
-            sets: {
-              orderBy: { setNumber: 'asc' },
-              select: {
-                id: true, setNumber: true, setType: true,
-                targetWeightKg: true, targetReps: true,
-                targetRepsMin: true, targetRepsMax: true, completed: true,
-              },
-            },
+        // 7. Conditional update (optimistic lock).
+        // If any concurrent request already changed targetWeightKg, the WHERE clause
+        // won't match and count = 0 → concurrent_update.
+        // Only targetWeightKg is updated — targetReps/targetRepsMin/targetRepsMax are preserved.
+        const updated = await tx.workoutSet.updateMany({
+          where: {
+            workoutExerciseId,
+            setType:   'working',
+            completed: false,
+            targetWeightKg: currentWeight as (number | null | undefined),
           },
+          data: { targetWeightKg: suggestedWeightKg },
         })
+        if (updated.count === 0) return 'concurrent_update' as TxOutcome
 
-        if (!freshWe || freshWe.workout.status === 'completed') return 'completed' as TxOutcome
-        if (freshWe.workout.assignedById != null) return 'assigned' as TxOutcome
-
-        const serverFingerprint = fingerprintSets(freshWe.sets)
-        if (serverFingerprint !== prescriptionFingerprint) return 'stale' as TxOutcome
-
-        const uncompleted = freshWe.sets.filter(s => s.setType === 'working' && !s.completed)
-        const alreadyApplied = uncompleted.some(s => s.targetReps === suggestedReps)
-        if (alreadyApplied) return 'alreadyApplied' as TxOutcome
-
-        await tx.workoutSet.updateMany({
-          where: { workoutExerciseId, setType: 'working', completed: false },
-          data:  { targetReps: suggestedReps },
-        })
         return 'applied' as TxOutcome
-      })
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable })
+    } catch (err) {
+      // Prisma P2034: transaction conflict (serialization failure or deadlock).
+      // Treat as a concurrent update — the client should retry.
+      const prismaErr = err as { code?: string }
+      if (prismaErr?.code === 'P2034') {
+        return Response.json({
+          error:   'concurrent_update',
+          message: 'Another update occurred simultaneously. Please retry.',
+        }, { status: 409 })
+      }
+      throw err
+    }
 
-      if (outcome === 'completed') {
-        return Response.json({ error: 'Cannot apply progression to a completed workout' }, { status: 400 })
-      }
-      if (outcome === 'assigned') {
+    switch (outcome) {
+      case 'not_found':
+        return Response.json({ error: 'Not found' }, { status: 404 })
+      case 'ineligible':
+        return Response.json({
+          error:   'ineligible_workout',
+          message: 'Progression can only be applied to planned or in-progress personal workouts.',
+        }, { status: 409 })
+      case 'assigned':
         return Response.json({ error: 'Cannot apply progression to trainer-assigned workouts' }, { status: 400 })
-      }
-      if (outcome === 'stale') {
+      case 'paused':
+        return Response.json({
+          error:   'recommendation_changed',
+          message: 'Progression was paused. Please review the updated recommendation.',
+        }, { status: 409 })
+      case 'stale':
         return Response.json({
           error:   'stale_recommendation',
           message: 'The prescription has changed since this recommendation was generated. Please refresh.',
         }, { status: 409 })
-      }
-      if (outcome === 'alreadyApplied') {
+      case 'mixed_prescriptions':
+        return Response.json({
+          error:   'mixed_prescriptions',
+          message: 'Sets have individualized weight prescriptions. Apply progression manually.',
+        }, { status: 409 })
+      case 'alreadyApplied':
         return Response.json({ ok: true, alreadyApplied: true })
-      }
-      return Response.json({ ok: true, applied: 'reps', suggestedReps })
+      case 'concurrent_update':
+        return Response.json({
+          error:   'concurrent_update',
+          message: 'Another update occurred simultaneously. Please retry.',
+        }, { status: 409 })
+      case 'applied':
+        return Response.json({ ok: true, applied: 'weight', suggestedWeightKg })
     }
-
-    return Response.json({ ok: true, applied: null, state: recommendation.state })
   } catch {
     return Response.json({ error: 'Failed to apply progression' }, { status: 500 })
   }

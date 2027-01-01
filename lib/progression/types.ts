@@ -20,12 +20,20 @@ export interface CompletedSet {
   setType: string
   actualReps: number | null
   actualWeightKg: number | null
+  /** False = set was not logged (uncompleted). Undefined treated as true for backward compat. */
+  completed?: boolean
 }
 
 export interface ExerciseSession {
   workoutId: string
   completedAt: string   // ISO string
   sets: CompletedSet[]
+  /**
+   * The prescribed repsMin at query time (current value — per-session history is not stored).
+   * Used for REDUCE_WEIGHT comparability guard. Limitation: changes to targetRepsMin between
+   * historical sessions are undetectable without schema-level prescription history.
+   */
+  prescribedRepsMin?: number
 }
 
 export interface ProgressionInput {
@@ -37,4 +45,10 @@ export interface ProgressionInput {
   equipment: string
   paused: boolean                   // global or exercise-specific pause
   customIncrementKg?: number        // overrides equipment-based increment when set
+  /**
+   * Current prescribed weight from the uncompleted working sets (minimum when sets differ).
+   * When provided, INCREASE_WEIGHT is suppressed if the suggested weight ≤ this value,
+   * preventing a "recommendation" that is actually a reduction relative to the prescription.
+   */
+  currentPrescribedWeightKg?: number
 }
