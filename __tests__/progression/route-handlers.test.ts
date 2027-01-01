@@ -407,6 +407,72 @@ describe('Config PATCH — validation returns error status', () => {
   })
 })
 
+// ─── Regression: fixed-rep prescription comparability ────────────────────────
+
+describe('GET — fixed-rep prescription comparability (REDUCE_WEIGHT suppression)', () => {
+  test('returns MAINTAIN when historical sessions have different fixed-rep prescriptions', async () => {
+    // Reproduction:
+    //   Session 1: targetReps=6, actualReps=6, weight=60 kg (prescribedRepsMin/Max null)
+    //   Session 2: targetReps=8, actualReps=6, weight=60 kg (prescribedRepsMin/Max null)
+    //   Current prescription: 8–12 reps at 60 kg
+    // Both sessions are "below min" w.r.t. current repsMin=8.
+    // Different targetReps (6 vs 8) → incomparable prescriptions → MAINTAIN (not REDUCE_WEIGHT).
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+
+    // Current exercise: 8–12 rep range, no weight prescribed yet
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'in_progress', assignedById: null },
+      sets: [
+        { id: 's1', setNumber: 1, setType: 'working',
+          targetReps: null, targetRepsMin: 8, targetRepsMax: 12, targetWeightKg: null, completed: false },
+        { id: 's2', setNumber: 2, setType: 'working',
+          targetReps: null, targetRepsMin: 8, targetRepsMax: 12, targetWeightKg: null, completed: false },
+      ],
+    } as never)
+
+    // Historical sessions: both below min (actualReps=6 < repsMin=8),
+    // but with DIFFERENT fixed targetReps (6 vs 8) — incomparable prescriptions.
+    vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue([
+      {
+        exerciseId:   'bench-press',
+        trackingType: 'strength',
+        sets: [
+          { setNumber: 1, setType: 'working',
+            targetReps: 6, targetRepsMin: null, targetRepsMax: null,
+            actualReps: 6, actualWeightKg: 60, completed: true },
+          { setNumber: 2, setType: 'working',
+            targetReps: 6, targetRepsMin: null, targetRepsMax: null,
+            actualReps: 6, actualWeightKg: 60, completed: true },
+        ],
+        workout: { id: 'w2', completedAt: new Date('2026-01-02') },
+      },
+      {
+        exerciseId:   'bench-press',
+        trackingType: 'strength',
+        sets: [
+          { setNumber: 1, setType: 'working',
+            targetReps: 8, targetRepsMin: null, targetRepsMax: null,
+            actualReps: 6, actualWeightKg: 60, completed: true },
+          { setNumber: 2, setType: 'working',
+            targetReps: 8, targetRepsMin: null, targetRepsMax: null,
+            actualReps: 6, actualWeightKg: 60, completed: true },
+        ],
+        workout: { id: 'w1', completedAt: new Date('2026-01-01') },
+      },
+    ] as never)
+
+    const req = new Request('http://localhost/api/training/progression?workoutExerciseId=we-1')
+    const res = await progressionGET(req as never)
+    expect(res.status).toBe(200)
+    const body = await res.json() as { recommendation: { state: string } }
+    // Different fixed prescriptions (6 vs 8) → incomparable → must NOT return REDUCE_WEIGHT.
+    expect(body.recommendation.state).toBe('MAINTAIN')
+  })
+})
+
 // ─── Test 10: Session completeness filtering ──────────────────────────────────
 
 describe('GET — session completeness filtering', () => {

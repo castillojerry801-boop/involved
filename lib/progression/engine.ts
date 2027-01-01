@@ -9,6 +9,7 @@
 
 import { getWeightIncrement } from './increments'
 import { isPlateaued, PLATEAU_MIN_SESSIONS } from './plateau'
+import { effectiveRepRange } from './types'
 import type { ExerciseSession, ProgressionInput, ProgressionRecommendation } from './types'
 
 /**
@@ -184,20 +185,20 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
       && workingSets(prevSession).filter(s => s.completed !== false).every(s => (s.actualReps ?? 0) < repsMin)
 
     if (prevBelowMin) {
-      // Prescription comparability guard: both sessions should have been under the
-      // same rep prescription. Per-session prescription history is not stored in the
-      // DB so we compare the prescribedRepsMin attached at query time (current value).
-      // Limitation: undetectable if targetRepsMin changed between these sessions.
-      const lastPresMin = lastSession.prescribedRepsMin
-      const prevPresMin = prevSession.prescribedRepsMin
+      // Prescription comparability: normalize fixed reps to [N, N] before comparing.
+      // Both null = old data without prescription tracking (backward-compatible).
+      // One null vs one known = incomparable. Different ranges = prescription changed.
+      const lastRange = effectiveRepRange(lastSession)
+      const prevRange = effectiveRepRange(prevSession)
       const samePrescription =
-        (lastPresMin == null && prevPresMin == null) ||
-        (lastPresMin != null && prevPresMin != null && lastPresMin === prevPresMin)
+        (lastRange === null && prevRange === null) ||
+        (lastRange !== null && prevRange !== null &&
+          lastRange[0] === prevRange[0] && lastRange[1] === prevRange[1])
 
       if (!samePrescription) {
         return {
           state: 'MAINTAIN',
-          message: `Sets are below the ${repsMin} rep minimum. Maintain weight until prescription consistency is established.`,
+          message: 'Prescription changed between sessions. Cannot confirm reduction is appropriate.',
         }
       }
 

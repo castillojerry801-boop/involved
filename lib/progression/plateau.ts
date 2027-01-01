@@ -1,3 +1,4 @@
+import { effectiveRepRange } from './types'
 import type { ExerciseSession } from './types'
 
 export const PLATEAU_MIN_SESSIONS = 3
@@ -50,15 +51,15 @@ export function isPlateaued(sessions: ExerciseSession[], targetRepsMin: number):
   const refWeight = weights[0]!
   if (weights.some(w => Math.abs(w! - refWeight) > 0.01)) return false
 
-  // Prescription comparability: if any session carries prescribedRepsMin, all
-  // must share the same value. Mixed prescriptions mean the sessions are not
-  // directly comparable. When the field is absent on all sessions (old data),
-  // no check is performed (backward-compatible with pre-feature history).
-  const prescMinValues = recent.map(s => s.prescribedRepsMin)
-  const hasPrescInfo = prescMinValues.some(v => v != null)
-  if (hasPrescInfo) {
-    const first = prescMinValues[0]
-    if (prescMinValues.some(v => v !== first)) return false
+  // Prescription comparability: normalize fixed reps to [N, N] ranges.
+  // All null = old data (backward-compatible). Any null among known = incomparable.
+  // All must share the same effective range for the sessions to be comparable.
+  const prescRanges = recent.map(effectiveRepRange)
+  const allUnknown = prescRanges.every(r => r === null)
+  if (!allUnknown) {
+    if (prescRanges.some(r => r === null)) return false
+    const first = prescRanges[0]!
+    if (prescRanges.some(r => r![0] !== first[0] || r![1] !== first[1])) return false
   }
 
   const newestMax = Math.max(0, ...workingReps(recent[0]))

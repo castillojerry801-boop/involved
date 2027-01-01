@@ -57,3 +57,30 @@ export interface ProgressionInput {
    */
   currentPrescribedWeightKg?: number
 }
+
+/**
+ * Returns the effective rep range [min, max] for a session's historical prescription,
+ * normalizing a fixed-rep prescription (prescribedReps) to a symmetric [N, N] range.
+ *
+ * Returns null when no prescription information is available (old data / not tracked).
+ *
+ * Comparability rules for REDUCE_WEIGHT and plateau guards:
+ *   - Both null:      backward-compatible (old data without prescription tracking) — allow
+ *   - One null, one non-null: incomparable — suppress
+ *   - Both non-null, different: prescription changed — suppress
+ *   - Both non-null, equal:    comparable — allow
+ */
+export function effectiveRepRange(session: ExerciseSession): [number | null, number | null] | null {
+  const { prescribedRepsMin, prescribedRepsMax, prescribedReps } = session
+
+  // Fixed-rep prescription — normalize to symmetric [N, N] range.
+  if (prescribedReps != null) return [prescribedReps, prescribedReps]
+
+  // Range prescription — at least one bound present.
+  if (prescribedRepsMin != null || prescribedRepsMax != null) {
+    return [prescribedRepsMin ?? null, prescribedRepsMax ?? null]
+  }
+
+  // No prescription info (old data or field not populated).
+  return null
+}

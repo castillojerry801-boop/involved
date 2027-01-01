@@ -517,4 +517,43 @@ describe('REDUCE_WEIGHT prescription comparability', () => {
     const r = computeProgression(base({ sessions }))
     expect(r.state).toBe('REDUCE_WEIGHT')
   })
+
+  // Regression: fixed prescribedReps (targetReps) must be compared, not just prescribedRepsMin.
+  // When sessions have different fixed rep targets (prescribedRepsMin/Max are null),
+  // the prescriptions are incomparable — REDUCE_WEIGHT must be suppressed.
+  test('prescribedReps differs between sessions (both prescribedRepsMin null) → MAINTAIN', () => {
+    // Session 1 was prescribed 6 reps (targetReps=6, no range).
+    // Session 2 was prescribed 8 reps (targetReps=8, no range).
+    // Different fixed prescriptions → incomparable → MAINTAIN.
+    const sessions: ExerciseSession[] = [
+      { ...makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'),
+        prescribedRepsMin: null, prescribedRepsMax: null, prescribedReps: 6 },
+      { ...makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),
+        prescribedRepsMin: null, prescribedRepsMax: null, prescribedReps: 8 },
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('one session has prescribedReps, the other has all null → MAINTAIN (incomparable)', () => {
+    const sessions: ExerciseSession[] = [
+      { ...makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'),
+        prescribedRepsMin: null, prescribedRepsMax: null, prescribedReps: null },
+      { ...makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),
+        prescribedRepsMin: null, prescribedRepsMax: null, prescribedReps: 8 },
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('both sessions have matching prescribedReps (no range) → REDUCE_WEIGHT', () => {
+    const sessions: ExerciseSession[] = [
+      { ...makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'),
+        prescribedRepsMin: null, prescribedRepsMax: null, prescribedReps: 8 },
+      { ...makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),
+        prescribedRepsMin: null, prescribedRepsMax: null, prescribedReps: 8 },
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('REDUCE_WEIGHT')
+  })
 })
