@@ -31,6 +31,11 @@ vi.mock('@/lib/exercises', () => ({
   getExerciseById: vi.fn().mockReturnValue(undefined),
 }))
 
+// Mock the unified exercise resolver — returns null (equipment defaults to '')
+vi.mock('@/lib/ymove/resolver', () => ({
+  resolveExerciseMeta: vi.fn().mockResolvedValue(null),
+}))
+
 import { createClient } from '@/lib/supabase/server'
 import { GET as progressionGET } from '@/app/api/training/progression/route'
 import { GET as configGET, PATCH as configPATCH } from '@/app/api/training/progression/config/route'
@@ -475,7 +480,7 @@ describe('POST /api/training/progression/apply — fingerprint', () => {
       ],
       workout: { id: 'w1', completedAt: new Date('2026-01-01') },
     }] as never)
-    const correctFingerprint = fingerprintSets(mockSets)
+    const correctFingerprint = fingerprintSets(mockSets, 'bench-press')
     // workoutSet.updateMany must return count > 0 for the conditional update to succeed.
     const { prisma: p } = await import('@/lib/prisma')
     vi.mocked(p.workoutSet.updateMany).mockResolvedValue({ count: 1 } as never)
@@ -564,7 +569,7 @@ describe('POST /api/training/progression/apply — recommendation match', () => 
     authenticatedClient()
     await setupMatchTest()
     const { fingerprintSets } = await import('@/lib/progression/fingerprint')
-    const fp = fingerprintSets(mockSetsMatch)
+    const fp = fingerprintSets(mockSetsMatch, 'bench-press')
     // Server will compute INCREASE_WEIGHT; client sends MAINTAIN as expected.
     const req = makeRequest('http://localhost/api/training/progression/apply', {
       method: 'POST',
@@ -584,7 +589,7 @@ describe('POST /api/training/progression/apply — recommendation match', () => 
     authenticatedClient()
     await setupMatchTest()
     const { fingerprintSets } = await import('@/lib/progression/fingerprint')
-    const fp = fingerprintSets(mockSetsMatch)
+    const fp = fingerprintSets(mockSetsMatch, 'bench-press')
     // Server computes INCREASE_WEIGHT to 62.5 kg; client sends 65.0 as expected weight.
     const req = makeRequest('http://localhost/api/training/progression/apply', {
       method: 'POST',
@@ -608,7 +613,7 @@ describe('POST /api/training/progression/apply — recommendation match', () => 
     const { prisma: p } = await import('@/lib/prisma')
     // The conditional update must return count > 0 for the apply to succeed.
     vi.mocked(p.workoutSet.updateMany).mockResolvedValue({ count: 1 } as never)
-    const fp = fingerprintSets(mockSetsMatch)
+    const fp = fingerprintSets(mockSetsMatch, 'bench-press')
     // Server computes INCREASE_WEIGHT to 62.5 kg (60 + 2.5 barbell default).
     const req = makeRequest('http://localhost/api/training/progression/apply', {
       method: 'POST',

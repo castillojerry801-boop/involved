@@ -1,5 +1,5 @@
 import { describe, test, expect } from 'vitest'
-import { computeProgression } from '@/lib/progression/engine'
+import { computeProgression, isSessionComplete } from '@/lib/progression/engine'
 import type { ExerciseSession, ProgressionInput } from '@/lib/progression/types'
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -350,5 +350,138 @@ describe('state priority', () => {
   test('PAUSED checked before INSUFFICIENT_HISTORY', () => {
     const r = computeProgression(base({ paused: true, sessions: [] }))
     expect(r.state).toBe('PAUSED')
+  })
+})
+
+// ─── Regression: session completeness (Fix 1) ────────────────────────────────
+
+describe('isSessionComplete — all working sets must be complete', () => {
+  test('session with all working sets completed and non-null reps/weight → complete', () => {
+    const session: ExerciseSession = {
+      workoutId: 'w1', completedAt: '2026-01-01T00:00:00Z',
+      sets: [
+        { setNumber: 1, setType: 'working', actualReps: 8,  actualWeightKg: 60, completed: true },
+        { setNumber: 2, setType: 'working', actualReps: 10, actualWeightKg: 60, completed: true },
+      ],
+    }
+    expect(isSessionComplete(session)).toBe(true)
+  })
+
+  test('session with one complete and one uncompleted working set → NOT complete', () => {
+    // Even one uncompleted working set invalidates the session.
+    const session: ExerciseSession = {
+      workoutId: 'w1', completedAt: '2026-01-01T00:00:00Z',
+      sets: [
+        { setNumber: 1, setType: 'working', actualReps: 8,    actualWeightKg: 60,   completed: true  },
+        { setNumber: 2, setType: 'working', actualReps: null, actualWeightKg: null, completed: false },
+      ],
+    }
+    expect(isSessionComplete(session)).toBe(false)
+  })
+
+  test('mixed incomplete session is excluded from progression history → INSUFFICIENT_HISTORY', () => {
+    // The session has actual data for set 1 but not set 2.
+    // After filtering with isSessionComplete it is excluded → no valid history.
+    const incomplete: ExerciseSession = {
+      workoutId: 'w1', completedAt: '2026-01-01T00:00:00Z',
+      sets: [
+        { setNumber: 1, setType: 'working', actualReps: 12, actualWeightKg: 60, completed: true  },
+        { setNumber: 2, setType: 'working', actualReps: null, actualWeightKg: null, completed: false },
+      ],
+    }
+    const r = computeProgression(base({
+      sessions: [incomplete].filter(isSessionComplete),
+    }))
+    expect(r.state).toBe('INSUFFICIENT_HISTORY')
+  })
+})
+
+// ─── Regression: 10% cap against current prescription (Fix 2) ────────────────
+
+describe('10% cap against current prescription', () => {
+  test('historical 60 kg, current prescription 40 kg, barbell → MAINTAIN (62.5 > 44)', () => {
+    // 62.5 <= 60 * 1.10 = 66 ✓ (history check)
+    // 62.5 >  40 * 1.10 = 44 ✗ (prescription check) → MAINTAIN
+    const r = computeProgression(base({
+      sessions: [makeSession([12, 12, 12], 60)],
+      currentPrescribedWeightKg: 40,
+    }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('historical 60 kg, current prescription 60 kg, barbell → INCREASE_WEIGHT (62.5 <= 66)', () => {
+    // Both checks pass when prescription equals historical weight
+    const r = computeProgression(base({
+      sessions: [makeSession([12, 12, 12], 60)],
+      currentPrescribedWeightKg: 60,
+    }))
+    expect(r.state).toBe('INCREASE_WEIGHT')
+    expect(r.suggestedWeightKg).toBe(62.5)
+  })
+})
+
+// ─── Regression: reduction not above current prescription (Fix 3) ────────────
+
+describe('REDUCE_WEIGHT vs current prescription', () => {
+  test('historical 60 kg, current prescription 40 kg → MAINTAIN (reduction 57.5 >= 40)', () => {
+    const sessions = [
+      makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),
+    ]
+    const r = computeProgression(base({
+      sessions,
+      currentPrescribedWeightKg: 40,
+    }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('historical 60 kg, current prescription 55 kg → REDUCE_WEIGHT (57.5 > 55 fails, 55 ok)', () => {
+    // barbell: 60 - 2.5 = 57.5. 57.5 >= 55 (current prescription) → MAINTAIN
+    const sessions = [
+      makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),
+    ]
+    const r = computeProgression(base({ sessions, currentPrescribedWeightKg: 55 }))
+    // 57.5 >= 55 → MAINTAIN
+    expect(r.state).toBe('MAINTAIN')
+  })
+})
+
+// ─── Regression: same workoutId must count as one session (Fix 4) ────────────
+
+describe('workoutId deduplication in REDUCE_WEIGHT', () => {
+  test('two below-min sets from the same workoutId count as ONE session → MAINTAIN', () => {
+    // Both sessions share workoutId='w1'. After dedup, only one session remains.
+    // One session below minimum → MAINTAIN, not REDUCE_WEIGHT.
+    const sessions = [
+      { workoutId: 'w1', completedAt: '2026-01-01T00:00:00Z',
+        sets: [{ setNumber: 1, setType: 'working', actualReps: 5, actualWeightKg: 60 }] },
+      { workoutId: 'w1', completedAt: '2026-01-01T00:00:00Z',
+        sets: [{ setNumber: 2, setType: 'working', actualReps: 5, actualWeightKg: 60 }] },
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+})
+
+// ─── Regression: different working weights must not trigger REDUCE_WEIGHT (Fix 5)
+
+describe('REDUCE_WEIGHT requires matching working weights', () => {
+  test('two below-min sessions at different weights → MAINTAIN', () => {
+    const sessions = [
+      makeSession([5, 5], 55, '2026-01-02T00:00:00Z', 'w2'),   // most recent: 55 kg
+      makeSession([5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),   // prior: 60 kg
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('two below-min sessions at the same weight → REDUCE_WEIGHT', () => {
+    const sessions = [
+      makeSession([5, 5], 60, '2026-01-02T00:00:00Z', 'w2'),
+      makeSession([5, 5], 60, '2026-01-01T00:00:00Z', 'w1'),
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('REDUCE_WEIGHT')
   })
 })

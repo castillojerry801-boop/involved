@@ -33,7 +33,9 @@ const STATE_CONFIG: Partial<Record<ProgressionState, { label: string; icon: Reac
   PAUSED:          { label: 'Progression paused', icon: <Pause         className="size-3" />, color: 'text-zinc-400 dark:text-zinc-500 bg-zinc-50 dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700' },
 }
 
-const APPLY_STATES: Set<ProgressionState> = new Set(['INCREASE_WEIGHT', 'INCREASE_REPS', 'REDUCE_WEIGHT'])
+// INCREASE_REPS is advisory only — the Apply endpoint rejects it (400).
+// Only weight-change states show an Apply button.
+const APPLY_STATES: Set<ProgressionState> = new Set(['INCREASE_WEIGHT', 'REDUCE_WEIGHT'])
 
 export function ProgressionRecommendation({
   workoutExerciseId,
@@ -198,11 +200,12 @@ export function ProgressionRecommendation({
     setFeedback(null)
     try {
       const cfgRes = await fetch('/api/training/progression/config')
-      const cfg = await cfgRes.json() as { paused?: boolean; pausedExerciseIds?: string[] }
+      const cfg = await cfgRes.json() as { pausedExerciseIds?: string[] }
+      // Only update pausedExerciseIds — do not touch the global `paused` flag.
+      // Resuming a per-exercise pause must never disable global recovery mode.
       const updates: Record<string, unknown> = {
         pausedExerciseIds: (cfg.pausedExerciseIds ?? []).filter((id: string) => id !== exerciseId),
       }
-      if (cfg.paused) updates.paused = false
       await fetch('/api/training/progression/config', {
         method:  'PATCH',
         headers: { 'Content-Type': 'application/json' },

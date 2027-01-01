@@ -5,7 +5,7 @@ import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { computeProgression, isSessionComplete } from '@/lib/progression/engine'
 import { fingerprintSets } from '@/lib/progression/fingerprint'
-import { getExerciseById } from '@/lib/exercises'
+import { resolveExerciseMeta } from '@/lib/ymove/resolver'
 import type { CompletedSet, ExerciseSession, ProgressionState } from '@/lib/progression/types'
 
 // POST /api/training/progression/apply
@@ -92,7 +92,9 @@ export async function POST(req: NextRequest) {
     const targetRepsMin   = firstWorkingSet?.targetRepsMin ?? null
     const targetRepsMax   = firstWorkingSet?.targetRepsMax ?? null
     const targetReps      = firstWorkingSet?.targetReps    ?? null
-    const equipment       = getExerciseById(exerciseId)?.equipment ?? ''
+    // Resolve equipment through the unified resolver (handles YMove and custom exercises).
+    const exerciseMeta = await resolveExerciseMeta(exerciseId, user.id, prisma)
+    const equipment    = exerciseMeta?.equipment ?? ''
 
     // Current prescription weight from uncompleted working sets (conservative: use minimum).
     const uncompletedWorkingWeights = we.sets
@@ -266,6 +268,7 @@ export async function POST(req: NextRequest) {
         const freshWe = await tx.workoutExercise.findUnique({
           where: { id: workoutExerciseId },
           select: {
+            exerciseId: true,
             workout: { select: { userId: true, status: true, assignedById: true } },
             sets: {
               orderBy: { setNumber: 'asc' },
@@ -291,8 +294,9 @@ export async function POST(req: NextRequest) {
         const freshPaused = (freshConfig?.paused ?? false) || (freshConfig?.pausedExerciseIds?.includes(exerciseId) ?? false)
         if (freshPaused) return 'paused' as TxOutcome
 
-        // 4. Fingerprint check — detects any prescription change since the recommendation was fetched.
-        const serverFingerprint = fingerprintSets(freshWe.sets)
+        // 4. Fingerprint check — detects any prescription or exercise identity change.
+        // exerciseId is included in the hash so an exercise swap also invalidates the fingerprint.
+        const serverFingerprint = fingerprintSets(freshWe.sets, freshWe.exerciseId)
         if (serverFingerprint !== prescriptionFingerprint) return 'stale' as TxOutcome
 
         // 5. Mixed prescription check — reject individualized weight prescriptions.

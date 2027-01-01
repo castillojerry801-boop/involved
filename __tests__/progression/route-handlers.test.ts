@@ -33,6 +33,10 @@ vi.mock('@/lib/exercises', () => ({
   getExerciseById: vi.fn().mockReturnValue(undefined),
 }))
 
+vi.mock('@/lib/ymove/resolver', () => ({
+  resolveExerciseMeta: vi.fn().mockResolvedValue(null),
+}))
+
 import { createClient } from '@/lib/supabase/server'
 import { GET as progressionGET } from '@/app/api/training/progression/route'
 import { POST as applyPOST } from '@/app/api/training/progression/apply/route'
@@ -109,7 +113,7 @@ describe('Apply — mixed prescriptions', () => {
     } as never)
     vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue(historyHittingMax as never)
 
-    const fp = fingerprintSets(mixedSets)
+    const fp = fingerprintSets(mixedSets, 'bench-press')
     const res = await applyPOST(makePost({
       workoutExerciseId:       'we-1',
       prescriptionFingerprint: fp,
@@ -138,7 +142,7 @@ describe('Apply — INCREASE_REPS rejected', () => {
     // History that produces INCREASE_REPS (sets hit min = 8 but not max = 12)
     vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue(historyHittingMin as never)
 
-    const fp = fingerprintSets(uniformSets)
+    const fp = fingerprintSets(uniformSets, 'bench-press')
     const res = await applyPOST(makePost({
       workoutExerciseId:       'we-1',
       prescriptionFingerprint: fp,
@@ -210,7 +214,7 @@ describe('Apply — expectedState validation', () => {
     } as never)
     vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue(historyHittingMax as never)
 
-    const fp = fingerprintSets(uniformSets)
+    const fp = fingerprintSets(uniformSets, 'bench-press')
     const res = await applyPOST(makePost({
       workoutExerciseId:       'we-1',
       prescriptionFingerprint: fp,
@@ -234,7 +238,7 @@ describe('Apply — expectedState validation', () => {
     } as never)
     vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue(historyHittingMax as never)
 
-    const fp = fingerprintSets(uniformSets)
+    const fp = fingerprintSets(uniformSets, 'bench-press')
     const res = await applyPOST(makePost({
       workoutExerciseId:       'we-1',
       prescriptionFingerprint: fp,
@@ -305,7 +309,7 @@ describe('Apply — concurrent update guard', () => {
     // Simulate concurrent update: the conditional WHERE matched 0 rows.
     vi.mocked(prisma.workoutSet.updateMany).mockResolvedValue({ count: 0 } as never)
 
-    const fp = fingerprintSets(uniformSets)
+    const fp = fingerprintSets(uniformSets, 'bench-press')
     const res = await applyPOST(makePost({
       workoutExerciseId:       'we-1',
       prescriptionFingerprint: fp,

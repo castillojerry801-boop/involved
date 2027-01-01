@@ -4,7 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { computeProgression, isSessionComplete } from '@/lib/progression/engine'
 import { fingerprintSets } from '@/lib/progression/fingerprint'
-import { getExerciseById } from '@/lib/exercises'
+import { resolveExerciseMeta } from '@/lib/ymove/resolver'
 import type { CompletedSet, ExerciseSession } from '@/lib/progression/types'
 
 // GET /api/training/progression?workoutExerciseId=<uuid>
@@ -75,7 +75,7 @@ export async function GET(req: NextRequest) {
     const targetRepsMin    = firstWorkingSet?.targetRepsMin  ?? null
     const targetRepsMax    = firstWorkingSet?.targetRepsMax  ?? null
     const targetReps       = firstWorkingSet?.targetReps     ?? null
-    const prescriptionFingerprint = fingerprintSets(we.sets)
+    const prescriptionFingerprint = fingerprintSets(we.sets, exerciseId)
 
     // Compute the current prescribed weight from uncompleted working sets.
     // When sets have mixed targetWeightKg, use the minimum (conservative).
@@ -86,8 +86,10 @@ export async function GET(req: NextRequest) {
       ? Math.min(...uncompletedWorkingWeights)
       : undefined
 
-    // Look up equipment from the exercise catalog (static metadata, not user data).
-    const equipment = getExerciseById(exerciseId)?.equipment ?? ''
+    // Resolve equipment through the unified resolver (handles static catalog,
+    // YMove exercises and custom exercises).
+    const exerciseMeta = await resolveExerciseMeta(exerciseId, user.id, prisma)
+    const equipment = exerciseMeta?.equipment ?? ''
 
     // Load pause configuration.
     // A config load failure returns INSUFFICIENT_HISTORY rather than silently

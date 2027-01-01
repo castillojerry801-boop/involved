@@ -12,16 +12,19 @@ import { isPlateaued, PLATEAU_MIN_SESSIONS } from './plateau'
 import type { ExerciseSession, ProgressionInput, ProgressionRecommendation } from './types'
 
 /**
- * Returns true when a session has at least one working set that was actually
- * completed (logged) with a non-null actual weight. Sessions where the user
- * recorded no actual data are not useful for progression decisions.
+ * Returns true when EVERY working set in the session was actually completed
+ * (logged) with non-null actual reps AND weight. A session is not considered
+ * complete if any working set is missing logged data — even one uncompleted
+ * working set invalidates the session for progression purposes.
  * `completed !== false` treats undefined as true for backward compatibility
  * with test fixtures that predate the `completed` field.
  */
 export function isSessionComplete(session: ExerciseSession): boolean {
-  return session.sets
-    .filter(s => s.setType === 'working')
-    .some(s => s.completed !== false && s.actualWeightKg != null)
+  const working = session.sets.filter(s => s.setType === 'working')
+  if (working.length === 0) return false
+  return working.every(
+    s => s.completed !== false && s.actualReps !== null && s.actualWeightKg !== null,
+  )
 }
 
 // Only strength (barbell / cable / machine / dumbbell) supports weight-based
@@ -79,7 +82,17 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
     }
   }
 
-  const lastSession = validSessions[0]
+  // Deduplicate by workoutId: each workout counts as exactly one session.
+  // Prevents two workoutExercise rows for the same workout (e.g. exercise added
+  // twice) from being counted as two separate sessions.
+  const seenWorkoutIds = new Set<string>()
+  const uniqueSessions = validSessions.filter(s => {
+    if (seenWorkoutIds.has(s.workoutId)) return false
+    seenWorkoutIds.add(s.workoutId)
+    return true
+  })
+
+  const lastSession = uniqueSessions[0]
   const lastWorkingSets = workingSets(lastSession)
 
   // If the last session used different weights across working sets, the engine
@@ -119,6 +132,21 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
       suggestedWeightKg = rawProposed
     }
 
+    // 10% cap also applies relative to the current prescription.
+    // If the suggested weight exceeds 10% above the current prescribed weight,
+    // the jump from the user's actual starting point would be too large.
+    if (
+      suggestedWeightKg != null &&
+      currentPrescribedWeightKg != null &&
+      currentPrescribedWeightKg > 0 &&
+      suggestedWeightKg > currentPrescribedWeightKg * 1.10
+    ) {
+      return {
+        state: 'MAINTAIN',
+        message: 'Suggested increase exceeds 10% of the current prescription.',
+      }
+    }
+
     // Guard: if the suggested weight is at or below the current prescription,
     // the "increase" would actually be a reduction or no-op. Maintain instead.
     if (
@@ -143,7 +171,7 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
   }
 
   if (allBelowMin) {
-    if (isPlateaued(validSessions, repsMin)) {
+    if (isPlateaued(uniqueSessions, repsMin)) {
       return {
         state: 'PLATEAU',
         message: `Sets have been below ${repsMin} reps for ${PLATEAU_MIN_SESSIONS}+ sessions with no improvement. Consider reducing weight or deloading.`,
@@ -151,7 +179,7 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
     }
 
     // Require 2 consecutive sessions below minimum before recommending weight reduction.
-    const prevSession = validSessions[1]
+    const prevSession = uniqueSessions[1]
     const prevBelowMin = prevSession != null
       && workingSets(prevSession).filter(s => s.completed !== false).every(s => (s.actualReps ?? 0) < repsMin)
 
@@ -173,9 +201,29 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
         }
       }
 
+      // Both sessions must have used the same working weight to be comparable.
+      // Different weights mean different loading contexts — not directly comparable.
+      const prevWeight = sessionWorkingWeight(prevSession)
+      if (prevWeight === 'mixed' || prevWeight !== lastWeight) {
+        return {
+          state: 'MAINTAIN',
+          message: 'Working weights differ across consecutive sessions. Maintain current weight.',
+        }
+      }
+
       const suggestedWeightKg = lastWeight != null
         ? Math.max(0, roundToIncrement(lastWeight - increment, increment))
         : undefined
+
+      // Guard: if the suggested reduction is at or above the current prescription,
+      // the prescription is already at or below it — no change needed.
+      if (suggestedWeightKg != null && currentPrescribedWeightKg != null && suggestedWeightKg >= currentPrescribedWeightKg) {
+        return {
+          state: 'MAINTAIN',
+          message: 'Suggested reduction is at or above the current prescription. Maintain or reduce manually.',
+        }
+      }
+
       return {
         state: 'REDUCE_WEIGHT',
         suggestedWeightKg,
