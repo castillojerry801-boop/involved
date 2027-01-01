@@ -1,6 +1,7 @@
 'use client'
 
-import { useState, useRef, useEffect } from 'react'
+import { useState, useRef, useEffect, type MutableRefObject } from 'react'
+import { commitDraftCount, resizeSets } from '@/lib/training/numeric-input-draft'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
@@ -135,11 +136,13 @@ function ExerciseCard({
   unit,
   onChange,
   onRemove,
+  numSetsDraftRef,
 }: {
   ex: ExerciseDraft
   unit: 'kg' | 'lbs'
   onChange: (patch: Partial<ExerciseDraft>) => void
   onRemove: () => void
+  numSetsDraftRef?: MutableRefObject<string | null>
 }) {
   const [numSets, setNumSets]         = useState(Math.max(ex.sets.length, 1))
   const [repsMin, setRepsMin]         = useState(ex.sets[0]?.targetRepsMin ?? 8)
@@ -165,6 +168,17 @@ function ExerciseCard({
     const rest = patch.rest !== undefined ? patch.rest : restSec
     const prog = patch.prog !== undefined ? patch.prog : progressive
     const eKg  = 'eKg' in patch ? patch.eKg : endWeightKg
+
+    // Count-only change: preserve existing individual set prescriptions.
+    const countOnly = 'n' in patch && !('rMin' in patch) && !('rMax' in patch) &&
+      !('wKg' in patch) && patch.rest === undefined && patch.prog === undefined && !('eKg' in patch)
+    if (countOnly) {
+      onChange({ sets: resizeSets(ex.sets, n, () => ({
+        targetRepsMin: repsMin, targetRepsMax: repsMax,
+        targetWeightKg: weightKg, restSeconds: restSec,
+      })) })
+      return
+    }
     onChange({ sets: buildSets(n, rMin, rMax, wKg, rest, prog, eKg) })
   }
 
@@ -201,16 +215,21 @@ function ExerciseCard({
                 type="number"
                 min={1}
                 value={numSetsDraft ?? String(numSets)}
-                onChange={e => setNumSetsDraft(e.target.value)}
+                onChange={e => {
+                  if (numSetsDraftRef) numSetsDraftRef.current = e.target.value
+                  setNumSetsDraft(e.target.value)
+                }}
                 onBlur={() => {
-                  const parsed = Math.max(1, parseInt(numSetsDraft ?? '', 10))
-                  if (!isNaN(parsed)) { setNumSets(parsed); push({ n: parsed }) }
+                  const committed = commitDraftCount(numSetsDraft, numSets, 1, 20)
+                  if (committed !== numSets) { setNumSets(committed); push({ n: committed }) }
+                  if (numSetsDraftRef) numSetsDraftRef.current = null
                   setNumSetsDraft(null)
                 }}
                 onKeyDown={e => {
                   if (e.key === 'Enter') {
-                    const parsed = Math.max(1, parseInt(numSetsDraft ?? '', 10))
-                    if (!isNaN(parsed)) { setNumSets(parsed); push({ n: parsed }) }
+                    const committed = commitDraftCount(numSetsDraft, numSets, 1, 20)
+                    if (committed !== numSets) { setNumSets(committed); push({ n: committed }) }
+                    if (numSetsDraftRef) numSetsDraftRef.current = null
                     setNumSetsDraft(null)
                     e.currentTarget.blur()
                   }
@@ -228,14 +247,14 @@ function ExerciseCard({
                   value={repsMinDraft ?? String(repsMin)}
                   onChange={e => setRepsMinDraft(e.target.value)}
                   onBlur={() => {
-                    const parsed = parseInt(repsMinDraft ?? '', 10)
-                    if (!isNaN(parsed) && parsed >= 1) { setRepsMin(parsed); push({ rMin: parsed }) }
+                    const committed = commitDraftCount(repsMinDraft, repsMin, 1, 999)
+                    if (committed !== repsMin) { setRepsMin(committed); push({ rMin: committed }) }
                     setRepsMinDraft(null)
                   }}
                   onKeyDown={e => {
                     if (e.key === 'Enter') {
-                      const parsed = parseInt(repsMinDraft ?? '', 10)
-                      if (!isNaN(parsed) && parsed >= 1) { setRepsMin(parsed); push({ rMin: parsed }) }
+                      const committed = commitDraftCount(repsMinDraft, repsMin, 1, 999)
+                      if (committed !== repsMin) { setRepsMin(committed); push({ rMin: committed }) }
                       setRepsMinDraft(null)
                       e.currentTarget.blur()
                     }
@@ -250,14 +269,14 @@ function ExerciseCard({
                   value={repsMaxDraft ?? String(repsMax)}
                   onChange={e => setRepsMaxDraft(e.target.value)}
                   onBlur={() => {
-                    const parsed = parseInt(repsMaxDraft ?? '', 10)
-                    if (!isNaN(parsed) && parsed >= 1) { setRepsMax(parsed); push({ rMax: parsed }) }
+                    const committed = commitDraftCount(repsMaxDraft, repsMax, 1, 999)
+                    if (committed !== repsMax) { setRepsMax(committed); push({ rMax: committed }) }
                     setRepsMaxDraft(null)
                   }}
                   onKeyDown={e => {
                     if (e.key === 'Enter') {
-                      const parsed = parseInt(repsMaxDraft ?? '', 10)
-                      if (!isNaN(parsed) && parsed >= 1) { setRepsMax(parsed); push({ rMax: parsed }) }
+                      const committed = commitDraftCount(repsMaxDraft, repsMax, 1, 999)
+                      if (committed !== repsMax) { setRepsMax(committed); push({ rMax: committed }) }
                       setRepsMaxDraft(null)
                       e.currentTarget.blur()
                     }
@@ -625,6 +644,8 @@ export function ProgramBuilderForm({
   const { unit }                              = useWeightUnit()
   const [saving, setSaving]                   = useState(false)
   const [error, setError]                     = useState<string | null>(null)
+  // Per-exercise refs for synchronous draft reads in handleSave (keyed by ex.id)
+  const numSetsDraftRefs                      = useRef<Record<string, MutableRefObject<string | null>>>({})
 
   function addDay() {
     setDays(prev => [...prev, {
@@ -673,14 +694,33 @@ export function ProgramBuilderForm({
     setSaving(true)
     setError(null)
 
+    // Resolve any in-flight numSets drafts (user may have typed without blurring before Save)
+    const effectiveDays = days.map(day => ({
+      ...day,
+      exercises: day.exercises.map(ex => {
+        const draft = numSetsDraftRefs.current[ex.id]?.current ?? null
+        const committed = commitDraftCount(draft, ex.sets.length, 1, 20)
+        if (committed === ex.sets.length) return ex
+        return {
+          ...ex,
+          sets: resizeSets(ex.sets, committed, () => ({
+            targetRepsMin:  ex.sets[0]?.targetRepsMin,
+            targetRepsMax:  ex.sets[0]?.targetRepsMax,
+            targetWeightKg: ex.sets[0]?.targetWeightKg,
+            restSeconds:    ex.sets[0]?.restSeconds,
+          })),
+        }
+      }),
+    }))
+
     const body: SaveProgramBody = {
       name:            name.trim(),
       description:     description.trim() || undefined,
       level:           level || undefined,
       durationWeeks:   durationWeeks ? Number(durationWeeks) : undefined,
       sessionsPerWeek: sessionsPerWeek ? Number(sessionsPerWeek) : undefined,
-      days: days.map((day, di) => ({
-        name:      days.length === 1 ? name.trim() : day.name,
+      days: effectiveDays.map((day, di) => ({
+        name:      effectiveDays.length === 1 ? name.trim() : day.name,
         sortOrder: di,
         exercises: day.exercises.map((ex, ei) => ({
           exerciseId:   ex.exerciseId,
@@ -808,15 +848,21 @@ export function ProgramBuilderForm({
 
             {day.expanded && (
               <div className="p-4 space-y-3">
-                {day.exercises.map(ex => (
-                  <ExerciseCard
-                    key={ex.id}
-                    ex={ex}
-                    unit={unit}
-                    onChange={patch => patchExercise(day.id, ex.id, patch)}
-                    onRemove={() => removeExercise(day.id, ex.id)}
-                  />
-                ))}
+                {day.exercises.map(ex => {
+                  // Lazily create a stable ref object for each exercise so handleSave
+                  // can read in-flight drafts synchronously without relying on blur.
+                  numSetsDraftRefs.current[ex.id] ??= { current: null }
+                  return (
+                    <ExerciseCard
+                      key={ex.id}
+                      ex={ex}
+                      unit={unit}
+                      onChange={patch => patchExercise(day.id, ex.id, patch)}
+                      onRemove={() => removeExercise(day.id, ex.id)}
+                      numSetsDraftRef={numSetsDraftRefs.current[ex.id]}
+                    />
+                  )
+                })}
                 <ExercisePicker onSelect={ex => addExercise(day.id, ex)} />
               </div>
             )}

@@ -106,3 +106,57 @@ describe('sessionHasActualData', () => {
     expect(best?.sets[0].actualReps).toBe(11)
   })
 })
+
+describe('per-exercise history isolation', () => {
+  it('blank sessions for one exercise do not prevent history for another', () => {
+    // Simulates two independent per-exercise query results (take: 5 each).
+    // Without isolation, a global take:6 (2 exercises × 3) would be exhausted
+    // by exerciseA's 3 blank sessions before exerciseB's data is reached.
+    const exerciseAHistory = [
+      { sets: [makeSet(), makeSet()] },  // blank (voice complete_set)
+      { sets: [makeSet(), makeSet()] },  // blank
+      { sets: [makeSet(), makeSet()] },  // blank
+      { sets: [makeSet({ actualReps: 8, actualWeightKg: 60 })] },  // has data — session 4
+    ]
+    const exerciseBHistory = [
+      { sets: [makeSet({ actualReps: 10, actualWeightKg: 40 })] },  // has data
+    ]
+
+    const bestA = exerciseAHistory.find(s => sessionHasActualData(s.sets))
+    const bestB = exerciseBHistory.find(s => sessionHasActualData(s.sets))
+
+    expect(bestA?.sets[0].actualReps).toBe(8)
+    expect(bestB?.sets[0].actualReps).toBe(10)
+  })
+
+  it('returns undefined when an exercise has no sessions with actual data', () => {
+    const history = [
+      { sets: [makeSet()] },
+      { sets: [makeSet()] },
+    ]
+    const best = history.find(s => sessionHasActualData(s.sets))
+    expect(best).toBeUndefined()
+  })
+
+  it('finds real session after multiple consecutive blank sessions (take:5 lookback)', () => {
+    // Old global-take approach would exhaust the budget before reaching this session.
+    // Per-exercise take:5 finds it as long as it falls within 5 most recent.
+    const history = [
+      { sets: [makeSet()] },  // blank 1
+      { sets: [makeSet()] },  // blank 2
+      { sets: [makeSet()] },  // blank 3
+      { sets: [makeSet({ actualReps: 8, actualWeightKg: 50 })] },  // real — position 4
+    ]
+    const found = history.slice(0, 5).find(s => sessionHasActualData(s.sets))
+    expect(found).toBeDefined()
+    expect(found?.sets[0].actualReps).toBe(8)
+  })
+
+  it('misses real session beyond the 5-session lookback window', () => {
+    // Expected behavior: history older than 5 sessions is not returned.
+    const history = Array.from({ length: 5 }, () => ({ sets: [makeSet()] }))
+    history.push({ sets: [makeSet({ actualReps: 10 })] })  // session 6 — out of window
+    const found = history.slice(0, 5).find(s => sessionHasActualData(s.sets))
+    expect(found).toBeUndefined()
+  })
+})

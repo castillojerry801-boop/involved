@@ -1,7 +1,8 @@
 'use client'
 
 import { cleanGroups, groupId, groupLabel, toggleLink } from '@/lib/training/groups'
-import { useId, useState } from 'react'
+import { commitDraftCount, resizeSets } from '@/lib/training/numeric-input-draft'
+import { useId, useRef, useState } from 'react'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import Link from 'next/link'
 import { ArrowLeft, ArrowLeftRight, Plus, Trash2, Copy, Loader2, Calendar } from 'lucide-react'
@@ -98,10 +99,14 @@ function PrescriptionEditor({
   prescription,
   onChange,
   trackingType,
+  exKey,
+  setsDraftMap,
 }: {
   prescription: QuickPrescription
   onChange: (p: QuickPrescription) => void
   trackingType: string
+  exKey?: string
+  setsDraftMap?: React.MutableRefObject<Record<string, string | null>>
 }) {
   const showWeight = ['strength', 'assisted', 'carry'].includes(trackingType)
   const showReps = !['cardio', 'isometric'].includes(trackingType)
@@ -119,8 +124,9 @@ function PrescriptionEditor({
   const durationInputClass = 'w-14 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1.5 text-xs text-center text-zinc-900 dark:text-white focus:outline-none'
 
   function commitSets(draft: string | null) {
-    const parsed = parseInt(draft ?? '', 10)
-    if (!isNaN(parsed) && parsed >= 1 && parsed <= 20) u('sets', parsed)
+    const committed = commitDraftCount(draft, prescription.sets, 1, 20)
+    if (committed !== prescription.sets) u('sets', committed)
+    if (exKey && setsDraftMap) setsDraftMap.current[exKey] = null
     setSetsDraft(null)
   }
 
@@ -133,7 +139,10 @@ function PrescriptionEditor({
             min={1}
             max={20}
             value={setsDraft ?? String(prescription.sets)}
-            onChange={e => setSetsDraft(e.target.value)}
+            onChange={e => {
+              if (exKey && setsDraftMap) setsDraftMap.current[exKey] = e.target.value
+              setSetsDraft(e.target.value)
+            }}
             onBlur={() => commitSets(setsDraft)}
             onKeyDown={e => { if (e.key === 'Enter') { commitSets(setsDraft); e.currentTarget.blur() } }}
             onFocus={e => e.currentTarget.select()}
@@ -372,6 +381,7 @@ function ExerciseCard({
   onPrescriptionChange,
   onSetsChange,
   onToggleAdvanced,
+  setsDraftMap,
 }: {
   ex: ProgramExercise
   prescription: QuickPrescription
@@ -381,6 +391,7 @@ function ExerciseCard({
   onPrescriptionChange: (p: QuickPrescription) => void
   onSetsChange: (sets: ProgramSet[]) => void
   onToggleAdvanced: () => void
+  setsDraftMap?: React.MutableRefObject<Record<string, string | null>>
 }) {
   const { unit: distanceUnit } = useDistanceUnit()
   const weeklyTargets = ex.weekProgressions?.length
@@ -441,6 +452,8 @@ function ExerciseCard({
           prescription={prescription}
           onChange={onPrescriptionChange}
           trackingType={ex.trackingType}
+          exKey={ex.key}
+          setsDraftMap={setsDraftMap}
         />
       )}
       {weeklyTargets.length > 0 && (
@@ -495,6 +508,8 @@ export default function ProgramBuilder({
     initialDays ?? [{ key: 'day-0', name: 'Day 1', weekday: null, focus: '', exercises: [] }]
   )
   const [roundDrafts, setRoundDrafts] = useState<Record<string, string | null>>({})
+  const roundDraftRefs = useRef<Record<string, string | null>>({})
+  const setsDraftMap = useRef<Record<string, string | null>>({})
   const [weekdayMode, setWeekdayMode] = useState(() => {
     if (!initialDays) return true  // new programs default to weekly schedule
     return initialDays.some(d => d.weekday != null)
@@ -637,15 +652,39 @@ export default function ProgramBuilder({
   }
 
   const updatePrescription = (dayKey: string, exKey: string, p: QuickPrescription) => {
+    const prevP = prescriptions[exKey]
     setPrescriptions(prev => ({ ...prev, [exKey]: p }))
     if (!advancedMode.has(exKey)) {
-      const newSets = quickEntryToSets(p).map(fromSetInput)
-      setDays(prev => prev.map(d =>
-        d.key === dayKey ? {
+      // When only the set count changes, preserve existing individual set prescriptions.
+      const isCountOnly = prevP &&
+        p.sets !== prevP.sets &&
+        p.repsMin === prevP.repsMin && p.repsMax === prevP.repsMax &&
+        p.rest === prevP.rest && p.baseWeightKg === prevP.baseWeightKg &&
+        p.progressionMode === prevP.progressionMode &&
+        p.progressionStep === prevP.progressionStep &&
+        p.duration === prevP.duration
+      setDays(prev => prev.map(d => {
+        if (d.key !== dayKey) return d
+        return {
           ...d,
-          exercises: d.exercises.map(e => e.key === exKey ? { ...e, sets: newSets, restSeconds: p.rest } : e),
-        } : d
-      ))
+          exercises: d.exercises.map(e => {
+            if (e.key !== exKey) return e
+            const newSets = isCountOnly
+              ? resizeSets(e.sets, p.sets, () => ({
+                  setType: 'working' as const,
+                  targetRepsMin: p.repsMin ?? 8,
+                  targetRepsMax: p.repsMax ?? 12,
+                  targetWeightKg: null,
+                  targetDurationSeconds: null,
+                  targetDistanceM: null,
+                  restSeconds: p.rest,
+                  notes: null,
+                }))
+              : quickEntryToSets(p).map(fromSetInput)
+            return { ...e, sets: newSets, restSeconds: p.rest }
+          }),
+        }
+      }))
     }
   }
 
@@ -699,7 +738,32 @@ export default function ProgramBuilder({
     setSaving(true)
     setError('')
     try {
-      await onSave(name, description, days)
+      // Resolve pending set-count drafts synchronously before reading from state.
+      const effectiveDays = days.map(day => ({
+        ...day,
+        exercises: day.exercises.map(ex => {
+          if (advancedMode.has(ex.key)) return ex
+          const draft = setsDraftMap.current[ex.key] ?? null
+          if (draft === null) return ex
+          const p = prescriptions[ex.key] ?? defaultPrescription(ex.trackingType)
+          const committed = commitDraftCount(draft, p.sets, 1, 20)
+          if (committed === p.sets) return ex
+          return {
+            ...ex,
+            sets: resizeSets(ex.sets, committed, () => ({
+              setType: 'working' as const,
+              targetRepsMin: p.repsMin ?? 8,
+              targetRepsMax: p.repsMax ?? 12,
+              targetWeightKg: null,
+              targetDurationSeconds: null,
+              targetDistanceM: null,
+              restSeconds: p.rest,
+              notes: null,
+            })),
+          }
+        }),
+      }))
+      await onSave(name, description, effectiveDays)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save program')
     } finally {
@@ -841,19 +905,30 @@ export default function ProgramBuilder({
                         placeholder="Mixed"
                         value={roundDrafts[`${day.key}-${group}`] ?? (members.every(m=>m.sets.length===ex.sets.length)?String(ex.sets.length):'')}
                         onFocus={e=>e.currentTarget.select()}
-                        onChange={e=>setRoundDrafts(prev=>({...prev,[`${day.key}-${group}`]:e.target.value}))}
+                        onChange={e=>{
+                          roundDraftRefs.current[`${day.key}-${group}`]=e.target.value
+                          setRoundDrafts(prev=>({...prev,[`${day.key}-${group}`]:e.target.value}))
+                        }}
                         onBlur={()=>{
-                          const draft=roundDrafts[`${day.key}-${group}`]
-                          const parsed=parseInt(draft??'',10)
-                          if(!isNaN(parsed)&&parsed>=1&&parsed<=50)changeGroup(day,group,'rounds',parsed)
-                          setRoundDrafts(prev=>({...prev,[`${day.key}-${group}`]:null}))
+                          const key=`${day.key}-${group}`
+                          const draft=roundDrafts[key]
+                          const currentRounds=members.every(m=>m.sets.length===ex.sets.length)?ex.sets.length:NaN
+                          const committed=commitDraftCount(draft,isNaN(currentRounds)?1:currentRounds,1,20)
+                          if(!isNaN(currentRounds)&&committed!==currentRounds)changeGroup(day,group,'rounds',committed)
+                          else if(isNaN(currentRounds)){const p=parseInt(draft??'',10);if(!isNaN(p)&&p>=1&&p<=20)changeGroup(day,group,'rounds',p)}
+                          roundDraftRefs.current[key]=null
+                          setRoundDrafts(prev=>({...prev,[key]:null}))
                         }}
                         onKeyDown={e=>{
                           if(e.key==='Enter'){
-                            const draft=roundDrafts[`${day.key}-${group}`]
-                            const parsed=parseInt(draft??'',10)
-                            if(!isNaN(parsed)&&parsed>=1&&parsed<=50)changeGroup(day,group,'rounds',parsed)
-                            setRoundDrafts(prev=>({...prev,[`${day.key}-${group}`]:null}))
+                            const key=`${day.key}-${group}`
+                            const draft=roundDrafts[key]
+                            const currentRounds=members.every(m=>m.sets.length===ex.sets.length)?ex.sets.length:NaN
+                            const committed=commitDraftCount(draft,isNaN(currentRounds)?1:currentRounds,1,20)
+                            if(!isNaN(currentRounds)&&committed!==currentRounds)changeGroup(day,group,'rounds',committed)
+                            else if(isNaN(currentRounds)){const p=parseInt(draft??'',10);if(!isNaN(p)&&p>=1&&p<=20)changeGroup(day,group,'rounds',p)}
+                            roundDraftRefs.current[key]=null
+                            setRoundDrafts(prev=>({...prev,[key]:null}))
                             e.currentTarget.blur()
                           }
                         }}/></label>
@@ -873,6 +948,7 @@ export default function ProgramBuilder({
                   onPrescriptionChange={p => updatePrescription(day.key, ex.key, p)}
                   onSetsChange={sets => updateSets(day.key, ex.key, sets)}
                   onToggleAdvanced={() => toggleAdvanced(day.key, ex.key)}
+                  setsDraftMap={setsDraftMap}
                 />
                 </div>
               })}

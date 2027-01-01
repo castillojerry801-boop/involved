@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { commitDraftCount } from '@/lib/training/numeric-input-draft'
+import { commitDraftCount, resizeSets } from '@/lib/training/numeric-input-draft'
 
 describe('commitDraftCount', () => {
   it('reverts to current when draft is empty string', () => {
@@ -47,6 +47,22 @@ describe('commitDraftCount', () => {
     expect(commitDraftCount('51', 3, 1, 50)).toBe(3)
     expect(commitDraftCount('', 3, 1, 50)).toBe(3)
   })
+
+  it('reverts when draft is fractional ("3.5")', () => {
+    expect(commitDraftCount('3.5', 3, 1, 20)).toBe(3)
+  })
+
+  it('reverts when draft has non-numeric suffix ("3abc")', () => {
+    expect(commitDraftCount('3abc', 3, 1, 20)).toBe(3)
+  })
+
+  it('reverts when draft has embedded space ("3 5")', () => {
+    expect(commitDraftCount('3 5', 3, 1, 20)).toBe(3)
+  })
+
+  it('reverts when draft has comma separator ("3,5")', () => {
+    expect(commitDraftCount('3,5', 3, 1, 20)).toBe(3)
+  })
 })
 
 describe('set array preservation on count change', () => {
@@ -57,17 +73,8 @@ describe('set array preservation on count change', () => {
     targetRepsMax: number | null
   }
 
-  function resizeSets(sets: SetDraft[], newCount: number): SetDraft[] {
-    if (newCount === sets.length) return sets
-    if (newCount < sets.length) return sets.slice(0, newCount).map((s, i) => ({ ...s, setNumber: i + 1 }))
-    const last = sets[sets.length - 1] ?? { setNumber: 1, targetWeightKg: null, targetRepsMin: 8, targetRepsMax: 12 }
-    return [
-      ...sets,
-      ...Array.from({ length: newCount - sets.length }, (_, i) => ({
-        ...last,
-        setNumber: sets.length + i + 1,
-      })),
-    ]
+  function makeDefault(): Omit<SetDraft, 'setNumber'> {
+    return { targetWeightKg: null, targetRepsMin: 8, targetRepsMax: 12 }
   }
 
   it('preserves existing set prescriptions when increasing count', () => {
@@ -76,12 +83,24 @@ describe('set array preservation on count change', () => {
       { setNumber: 2, targetWeightKg: 55, targetRepsMin: 8, targetRepsMax: 12 },
       { setNumber: 3, targetWeightKg: 60, targetRepsMin: 8, targetRepsMax: 12 },
     ]
-    const resized = resizeSets(original, 5)
+    const resized = resizeSets(original, 5, makeDefault)
     expect(resized[0].targetWeightKg).toBe(50)
     expect(resized[1].targetWeightKg).toBe(55)
     expect(resized[2].targetWeightKg).toBe(60)
     expect(resized.length).toBe(5)
     expect(resized[4].setNumber).toBe(5)
+  })
+
+  it('appended sets copy the last set prescription', () => {
+    const original: SetDraft[] = [
+      { setNumber: 1, targetWeightKg: 50, targetRepsMin: 5, targetRepsMax: 5 },
+      { setNumber: 2, targetWeightKg: 60, targetRepsMin: 5, targetRepsMax: 5 },
+    ]
+    const resized = resizeSets(original, 4, makeDefault)
+    expect(resized[2].targetWeightKg).toBe(60)  // copy of last
+    expect(resized[3].targetWeightKg).toBe(60)
+    expect(resized[2].setNumber).toBe(3)
+    expect(resized[3].setNumber).toBe(4)
   })
 
   it('truncates from the end when decreasing count', () => {
@@ -90,7 +109,7 @@ describe('set array preservation on count change', () => {
       { setNumber: 2, targetWeightKg: 55, targetRepsMin: 8, targetRepsMax: 12 },
       { setNumber: 3, targetWeightKg: 60, targetRepsMin: 8, targetRepsMax: 12 },
     ]
-    const resized = resizeSets(original, 2)
+    const resized = resizeSets(original, 2, makeDefault)
     expect(resized.length).toBe(2)
     expect(resized[0].targetWeightKg).toBe(50)
     expect(resized[1].targetWeightKg).toBe(55)
@@ -100,11 +119,45 @@ describe('set array preservation on count change', () => {
     const original: SetDraft[] = [
       { setNumber: 1, targetWeightKg: 50, targetRepsMin: 8, targetRepsMax: 12 },
     ]
-    // When draft is '', commitDraftCount returns 1 (current) — no resize needed
     const committed = commitDraftCount('', 1, 1, 20)
     expect(committed).toBe(1)
     // Only resize when committed !== current
-    const resized = committed === original.length ? original : resizeSets(original, committed)
+    const resized = committed === original.length ? original : resizeSets(original, committed, makeDefault)
     expect(resized.length).toBe(1)
+  })
+
+  it('save handler resolves pending draft without blur', () => {
+    // Simulates: user typed "5" in set count but clicks Save without blurring
+    const currentSets: SetDraft[] = [
+      { setNumber: 1, targetWeightKg: 80, targetRepsMin: 5, targetRepsMax: 5 },
+      { setNumber: 2, targetWeightKg: 80, targetRepsMin: 5, targetRepsMax: 5 },
+      { setNumber: 3, targetWeightKg: 80, targetRepsMin: 5, targetRepsMax: 5 },
+    ]
+    const pendingDraft = '5'
+    const committed = commitDraftCount(pendingDraft, currentSets.length, 1, 20)
+    const effective = committed !== currentSets.length
+      ? resizeSets(currentSets, committed, () => ({ targetWeightKg: 80, targetRepsMin: 5, targetRepsMax: 5 }))
+      : currentSets
+    expect(effective.length).toBe(5)
+    expect(effective[0].targetWeightKg).toBe(80)
+    expect(effective[2].targetWeightKg).toBe(80)
+    expect(effective[3].setNumber).toBe(4)
+    expect(effective[4].setNumber).toBe(5)
+  })
+
+  it('save handler reverts malformed draft and preserves current sets', () => {
+    // Simulates: user typed "3.5" then clicks Save — should revert to current 3
+    const currentSets: SetDraft[] = [
+      { setNumber: 1, targetWeightKg: 70, targetRepsMin: 8, targetRepsMax: 12 },
+      { setNumber: 2, targetWeightKg: 75, targetRepsMin: 8, targetRepsMax: 12 },
+      { setNumber: 3, targetWeightKg: 80, targetRepsMin: 8, targetRepsMax: 12 },
+    ]
+    for (const malformed of ['3.5', '3abc', '0', '21', '']) {
+      const committed = commitDraftCount(malformed, currentSets.length, 1, 20)
+      const effective = committed !== currentSets.length
+        ? resizeSets(currentSets, committed, makeDefault)
+        : currentSets
+      expect(effective).toBe(currentSets)  // same reference — no resize
+    }
   })
 })

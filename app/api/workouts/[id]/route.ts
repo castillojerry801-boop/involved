@@ -44,25 +44,27 @@ export async function GET(_req: NextRequest, { params }: Params) {
         }) : []
     const exerciseIds = workout.exercises.map(e => e.exerciseId)
 
-    // Fetch up to 3 recent completed sessions per exercise (excluding this workout).
-    // Multiple sessions are fetched so we can skip sessions where no actual data was
-    // recorded (e.g. sets marked complete via voice "complete_set" without logging reps/weight).
-    const priorSessions = exerciseIds.length > 0 ? await prisma.workoutExercise.findMany({
-      where: {
-        exerciseId: { in: exerciseIds },
-        workout: {
-          userId: user.id,
-          status: 'completed',
-          id: { not: id },
-        },
-      },
-      include: {
-        sets: { where: { completed: true }, orderBy: { setNumber: 'asc' } },
-        workout: { select: { completedAt: true } },
-      },
-      orderBy: { workout: { completedAt: 'desc' } },
-      take: exerciseIds.length * 3,
-    }) : []
+    // Fetch up to 5 recent completed sessions per exercise independently (excluding this
+    // workout). Per-exercise queries avoid a global take limit that could starve exercises
+    // when recent sessions have no logged data (e.g. voice "complete_set" completions).
+    const priorSessionsByExercise = exerciseIds.length > 0
+      ? await Promise.all(
+          exerciseIds.map(exerciseId =>
+            prisma.workoutExercise.findMany({
+              where: {
+                exerciseId,
+                workout: { userId: user.id, status: 'completed', id: { not: id } },
+              },
+              include: {
+                sets: { where: { completed: true }, orderBy: { setNumber: 'asc' } },
+                workout: { select: { completedAt: true } },
+              },
+              orderBy: { workout: { completedAt: 'desc' } },
+              take: 5,
+            })
+          )
+        )
+      : []
 
     type PreviousSession = {
       completedAt: string
@@ -81,25 +83,29 @@ export async function GET(_req: NextRequest, { params }: Params) {
 
     const previousSessions: Record<string, PreviousSession> = {}
 
-    for (const prior of priorSessions) {
-      if (previousSessions[prior.exerciseId]) continue  // already found best session
-      if (!prior.sets.length) continue
-      // Only use this session if at least one set has actual logged data.
-      // Sets marked complete via voice "complete_set" have completed=true but null actuals.
-      if (!sessionHasActualData(prior.sets)) continue
-      previousSessions[prior.exerciseId] = {
-        completedAt: prior.workout.completedAt?.toISOString() ?? '',
-        notes: prior.notes,
-        sets: prior.sets.map(s => ({
-          setNumber: s.setNumber,
-          setType: s.setType,
-          actualReps: s.actualReps,
-          actualWeightKg: s.actualWeightKg !== null ? Number(s.actualWeightKg) : null,
-          actualDurationSeconds: s.actualDurationSeconds,
-          actualDistanceM: s.actualDistanceM !== null ? Number(s.actualDistanceM) : null,
-          rpe: s.rpe,
-          rir: s.rir,
-        })),
+    for (let i = 0; i < exerciseIds.length; i++) {
+      const exerciseId = exerciseIds[i]
+      const sessions = priorSessionsByExercise[i] ?? []
+      for (const prior of sessions) {
+        if (!prior.sets.length) continue
+        // Only use this session if at least one set has actual logged data.
+        // Sets marked complete via voice "complete_set" have completed=true but null actuals.
+        if (!sessionHasActualData(prior.sets)) continue
+        previousSessions[exerciseId] = {
+          completedAt: prior.workout.completedAt?.toISOString() ?? '',
+          notes: prior.notes,
+          sets: prior.sets.map(s => ({
+            setNumber: s.setNumber,
+            setType: s.setType,
+            actualReps: s.actualReps,
+            actualWeightKg: s.actualWeightKg !== null ? Number(s.actualWeightKg) : null,
+            actualDurationSeconds: s.actualDurationSeconds,
+            actualDistanceM: s.actualDistanceM !== null ? Number(s.actualDistanceM) : null,
+            rpe: s.rpe,
+            rir: s.rir,
+          })),
+        }
+        break  // found the first session with actual data for this exercise
       }
     }
 
