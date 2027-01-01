@@ -177,14 +177,23 @@ export function ProgressionRecommendation({
     setFeedback(null)
     try {
       const cfgRes = await fetch('/api/training/progression/config')
+      if (!cfgRes.ok) {
+        showFeedback(false, 'Could not load configuration. Please retry.')
+        return
+      }
       const cfg = await cfgRes.json() as { pausedExerciseIds?: string[] }
       const existing = cfg.pausedExerciseIds ?? []
       if (!existing.includes(exerciseId)) {
-        await fetch('/api/training/progression/config', {
+        const patchRes = await fetch('/api/training/progression/config', {
           method:  'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body:    JSON.stringify({ pausedExerciseIds: [...existing, exerciseId] }),
         })
+        if (!patchRes.ok) {
+          const errBody = await patchRes.json().catch(() => ({})) as { message?: string }
+          showFeedback(false, errBody.message ?? 'Could not pause. Please retry.')
+          return
+        }
       }
       setRec(r => r ? { ...r, state: 'PAUSED', message: 'Progression is paused for this exercise.' } : r)
     } catch {
@@ -200,17 +209,25 @@ export function ProgressionRecommendation({
     setFeedback(null)
     try {
       const cfgRes = await fetch('/api/training/progression/config')
+      if (!cfgRes.ok) {
+        showFeedback(false, 'Could not load configuration. Please retry.')
+        return
+      }
       const cfg = await cfgRes.json() as { pausedExerciseIds?: string[] }
       // Only update pausedExerciseIds — do not touch the global `paused` flag.
       // Resuming a per-exercise pause must never disable global recovery mode.
-      const updates: Record<string, unknown> = {
-        pausedExerciseIds: (cfg.pausedExerciseIds ?? []).filter((id: string) => id !== exerciseId),
-      }
-      await fetch('/api/training/progression/config', {
+      const patchRes = await fetch('/api/training/progression/config', {
         method:  'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify(updates),
+        body:    JSON.stringify({
+          pausedExerciseIds: (cfg.pausedExerciseIds ?? []).filter((id: string) => id !== exerciseId),
+        }),
       })
+      if (!patchRes.ok) {
+        const errBody = await patchRes.json().catch(() => ({})) as { message?: string }
+        showFeedback(false, errBody.message ?? 'Could not resume. Please retry.')
+        return
+      }
       fetchRecommendation()
     } catch {
       showFeedback(false, 'Could not resume.')

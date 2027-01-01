@@ -137,6 +137,9 @@ export async function POST(req: NextRequest) {
           select: {
             setNumber:      true,
             setType:        true,
+            targetReps:     true,
+            targetRepsMin:  true,
+            targetRepsMax:  true,
             actualReps:     true,
             actualWeightKg: true,
             completed:      true,
@@ -152,18 +155,25 @@ export async function POST(req: NextRequest) {
 
     const sessions: ExerciseSession[] = rows
       .filter(r => r.workout.completedAt != null)
-      .map(r => ({
-        workoutId:        r.workout.id,
-        completedAt:      r.workout.completedAt!.toISOString(),
-        prescribedRepsMin: targetRepsMin ?? undefined,
-        sets: r.sets.map(s => ({
-          setNumber:      s.setNumber,
-          setType:        s.setType,
-          actualReps:     s.actualReps,
-          actualWeightKg: s.actualWeightKg != null ? Number(s.actualWeightKg) : null,
-          completed:      s.completed,
-        } satisfies CompletedSet)),
-      }))
+      .filter(r => !r.trackingType || r.trackingType === trackingType)
+      .map(r => {
+        const firstWorking = r.sets.find(s => s.setType === 'working')
+        return {
+          workoutId:              r.workout.id,
+          completedAt:            r.workout.completedAt!.toISOString(),
+          prescribedRepsMin:      firstWorking?.targetRepsMin ?? undefined,
+          prescribedRepsMax:      firstWorking?.targetRepsMax ?? undefined,
+          prescribedReps:         firstWorking?.targetReps    ?? undefined,
+          prescribedTrackingType: r.trackingType ?? null,
+          sets: r.sets.map(s => ({
+            setNumber:      s.setNumber,
+            setType:        s.setType,
+            actualReps:     s.actualReps,
+            actualWeightKg: s.actualWeightKg != null ? Number(s.actualWeightKg) : null,
+            completed:      s.completed,
+          } satisfies CompletedSet)),
+        }
+      })
       .filter(isSessionComplete)
 
     const recommendation = computeProgression({
@@ -259,6 +269,7 @@ export async function POST(req: NextRequest) {
       | 'mixed_prescriptions'
       | 'alreadyApplied'
       | 'concurrent_update'
+      | 'recommendation_changed'
       | 'applied'
 
     let outcome: TxOutcome
@@ -286,13 +297,24 @@ export async function POST(req: NextRequest) {
         if (!['planned', 'in_progress'].includes(freshWe.workout.status)) return 'ineligible' as TxOutcome
         if (freshWe.workout.assignedById != null) return 'assigned' as TxOutcome
 
-        // 3. Re-check pause state (global pause may have been enabled since the recommendation was fetched).
+        // 3. Re-check pause state and increment config inside the transaction.
+        // defaultIncrementKg is re-read here so that a config change between the
+        // recommendation fetch and the Apply click is caught by the expectedWeightKg
+        // comparison below (the re-run will produce a different suggestedWeightKg).
         const freshConfig = await tx.progressionConfig.findUnique({
           where:  { userId: user.id },
-          select: { paused: true, pausedExerciseIds: true },
+          select: { paused: true, pausedExerciseIds: true, defaultIncrementKg: true },
         })
         const freshPaused = (freshConfig?.paused ?? false) || (freshConfig?.pausedExerciseIds?.includes(exerciseId) ?? false)
         if (freshPaused) return 'paused' as TxOutcome
+
+        // If defaultIncrementKg changed since the recommendation was fetched, the
+        // suggested weight is different from what the user accepted. Reject so the
+        // client can re-fetch with the updated configuration.
+        const freshCustomIncrementKg = freshConfig?.defaultIncrementKg != null
+          ? Number(freshConfig.defaultIncrementKg)
+          : undefined
+        if (freshCustomIncrementKg !== customIncrementKg) return 'recommendation_changed' as TxOutcome
 
         // 4. Fingerprint check — detects any prescription or exercise identity change.
         // exerciseId is included in the hash so an exercise swap also invalidates the fingerprint.
@@ -357,6 +379,11 @@ export async function POST(req: NextRequest) {
         return Response.json({
           error:   'recommendation_changed',
           message: 'Progression was paused. Please review the updated recommendation.',
+        }, { status: 409 })
+      case 'recommendation_changed':
+        return Response.json({
+          error:   'recommendation_changed',
+          message: 'The recommendation changed since it was displayed. Please review the updated recommendation.',
         }, { status: 409 })
       case 'stale':
         return Response.json({

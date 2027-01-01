@@ -50,6 +50,17 @@ export function isPlateaued(sessions: ExerciseSession[], targetRepsMin: number):
   const refWeight = weights[0]!
   if (weights.some(w => Math.abs(w! - refWeight) > 0.01)) return false
 
+  // Prescription comparability: if any session carries prescribedRepsMin, all
+  // must share the same value. Mixed prescriptions mean the sessions are not
+  // directly comparable. When the field is absent on all sessions (old data),
+  // no check is performed (backward-compatible with pre-feature history).
+  const prescMinValues = recent.map(s => s.prescribedRepsMin)
+  const hasPrescInfo = prescMinValues.some(v => v != null)
+  if (hasPrescInfo) {
+    const first = prescMinValues[0]
+    if (prescMinValues.some(v => v !== first)) return false
+  }
+
   const newestMax = Math.max(0, ...workingReps(recent[0]))
   const oldestMax = Math.max(0, ...workingReps(recent[PLATEAU_MIN_SESSIONS - 1]))
   return newestMax <= oldestMax

@@ -323,6 +323,90 @@ describe('Apply — concurrent update guard', () => {
   })
 })
 
+// ─── Correction 2: Increment changes before Apply → 409 ──────────────────────
+
+describe('Apply — increment revalidation inside transaction', () => {
+  test('returns 409 recommendation_changed when defaultIncrementKg changes before Apply', async () => {
+    authenticatedClient()
+    const { prisma } = await import('@/lib/prisma')
+
+    // Pre-transaction: config has increment = 2.5 kg → recommendation = 62.5 kg
+    vi.mocked(prisma.progressionConfig.findUnique).mockResolvedValue({
+      paused: false, pausedExerciseIds: [], defaultIncrementKg: 2.5,
+    } as never)
+    vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+      exerciseId:   'bench-press',
+      trackingType: 'strength',
+      workout: { userId: 'user-123', status: 'in_progress', assignedById: null },
+      sets: uniformSets,
+    } as never)
+    vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue(historyHittingMax as never)
+
+    const fp = fingerprintSets(uniformSets, 'bench-press')
+
+    // Inside the transaction, the config now shows increment = 5 kg (changed).
+    // The $transaction mock runs the callback with a proxy where progressionConfig
+    // returns the updated config.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    vi.mocked(prisma.$transaction as any).mockImplementation(async (fn: any) => {
+      const txPrisma = {
+        ...prisma,
+        progressionConfig: {
+          ...prisma.progressionConfig,
+          findUnique: vi.fn().mockResolvedValue({
+            paused: false, pausedExerciseIds: [], defaultIncrementKg: 5.0,
+          }),
+        },
+        workoutExercise: {
+          ...prisma.workoutExercise,
+          findUnique: vi.fn().mockResolvedValue({
+            exerciseId: 'bench-press',
+            workout: { userId: 'user-123', status: 'in_progress', assignedById: null },
+            sets: uniformSets,
+          }),
+        },
+      }
+      return fn(txPrisma)
+    })
+
+    const res = await applyPOST(makePost({
+      workoutExerciseId:       'we-1',
+      prescriptionFingerprint: fp,
+      expectedState:           'INCREASE_WEIGHT',
+      expectedWeightKg:        62.5,  // based on old 2.5 kg increment
+    }) as never)
+
+    expect(res.status).toBe(409)
+    const body = await res.json() as { error: string }
+    expect(body.error).toBe('recommendation_changed')
+    // No sets should have been modified.
+    expect(vi.mocked(prisma.workoutSet.updateMany)).not.toHaveBeenCalled()
+  })
+})
+
+// ─── Correction 3: config PATCH error handling (handler-level) ───────────────
+//
+// The per-exercise pause/resume UI (ProgressionRecommendation.tsx) now checks
+// response.ok on every fetch, reverts optimistic UI state on failure, and shows
+// an inline error — verified by code review and TypeScript; no DOM runner available.
+//
+// The handler-level test below confirms the config PATCH endpoint itself returns
+// an error status for invalid input, so the UI's response.ok guard can fire.
+
+describe('Config PATCH — validation returns error status', () => {
+  test('PATCH config returns 400 when pausedExerciseIds is not an array', async () => {
+    authenticatedClient()
+    const { PATCH: configPATCH } = await import('@/app/api/training/progression/config/route')
+    const req = new Request('http://localhost/api/training/progression/config', {
+      method:  'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ pausedExerciseIds: 'not-an-array' }),
+    })
+    const res = await configPATCH(req as never)
+    expect(res.status).toBe(400)
+  })
+})
+
 // ─── Test 10: Session completeness filtering ──────────────────────────────────
 
 describe('GET — session completeness filtering', () => {

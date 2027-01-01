@@ -153,4 +153,24 @@ describe('isPlateaued', () => {
     ]
     expect(isPlateaued(sessions, 8)).toBe(true)
   })
+
+  test('returns false when prescribedRepsMin differs across sessions (incomparable prescriptions)', () => {
+    // Sessions share the same weight and reps pattern, but the rep prescription
+    // changed between them — they are not directly comparable, so plateau is suppressed.
+    const sessions: ExerciseSession[] = [
+      { ...session([7, 7], '2026-01-03T00:00:00Z', 'w3', 60), prescribedRepsMin:  8 },
+      { ...session([7, 7], '2026-01-02T00:00:00Z', 'w2', 60), prescribedRepsMin: 10 },
+      { ...session([7, 7], '2026-01-01T00:00:00Z', 'w1', 60), prescribedRepsMin:  8 },
+    ]
+    expect(isPlateaued(sessions, 8)).toBe(false)
+  })
+
+  test('returns true when all sessions have the same prescribedRepsMin', () => {
+    const sessions: ExerciseSession[] = [
+      { ...session([7, 7], '2026-01-03T00:00:00Z', 'w3', 60), prescribedRepsMin: 8 },
+      { ...session([7, 7], '2026-01-02T00:00:00Z', 'w2', 60), prescribedRepsMin: 8 },
+      { ...session([7, 7], '2026-01-01T00:00:00Z', 'w1', 60), prescribedRepsMin: 8 },
+    ]
+    expect(isPlateaued(sessions, 8)).toBe(true)
+  })
 })

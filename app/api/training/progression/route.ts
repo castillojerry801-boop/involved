@@ -136,6 +136,9 @@ export async function GET(req: NextRequest) {
           select: {
             setNumber:      true,
             setType:        true,
+            targetReps:     true,
+            targetRepsMin:  true,
+            targetRepsMax:  true,
             actualReps:     true,
             actualWeightKg: true,
             completed:      true,
@@ -151,18 +154,29 @@ export async function GET(req: NextRequest) {
 
     const sessions: ExerciseSession[] = rows
       .filter(r => r.workout.completedAt != null)
-      .map(r => ({
-        workoutId:   r.workout.id,
-        completedAt: r.workout.completedAt!.toISOString(),
-        prescribedRepsMin: targetRepsMin ?? undefined,
-        sets: r.sets.map(s => ({
-          setNumber:      s.setNumber,
-          setType:        s.setType,
-          actualReps:     s.actualReps,
-          actualWeightKg: s.actualWeightKg != null ? Number(s.actualWeightKg) : null,
-          completed:      s.completed,
-        } satisfies CompletedSet)),
-      }))
+      // Filter sessions whose historical trackingType differs from the current one.
+      // When trackingType is absent on a row (old data), keep it for backward compat.
+      .filter(r => !r.trackingType || r.trackingType === trackingType)
+      .map(r => {
+        const firstWorking = r.sets.find(s => s.setType === 'working')
+        return {
+          workoutId:             r.workout.id,
+          completedAt:           r.workout.completedAt!.toISOString(),
+          // Use the prescription that was in effect for THIS historical session,
+          // not the current workout's prescription.
+          prescribedRepsMin:     firstWorking?.targetRepsMin ?? undefined,
+          prescribedRepsMax:     firstWorking?.targetRepsMax ?? undefined,
+          prescribedReps:        firstWorking?.targetReps    ?? undefined,
+          prescribedTrackingType: r.trackingType ?? null,
+          sets: r.sets.map(s => ({
+            setNumber:      s.setNumber,
+            setType:        s.setType,
+            actualReps:     s.actualReps,
+            actualWeightKg: s.actualWeightKg != null ? Number(s.actualWeightKg) : null,
+            completed:      s.completed,
+          } satisfies CompletedSet)),
+        }
+      })
       .filter(isSessionComplete)
 
     const recommendation = computeProgression({

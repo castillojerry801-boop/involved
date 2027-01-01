@@ -29,11 +29,16 @@ export interface ExerciseSession {
   completedAt: string   // ISO string
   sets: CompletedSet[]
   /**
-   * The prescribed repsMin at query time (current value — per-session history is not stored).
-   * Used for REDUCE_WEIGHT comparability guard. Limitation: changes to targetRepsMin between
-   * historical sessions are undetectable without schema-level prescription history.
+   * The rep prescription in effect for this historical session, read from the
+   * WorkoutSet records of that session. Used for REDUCE_WEIGHT and plateau
+   * comparability guards: sessions with different prescriptions are incomparable.
+   * Undefined means the field was not available (old data) — guards treat as no-check.
    */
-  prescribedRepsMin?: number
+  prescribedRepsMin?: number | null
+  prescribedRepsMax?: number | null
+  prescribedReps?: number | null
+  /** The trackingType of the WorkoutExercise for this historical session. */
+  prescribedTrackingType?: string | null
 }
 
 export interface ProgressionInput {

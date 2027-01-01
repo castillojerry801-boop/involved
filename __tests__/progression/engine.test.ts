@@ -485,3 +485,36 @@ describe('REDUCE_WEIGHT requires matching working weights', () => {
     expect(r.state).toBe('REDUCE_WEIGHT')
   })
 })
+
+// ─── Regression: prescription comparability for REDUCE_WEIGHT (Correction 1) ──
+
+describe('REDUCE_WEIGHT prescription comparability', () => {
+  test('prescribedRepsMin differs between sessions → MAINTAIN (incomparable prescriptions)', () => {
+    // Session 1 had an 8-rep minimum; session 2 had a 10-rep minimum.
+    // These are not directly comparable — suppress REDUCE_WEIGHT.
+    const sessions: ExerciseSession[] = [
+      { ...makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'), prescribedRepsMin: 8 },
+      { ...makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'), prescribedRepsMin: 10 },
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('one session has prescribedRepsMin, the other does not → MAINTAIN (incomparable)', () => {
+    const sessions: ExerciseSession[] = [
+      { ...makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'), prescribedRepsMin: undefined },
+      { ...makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'), prescribedRepsMin: 8 },
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('both sessions have the same prescribedRepsMin → REDUCE_WEIGHT (comparable)', () => {
+    const sessions: ExerciseSession[] = [
+      { ...makeSession([5, 5, 5], 60, '2026-01-02T00:00:00Z', 'w2'), prescribedRepsMin: 8 },
+      { ...makeSession([5, 5, 5], 60, '2026-01-01T00:00:00Z', 'w1'), prescribedRepsMin: 8 },
+    ]
+    const r = computeProgression(base({ sessions }))
+    expect(r.state).toBe('REDUCE_WEIGHT')
+  })
+})
