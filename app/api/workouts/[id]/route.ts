@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma'
 import { getExerciseById } from '@/lib/exercises'
 import { resolveExerciseMeta } from '@/lib/ymove/resolver'
 import { cleanGroups, groupId } from '@/lib/training/groups'
+import { sessionHasActualData } from '@/lib/training/session-history'
 import { linkOrCreateHealthActivity } from '@/lib/health/link-workout'
 import { deleteWorkoutWithReconciliation } from '@/lib/training/delete-workout'
 
@@ -43,7 +44,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
         }) : []
     const exerciseIds = workout.exercises.map(e => e.exerciseId)
 
-    // Fetch the most recent completed session per exercise (excluding this workout)
+    // Fetch up to 3 recent completed sessions per exercise (excluding this workout).
+    // Multiple sessions are fetched so we can skip sessions where no actual data was
+    // recorded (e.g. sets marked complete via voice "complete_set" without logging reps/weight).
     const priorSessions = exerciseIds.length > 0 ? await prisma.workoutExercise.findMany({
       where: {
         exerciseId: { in: exerciseIds },
@@ -58,7 +61,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
         workout: { select: { completedAt: true } },
       },
       orderBy: { workout: { completedAt: 'desc' } },
-      distinct: ['exerciseId'],
+      take: exerciseIds.length * 3,
     }) : []
 
     type PreviousSession = {
@@ -79,7 +82,11 @@ export async function GET(_req: NextRequest, { params }: Params) {
     const previousSessions: Record<string, PreviousSession> = {}
 
     for (const prior of priorSessions) {
+      if (previousSessions[prior.exerciseId]) continue  // already found best session
       if (!prior.sets.length) continue
+      // Only use this session if at least one set has actual logged data.
+      // Sets marked complete via voice "complete_set" have completed=true but null actuals.
+      if (!sessionHasActualData(prior.sets)) continue
       previousSessions[prior.exerciseId] = {
         completedAt: prior.workout.completedAt?.toISOString() ?? '',
         notes: prior.notes,

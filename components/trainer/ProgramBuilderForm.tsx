@@ -144,6 +144,9 @@ function ExerciseCard({
   const [numSets, setNumSets]         = useState(Math.max(ex.sets.length, 1))
   const [repsMin, setRepsMin]         = useState(ex.sets[0]?.targetRepsMin ?? 8)
   const [repsMax, setRepsMax]         = useState(ex.sets[0]?.targetRepsMax ?? 12)
+  const [numSetsDraft, setNumSetsDraft]   = useState<string | null>(null)
+  const [repsMinDraft, setRepsMinDraft]   = useState<string | null>(null)
+  const [repsMaxDraft, setRepsMaxDraft]   = useState<string | null>(null)
   const [weightKg, setWeightKg]       = useState<number | undefined>(ex.sets[0]?.targetWeightKg)
   const [restSec, setRestSec]         = useState(ex.sets[0]?.restSeconds ?? 90)
   const [progressive, setProgressive] = useState(false)
@@ -197,12 +200,22 @@ function ExerciseCard({
               <input
                 type="number"
                 min={1}
-                value={numSets}
-                onChange={e => {
-                  const n = Math.max(1, Number(e.target.value) || 1)
-                  setNumSets(n)
-                  push({ n })
+                value={numSetsDraft ?? String(numSets)}
+                onChange={e => setNumSetsDraft(e.target.value)}
+                onBlur={() => {
+                  const parsed = Math.max(1, parseInt(numSetsDraft ?? '', 10))
+                  if (!isNaN(parsed)) { setNumSets(parsed); push({ n: parsed }) }
+                  setNumSetsDraft(null)
                 }}
+                onKeyDown={e => {
+                  if (e.key === 'Enter') {
+                    const parsed = Math.max(1, parseInt(numSetsDraft ?? '', 10))
+                    if (!isNaN(parsed)) { setNumSets(parsed); push({ n: parsed }) }
+                    setNumSetsDraft(null)
+                    e.currentTarget.blur()
+                  }
+                }}
+                onFocus={e => e.currentTarget.select()}
                 className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-2 text-sm text-zinc-900 dark:text-white text-center focus:outline-none focus:border-zinc-400"
               />
             </div>
@@ -212,24 +225,44 @@ function ExerciseCard({
                 <input
                   type="number"
                   min={1}
-                  value={repsMin}
-                  onChange={e => {
-                    const v = Math.max(1, Number(e.target.value) || 1)
-                    setRepsMin(v)
-                    push({ rMin: v })
+                  value={repsMinDraft ?? String(repsMin)}
+                  onChange={e => setRepsMinDraft(e.target.value)}
+                  onBlur={() => {
+                    const parsed = parseInt(repsMinDraft ?? '', 10)
+                    if (!isNaN(parsed) && parsed >= 1) { setRepsMin(parsed); push({ rMin: parsed }) }
+                    setRepsMinDraft(null)
                   }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      const parsed = parseInt(repsMinDraft ?? '', 10)
+                      if (!isNaN(parsed) && parsed >= 1) { setRepsMin(parsed); push({ rMin: parsed }) }
+                      setRepsMinDraft(null)
+                      e.currentTarget.blur()
+                    }
+                  }}
+                  onFocus={e => e.currentTarget.select()}
                   className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-1 py-2 text-sm text-zinc-900 dark:text-white text-center focus:outline-none focus:border-zinc-400"
                 />
                 <span className="text-zinc-300 text-xs shrink-0">–</span>
                 <input
                   type="number"
                   min={1}
-                  value={repsMax}
-                  onChange={e => {
-                    const v = Math.max(1, Number(e.target.value) || 1)
-                    setRepsMax(v)
-                    push({ rMax: v })
+                  value={repsMaxDraft ?? String(repsMax)}
+                  onChange={e => setRepsMaxDraft(e.target.value)}
+                  onBlur={() => {
+                    const parsed = parseInt(repsMaxDraft ?? '', 10)
+                    if (!isNaN(parsed) && parsed >= 1) { setRepsMax(parsed); push({ rMax: parsed }) }
+                    setRepsMaxDraft(null)
                   }}
+                  onKeyDown={e => {
+                    if (e.key === 'Enter') {
+                      const parsed = parseInt(repsMaxDraft ?? '', 10)
+                      if (!isNaN(parsed) && parsed >= 1) { setRepsMax(parsed); push({ rMax: parsed }) }
+                      setRepsMaxDraft(null)
+                      e.currentTarget.blur()
+                    }
+                  }}
+                  onFocus={e => e.currentTarget.select()}
                   className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-1 py-2 text-sm text-zinc-900 dark:text-white text-center focus:outline-none focus:border-zinc-400"
                 />
               </div>

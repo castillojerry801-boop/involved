@@ -111,10 +111,18 @@ function PrescriptionEditor({
   const minutes = Math.floor(duration / 60)
   const seconds = showMinutes ? duration % 60 : duration
 
+  const [setsDraft, setSetsDraft] = useState<string | null>(null)
+
   const u = <K extends keyof QuickPrescription>(field: K, value: QuickPrescription[K]) =>
     onChange({ ...prescription, [field]: value })
   const { unit, toDisplay, fromInput } = useWeightUnit()
   const durationInputClass = 'w-14 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1.5 text-xs text-center text-zinc-900 dark:text-white focus:outline-none'
+
+  function commitSets(draft: string | null) {
+    const parsed = parseInt(draft ?? '', 10)
+    if (!isNaN(parsed) && parsed >= 1 && parsed <= 20) u('sets', parsed)
+    setSetsDraft(null)
+  }
 
   return (
     <div className="mt-2 space-y-2">
@@ -124,8 +132,10 @@ function PrescriptionEditor({
             type="number"
             min={1}
             max={20}
-            value={prescription.sets}
-            onChange={e => u('sets', Math.max(1, parseInt(e.target.value) || 1))}
+            value={setsDraft ?? String(prescription.sets)}
+            onChange={e => setSetsDraft(e.target.value)}
+            onBlur={() => commitSets(setsDraft)}
+            onKeyDown={e => { if (e.key === 'Enter') { commitSets(setsDraft); e.currentTarget.blur() } }}
             onFocus={e => e.currentTarget.select()}
             className="w-12 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1.5 text-xs text-center text-zinc-900 dark:text-white focus:outline-none"
           />
@@ -484,6 +494,7 @@ export default function ProgramBuilder({
   const [days, setDays] = useState<ProgramDay[]>(
     initialDays ?? [{ key: 'day-0', name: 'Day 1', weekday: null, focus: '', exercises: [] }]
   )
+  const [roundDrafts, setRoundDrafts] = useState<Record<string, string | null>>({})
   const [weekdayMode, setWeekdayMode] = useState(() => {
     if (!initialDays) return true  // new programs default to weekly schedule
     return initialDays.some(d => d.weekday != null)
@@ -827,9 +838,25 @@ export default function ProgramBuilder({
                   {!linked && <>
                     <div className="mt-2 flex flex-wrap gap-3 text-zinc-700 dark:text-zinc-200">
                       <label>Rounds <input type="number" min={1} max={50} className="w-16 rounded-lg border border-zinc-500/40 p-2"
-                        placeholder="Mixed" value={members.every(m=>m.sets.length===ex.sets.length)?ex.sets.length:''}
+                        placeholder="Mixed"
+                        value={roundDrafts[`${day.key}-${group}`] ?? (members.every(m=>m.sets.length===ex.sets.length)?String(ex.sets.length):'')}
                         onFocus={e=>e.currentTarget.select()}
-                        onChange={e=>changeGroup(day,group,'rounds',Math.max(1,Math.min(50,parseInt(e.target.value)||1)))}/></label>
+                        onChange={e=>setRoundDrafts(prev=>({...prev,[`${day.key}-${group}`]:e.target.value}))}
+                        onBlur={()=>{
+                          const draft=roundDrafts[`${day.key}-${group}`]
+                          const parsed=parseInt(draft??'',10)
+                          if(!isNaN(parsed)&&parsed>=1&&parsed<=50)changeGroup(day,group,'rounds',parsed)
+                          setRoundDrafts(prev=>({...prev,[`${day.key}-${group}`]:null}))
+                        }}
+                        onKeyDown={e=>{
+                          if(e.key==='Enter'){
+                            const draft=roundDrafts[`${day.key}-${group}`]
+                            const parsed=parseInt(draft??'',10)
+                            if(!isNaN(parsed)&&parsed>=1&&parsed<=50)changeGroup(day,group,'rounds',parsed)
+                            setRoundDrafts(prev=>({...prev,[`${day.key}-${group}`]:null}))
+                            e.currentTarget.blur()
+                          }
+                        }}/></label>
                       <label>Round rest (s) <input type="number" min={0} max={3600} className="w-20 rounded-lg border border-zinc-500/40 p-2"
                         value={members.at(-1)?.restSeconds??90} onFocus={e=>e.currentTarget.select()}
                         onChange={e=>changeGroup(day,group,'rest',Math.max(0,Math.min(3600,parseInt(e.target.value)||0)))}/></label>

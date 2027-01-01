@@ -81,6 +81,7 @@ function LogWorkoutForm() {
     return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
   })
   const [selected, setSelected] = useState<SelectedExercise[]>([])
+  const [setCountDrafts, setSetCountDrafts] = useState<Record<string, string | null>>({})
   const [pairWith, setPairWith] = useState<string | null>(null)
   const [showPicker, setShowPicker] = useState(false)
   const [showGenerateModal, setShowGenerateModal] = useState(false)
@@ -348,8 +349,24 @@ function LogWorkoutForm() {
                     <label className="flex items-center gap-1 text-xs text-zinc-500">
                       <input
                         type="number" min={1} max={20}
-                        value={ex.sets.length}
-                        onChange={e => updateSetsCount(ex.exerciseId, parseInt(e.target.value) || 1)}
+                        value={setCountDrafts[ex.exerciseId] ?? String(ex.sets.length)}
+                        onChange={e => setSetCountDrafts(prev => ({ ...prev, [ex.exerciseId]: e.target.value }))}
+                        onBlur={() => {
+                          const draft = setCountDrafts[ex.exerciseId]
+                          const parsed = parseInt(draft ?? '', 10)
+                          if (!isNaN(parsed) && parsed >= 1 && parsed <= 20) updateSetsCount(ex.exerciseId, parsed)
+                          setSetCountDrafts(prev => ({ ...prev, [ex.exerciseId]: null }))
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            const draft = setCountDrafts[ex.exerciseId]
+                            const parsed = parseInt(draft ?? '', 10)
+                            if (!isNaN(parsed) && parsed >= 1 && parsed <= 20) updateSetsCount(ex.exerciseId, parsed)
+                            setSetCountDrafts(prev => ({ ...prev, [ex.exerciseId]: null }))
+                            e.currentTarget.blur()
+                          }
+                        }}
+                        onFocus={e => e.currentTarget.select()}
                         className={`w-10 ${inputCls}`}
                       />
                       sets
