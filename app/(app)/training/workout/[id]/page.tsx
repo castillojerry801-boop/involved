@@ -453,6 +453,11 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
     ex.sets.length > 0 ? ex.sets : Array.from({ length: Math.max(1, ex.targetSets ?? 1) },
       (_, i) => makeBlankSet(i + 1, `pending-${i}`))
   )
+  // Incrementing this key tells ProgressionRecommendation to re-fetch.
+  // Call onPrescriptionChange() whenever the exercise prescription changes
+  // (set count, target reps/weight, exercise swap) so the recommendation stays current.
+  const [progRefreshKey, setProgRefreshKey] = useState(0)
+  function onPrescriptionChange() { setProgRefreshKey(k => k + 1) }
 
   useEffect(() => {
     if (!isLiveActivityCapable()) return
@@ -575,6 +580,7 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
       if (res.ok) {
         recordBehaviorEvent(ex.exerciseId, 'exercise_replaced', { workoutId, replacedBy: newExerciseId })
         setSubstituteOptions(null)
+        onPrescriptionChange()
         onRefresh()
       } else {
         const data = await res.json().catch(() => ({})) as { error?: string }
@@ -799,6 +805,7 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
               displayWeight={toDisplay}
               weightUnit={unit}
               active={workoutEditable}
+              refreshKey={progRefreshKey}
               onApplied={result => {
                 const newChanges: Record<string, Draft> = { ...changes }
                 sets.forEach((set, i) => {

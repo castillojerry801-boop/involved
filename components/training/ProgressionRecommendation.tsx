@@ -16,8 +16,12 @@ interface Props {
   active: boolean
   /** Called after a successful Apply with the suggested values. */
   onApplied?: (result: { suggestedWeightKg?: number; suggestedReps?: number }) => void
-  /** Called when the parent detects that the exercise prescription changed externally. */
-  onPrescriptionChange?: () => void
+  /**
+   * Increment this from the parent to trigger a fresh recommendation fetch.
+   * Use when the prescription changes externally (set count, target reps/weight,
+   * exercise swap) so the displayed recommendation stays accurate.
+   */
+  refreshKey?: number
 }
 
 const STATE_CONFIG: Partial<Record<ProgressionState, { label: string; icon: React.ReactNode; color: string }>> = {
@@ -38,6 +42,7 @@ export function ProgressionRecommendation({
   weightUnit,
   active,
   onApplied,
+  refreshKey = 0,
 }: Props) {
   const [rec, setRec]               = useState<Recommendation | null>(null)
   const [fingerprint, setFingerprint] = useState<string | null>(null)
@@ -48,6 +53,9 @@ export function ProgressionRecommendation({
   const [pausing, setPausing]       = useState(false)
   const [feedback, setFeedback]     = useState<{ ok: boolean; message: string } | null>(null)
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Abort controller ref: aborts any in-flight fetch before starting a new one,
+  // preventing stale responses from overwriting a more-recent recommendation.
+  const abortRef = useRef<AbortController | null>(null)
 
   type ProgressionResponse = {
     recommendation?: Recommendation
@@ -56,26 +64,45 @@ export function ProgressionRecommendation({
   }
 
   function fetchRecommendation() {
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+
     setLoading(true)
     setRec(null)
     setFingerprint(null)
     setFeedback(null)
-    void fetch(`/api/training/progression?workoutExerciseId=${encodeURIComponent(workoutExerciseId)}`)
+
+    void fetch(
+      `/api/training/progression?workoutExerciseId=${encodeURIComponent(workoutExerciseId)}`,
+      { signal: controller.signal },
+    )
       .then(r => r.json())
       .then((d: ProgressionResponse) => {
+        if (controller.signal.aborted) return
         if (d.recommendation) setRec(d.recommendation)
         if (d.prescriptionFingerprint) setFingerprint(d.prescriptionFingerprint)
         setGloballyPaused(d.globallyPaused ?? false)
       })
-      .catch(() => { /* never surface progression errors */ })
-      .finally(() => setLoading(false))
+      .catch(err => {
+        if ((err as Error).name === 'AbortError') return
+        // Never surface progression errors — they must not block workout logging.
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false)
+      })
   }
 
   useEffect(() => {
     if (!active || dismissed) return
     fetchRecommendation()
+    return () => abortRef.current?.abort()
+  // refreshKey from parent triggers re-fetch when the prescription changes externally.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [workoutExerciseId, active])
+  }, [workoutExerciseId, active, refreshKey])
+
+  // Abort any in-flight fetch on unmount.
+  useEffect(() => () => { abortRef.current?.abort() }, [])
 
   useEffect(() => () => {
     if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current)
@@ -94,7 +121,16 @@ export function ProgressionRecommendation({
       const res = await fetch('/api/training/progression/apply', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ workoutExerciseId, prescriptionFingerprint: fingerprint }),
+        body:    JSON.stringify({
+          workoutExerciseId,
+          prescriptionFingerprint: fingerprint,
+          // Include the state and weight the user saw so the server can reject
+          // the apply if the recommendation changed since it was displayed.
+          expectedState:     rec.state,
+          expectedWeightKg:  rec.state === 'INCREASE_WEIGHT' || rec.state === 'REDUCE_WEIGHT'
+            ? rec.suggestedWeightKg
+            : undefined,
+        }),
       })
       const data = await res.json() as {
         ok?: boolean
@@ -106,8 +142,8 @@ export function ProgressionRecommendation({
         message?: string
       }
       if (res.status === 409) {
-        // Prescription changed since we loaded the recommendation — re-fetch.
-        showFeedback(false, 'Your prescription was updated — refreshing…')
+        // Prescription or recommendation changed — re-fetch and let the user review.
+        showFeedback(false, 'Recommendation updated — refreshing…')
         setTimeout(() => {
           setDismissed(false)
           fetchRecommendation()
@@ -172,15 +208,7 @@ export function ProgressionRecommendation({
         headers: { 'Content-Type': 'application/json' },
         body:    JSON.stringify(updates),
       })
-      // Re-fetch the recommendation after resuming.
-      setDismissed(false)
-      setRec(null)
-      setLoading(true)
-      void fetch(`/api/training/progression?workoutExerciseId=${encodeURIComponent(workoutExerciseId)}`)
-        .then(r => r.json())
-        .then((d: { recommendation?: Recommendation }) => { if (d.recommendation) setRec(d.recommendation) })
-        .catch(() => {})
-        .finally(() => setLoading(false))
+      fetchRecommendation()
     } catch {
       showFeedback(false, 'Could not resume.')
     } finally {

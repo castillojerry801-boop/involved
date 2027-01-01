@@ -20,6 +20,9 @@ vi.mock('@/lib/prisma', () => ({
     workoutSet: {
       updateMany: vi.fn().mockResolvedValue({ count: 0 }),
     },
+    // Interactive transaction: execute callback with prisma as the tx object.
+    // Configured per-test in beforeEach after prisma is imported.
+    $transaction: vi.fn(),
   },
 }))
 
@@ -59,6 +62,10 @@ beforeEach(async () => {
   vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue(null)
   vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue([])
   vi.mocked(prisma.workoutSet.updateMany).mockResolvedValue({ count: 0 } as never)
+  // $transaction: run the callback synchronously with prisma as the tx object
+  // so existing mocks for findUnique/updateMany work inside the transaction.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  vi.mocked(prisma.$transaction as any).mockImplementation(async (fn: any) => fn(prisma))
 })
 
 // ─── /api/training/progression ───────────────────────────────────────────────
@@ -443,6 +450,98 @@ describe('POST /api/training/progression/apply — fingerprint', () => {
     const body = await res.json() as { ok: boolean; alreadyApplied: boolean }
     expect(body.ok).toBe(true)
     expect(body.alreadyApplied).toBe(true)
+  })
+})
+
+// ─── Apply expectedState / recommendation-match guard ────────────────────────
+
+describe('POST /api/training/progression/apply — recommendation match', () => {
+  const mockSetsMatch = [
+    { id: 'set-1', setNumber: 1, setType: 'working', targetReps: null, targetRepsMin: 8, targetRepsMax: 12, targetWeightKg: null, completed: false },
+  ]
+  const historyHittingMax = [{
+    exerciseId: 'bench-press',
+    sets: [
+      { setNumber: 1, setType: 'working', actualReps: 12, actualWeightKg: 60 },
+      { setNumber: 2, setType: 'working', actualReps: 12, actualWeightKg: 60 },
+      { setNumber: 3, setType: 'working', actualReps: 12, actualWeightKg: 60 },
+    ],
+    workout: { id: 'w1', completedAt: new Date('2026-01-01') },
+  }]
+
+  function setupMatchTest() {
+    return import('@/lib/prisma').then(({ prisma }) => {
+      vi.mocked(prisma.workoutExercise.findUnique).mockResolvedValue({
+        exerciseId:   'bench-press',
+        trackingType: 'strength',
+        workout: { userId: 'user-123', status: 'in_progress', assignedById: null },
+        sets: mockSetsMatch,
+      } as never)
+      vi.mocked(prisma.workoutExercise.findMany).mockResolvedValue(historyHittingMax as never)
+    })
+  }
+
+  test('expectedState mismatch → 409 recommendation_changed', async () => {
+    authenticatedClient()
+    await setupMatchTest()
+    const { fingerprintSets } = await import('@/lib/progression/fingerprint')
+    const fp = fingerprintSets(mockSetsMatch)
+    // Server will compute INCREASE_WEIGHT; client sends MAINTAIN as expected.
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({
+        workoutExerciseId:       'we-1',
+        prescriptionFingerprint: fp,
+        expectedState:           'MAINTAIN',
+      }),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(409)
+    const body = await res.json() as { error: string }
+    expect(body.error).toBe('recommendation_changed')
+  })
+
+  test('expectedWeightKg mismatch → 409 recommendation_changed', async () => {
+    authenticatedClient()
+    await setupMatchTest()
+    const { fingerprintSets } = await import('@/lib/progression/fingerprint')
+    const fp = fingerprintSets(mockSetsMatch)
+    // Server computes INCREASE_WEIGHT to 62.5 kg; client sends 65.0 as expected weight.
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({
+        workoutExerciseId:       'we-1',
+        prescriptionFingerprint: fp,
+        expectedState:           'INCREASE_WEIGHT',
+        expectedWeightKg:        65.0,
+      }),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(409)
+    const body = await res.json() as { error: string }
+    expect(body.error).toBe('recommendation_changed')
+  })
+
+  test('expectedState and expectedWeightKg exact match → 200 applied', async () => {
+    authenticatedClient()
+    await setupMatchTest()
+    const { fingerprintSets } = await import('@/lib/progression/fingerprint')
+    const fp = fingerprintSets(mockSetsMatch)
+    // Server computes INCREASE_WEIGHT to 62.5 kg (60 + 2.5 barbell default).
+    const req = makeRequest('http://localhost/api/training/progression/apply', {
+      method: 'POST',
+      body: JSON.stringify({
+        workoutExerciseId:       'we-1',
+        prescriptionFingerprint: fp,
+        expectedState:           'INCREASE_WEIGHT',
+        expectedWeightKg:        62.5,
+      }),
+    })
+    const res = await applyPOST(req as never)
+    expect(res.status).toBe(200)
+    const body = await res.json() as { ok: boolean; applied: string }
+    expect(body.ok).toBe(true)
+    expect(body.applied).toBe('weight')
   })
 })
 
