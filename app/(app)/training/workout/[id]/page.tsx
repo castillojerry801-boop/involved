@@ -19,6 +19,7 @@ import RestTimer from '@/components/training/RestTimer'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import { GymSelector } from '@/components/training/GymSelector'
 import { isRepTracking } from '@/lib/training/exercise-alternatives'
+import { formatSetSummary as formatSetSummaryUtil, sessionHasActualData } from '@/lib/training/session-history'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { groupId, groupLabel, nextInGroup, groupedRoundRest } from '@/lib/training/groups'
 import { readRestCountdown, saveRestCountdown, startRestCountdown, type RestCountdown } from '@/lib/training/rest-countdown'
@@ -142,14 +143,7 @@ function formatDate(iso: string) {
 }
 
 function formatSetSummary(s: PreviousSetSummary, tracking: TrackingType, display: (kg: number) => string) {
-  const parts: string[] = []
-  if ((tracking === 'strength' || tracking === 'assisted' || tracking === 'carry') && s.actualWeightKg != null)
-    parts.push(display(s.actualWeightKg))
-  if ((tracking === 'strength' || tracking === 'bodyweight' || tracking === 'assisted') && s.actualReps != null)
-    parts.push(`× ${s.actualReps}`)
-  if ((tracking === 'cardio' || tracking === 'isometric' || tracking === 'intervals') && s.actualDurationSeconds != null)
-    parts.push(`${s.actualDurationSeconds}s`)
-  return parts.join(' ') || '—'
+  return formatSetSummaryUtil(s, tracking, display)
 }
 
 // ─── Set type badge helpers ───────────────────────────────────────────────────

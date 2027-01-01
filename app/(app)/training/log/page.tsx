@@ -1,12 +1,13 @@
 'use client'
 
-import { useState, useEffect, Suspense } from 'react'
+import { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { Plus, X, Loader2, Calendar, Dumbbell, Sparkles, Link2, Unlink, ChevronDown, ChevronUp } from 'lucide-react'
 import { ExerciseMedia } from '@/components/training/ExerciseMedia'
 import { addGroupedExercise, cleanGroups, groupId, groupLabel, toggleLink, syncGroupedRest } from '@/lib/training/groups'
+import { commitDraftCount, resizeSets } from '@/lib/training/numeric-input-draft'
 import { GenerateWorkoutModal } from '@/components/v/GenerateWorkoutModal'
 import ExercisePicker from '@/components/training/ExercisePicker'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
@@ -81,6 +82,8 @@ function LogWorkoutForm() {
     return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
   })
   const [selected, setSelected] = useState<SelectedExercise[]>([])
+  const [setCountDrafts, setSetCountDrafts] = useState<Record<string, string | null>>({})
+  const setCountDraftRefs = useRef<Record<string, string | null>>({})
   const [pairWith, setPairWith] = useState<string | null>(null)
   const [showPicker, setShowPicker] = useState(false)
   const [showGenerateModal, setShowGenerateModal] = useState(false)
@@ -129,22 +132,21 @@ function LogWorkoutForm() {
   const toggleExpand = (id: string) =>
     setSelected(prev => prev.map(e => e.exerciseId === id ? { ...e, expandSets: !e.expandSets } : e))
 
+  const makeDefaultSetFields = () => ({
+    setType: 'working' as SetType,
+    targetRepsMin: null,
+    targetRepsMax: null,
+    targetWeightKg: null,
+    targetDurationSeconds: null,
+    restSeconds: DEFAULT_REST,
+  })
+
   // Quick controls — sync rest to all group members
   const updateSetsCount = (id: string, count: number) => {
     if (count < 1 || count > 20) return
     setSelected(prev => prev.map(e => {
       if (e.exerciseId !== id) return e
-      if (count === e.sets.length) return e
-      if (count < e.sets.length)
-        return { ...e, sets: e.sets.slice(0, count).map((s, i) => ({ ...s, setNumber: i + 1 })) }
-      const last = e.sets[e.sets.length - 1] ?? { setType: 'working' as SetType, targetRepsMin: null, targetRepsMax: null, targetWeightKg: null, targetDurationSeconds: null, restSeconds: DEFAULT_REST }
-      return {
-        ...e,
-        sets: [...e.sets, ...Array.from({ length: count - e.sets.length }, (_, i) => ({
-          ...last,
-          setNumber: e.sets.length + i + 1,
-        }))],
-      }
+      return { ...e, sets: resizeSets(e.sets, count, makeDefaultSetFields) }
     }))
   }
 
@@ -201,6 +203,15 @@ function LogWorkoutForm() {
       ? selected.slice(0, 2).map(e => e.name.split(' ')[0]).join(' + ')
       : 'My Workout')
 
+    // Resolve any pending set-count drafts synchronously before reading from state.
+    // This covers the case where the user clicks Save while a set count field is focused.
+    const effectiveSelected = selected.map(ex => {
+      const draft = setCountDraftRefs.current[ex.exerciseId] ?? null
+      const committed = commitDraftCount(draft, ex.sets.length, 1, 20)
+      if (committed === ex.sets.length) return ex
+      return { ...ex, sets: resizeSets(ex.sets, committed, makeDefaultSetFields) }
+    })
+
     setSaving(true)
     setSaveError('')
     try {
@@ -212,7 +223,7 @@ function LogWorkoutForm() {
           scheduledDate,
           startNow: !isPlanMode,
           source: 'manual',
-          exercises: syncGroupedRest(selected).map((ex, idx) => ({
+          exercises: syncGroupedRest(effectiveSelected).map((ex, idx) => ({
             exerciseId: ex.exerciseId,
             order: idx,
             sequencingGroup: groupId(ex),
@@ -348,8 +359,29 @@ function LogWorkoutForm() {
                     <label className="flex items-center gap-1 text-xs text-zinc-500">
                       <input
                         type="number" min={1} max={20}
-                        value={ex.sets.length}
-                        onChange={e => updateSetsCount(ex.exerciseId, parseInt(e.target.value) || 1)}
+                        value={setCountDrafts[ex.exerciseId] ?? String(ex.sets.length)}
+                        onChange={e => {
+                          setCountDraftRefs.current[ex.exerciseId] = e.target.value
+                          setSetCountDrafts(prev => ({ ...prev, [ex.exerciseId]: e.target.value }))
+                        }}
+                        onBlur={() => {
+                          const draft = setCountDrafts[ex.exerciseId]
+                          const committed = commitDraftCount(draft, ex.sets.length, 1, 20)
+                          if (committed !== ex.sets.length) updateSetsCount(ex.exerciseId, committed)
+                          setCountDraftRefs.current[ex.exerciseId] = null
+                          setSetCountDrafts(prev => ({ ...prev, [ex.exerciseId]: null }))
+                        }}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            const draft = setCountDrafts[ex.exerciseId]
+                            const committed = commitDraftCount(draft, ex.sets.length, 1, 20)
+                            if (committed !== ex.sets.length) updateSetsCount(ex.exerciseId, committed)
+                            setCountDraftRefs.current[ex.exerciseId] = null
+                            setSetCountDrafts(prev => ({ ...prev, [ex.exerciseId]: null }))
+                            e.currentTarget.blur()
+                          }
+                        }}
+                        onFocus={e => e.currentTarget.select()}
                         className={`w-10 ${inputCls}`}
                       />
                       sets
