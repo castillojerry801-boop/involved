@@ -36,6 +36,7 @@ import {
 } from '@/lib/native/workout-live-activity'
 import { buildActiveSetState, buildRestingState, type LAExercise } from '@/lib/training/live-activity-state'
 import { createClient as createSupabaseBrowserClient } from '@/lib/supabase/client'
+import { ProgressionRecommendation } from '@/components/training/ProgressionRecommendation'
 
 // Fire-and-forget behavioral signal — never blocks the workout UI
 function recordBehaviorEvent(
@@ -452,6 +453,11 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
     ex.sets.length > 0 ? ex.sets : Array.from({ length: Math.max(1, ex.targetSets ?? 1) },
       (_, i) => makeBlankSet(i + 1, `pending-${i}`))
   )
+  // Incrementing this key tells ProgressionRecommendation to re-fetch.
+  // Call onPrescriptionChange() whenever the exercise prescription changes
+  // (set count, target reps/weight, exercise swap) so the recommendation stays current.
+  const [progRefreshKey, setProgRefreshKey] = useState(0)
+  function onPrescriptionChange() { setProgRefreshKey(k => k + 1) }
 
   useEffect(() => {
     if (!isLiveActivityCapable()) return
@@ -574,6 +580,7 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
       if (res.ok) {
         recordBehaviorEvent(ex.exerciseId, 'exercise_replaced', { workoutId, replacedBy: newExerciseId })
         setSubstituteOptions(null)
+        onPrescriptionChange()
         onRefresh()
       } else {
         const data = await res.json().catch(() => ({})) as { error?: string }
@@ -791,6 +798,32 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
             </div>
           )}
 
+          {workoutEditable && (
+            <ProgressionRecommendation
+              workoutExerciseId={ex.id}
+              exerciseId={ex.exerciseId}
+              displayWeight={toDisplay}
+              weightUnit={unit}
+              active={workoutEditable}
+              refreshKey={progRefreshKey}
+              onApplied={result => {
+                const newChanges: Record<string, Draft> = { ...changes }
+                sets.forEach((set, i) => {
+                  if (set.completed || set.setType !== 'working') return
+                  const current = drafts[i]
+                  const patch: Draft = { ...current }
+                  if (result.suggestedWeightKg != null) {
+                    patch.weight = toDisplay(result.suggestedWeightKg)
+                  }
+                  if (result.suggestedReps != null) {
+                    patch.reps = String(result.suggestedReps)
+                  }
+                  newChanges[set.id] = patch
+                })
+                setChanges(newChanges)
+              }}
+            />
+          )}
           {showWeight && showReps && sets.every(s => s.targetWeightKg == null) && (
             <div className="flex items-center gap-2 text-xs py-1">
               <label><input type="checkbox" checked={progressive} onChange={e => changeProgression(e.target.checked, step)} /> Progressive</label>
