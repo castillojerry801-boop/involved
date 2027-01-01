@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { computeProgression } from '@/lib/progression/engine'
+import { fingerprintSets } from '@/lib/progression/fingerprint'
 import { getExerciseById } from '@/lib/exercises'
 import type { CompletedSet, ExerciseSession } from '@/lib/progression/types'
 
@@ -30,7 +31,7 @@ export async function POST(req: NextRequest) {
     if (typeof body !== 'object' || body === null) {
       return Response.json({ error: 'Invalid request body' }, { status: 400 })
     }
-    const { workoutExerciseId } = body as Record<string, unknown>
+    const { workoutExerciseId, prescriptionFingerprint } = body as Record<string, unknown>
     if (typeof workoutExerciseId !== 'string') {
       return Response.json({ error: 'workoutExerciseId is required' }, { status: 400 })
     }
@@ -47,12 +48,14 @@ export async function POST(req: NextRequest) {
         sets: {
           orderBy: { setNumber: 'asc' },
           select: {
-            id:            true,
-            setType:       true,
-            targetReps:    true,
-            targetRepsMin: true,
-            targetRepsMax: true,
-            completed:     true,
+            id:             true,
+            setNumber:      true,
+            setType:        true,
+            targetReps:     true,
+            targetRepsMin:  true,
+            targetRepsMax:  true,
+            targetWeightKg: true,
+            completed:      true,
           },
         },
       },
@@ -145,7 +148,46 @@ export async function POST(req: NextRequest) {
       customIncrementKg,
     })
 
+    // Helper: validate fingerprint and guard against duplicate applies for weight updates.
+    function validateAndGuardWeight(suggested: number): Response | null {
+      if (typeof prescriptionFingerprint !== 'string') {
+        return Response.json({ error: 'prescriptionFingerprint is required' }, { status: 400 })
+      }
+      const serverFingerprint = fingerprintSets(we!.sets)
+      if (serverFingerprint !== prescriptionFingerprint) {
+        return Response.json({
+          error: 'stale_recommendation',
+          message: 'The prescription has changed since this recommendation was generated. Please refresh.',
+        }, { status: 409 })
+      }
+      const alreadyApplied = we!.sets
+        .filter(s => s.setType === 'working' && !s.completed)
+        .some(s => s.targetWeightKg != null && Math.abs(Number(s.targetWeightKg) - suggested) < 0.01)
+      if (alreadyApplied) return Response.json({ ok: true, alreadyApplied: true })
+      return null
+    }
+
+    function validateAndGuardReps(suggested: number): Response | null {
+      if (typeof prescriptionFingerprint !== 'string') {
+        return Response.json({ error: 'prescriptionFingerprint is required' }, { status: 400 })
+      }
+      const serverFingerprint = fingerprintSets(we!.sets)
+      if (serverFingerprint !== prescriptionFingerprint) {
+        return Response.json({
+          error: 'stale_recommendation',
+          message: 'The prescription has changed since this recommendation was generated. Please refresh.',
+        }, { status: 409 })
+      }
+      const alreadyApplied = we!.sets
+        .filter(s => s.setType === 'working' && !s.completed)
+        .some(s => s.targetReps === suggested)
+      if (alreadyApplied) return Response.json({ ok: true, alreadyApplied: true })
+      return null
+    }
+
     if (recommendation.state === 'INCREASE_WEIGHT' && recommendation.suggestedWeightKg != null) {
+      const guard = validateAndGuardWeight(recommendation.suggestedWeightKg)
+      if (guard) return guard
       await prisma.workoutSet.updateMany({
         where: { workoutExerciseId, setType: 'working', completed: false },
         data:  { targetWeightKg: recommendation.suggestedWeightKg },
@@ -154,6 +196,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (recommendation.state === 'INCREASE_REPS' && recommendation.suggestedReps != null) {
+      const guard = validateAndGuardReps(recommendation.suggestedReps)
+      if (guard) return guard
       await prisma.workoutSet.updateMany({
         where: { workoutExerciseId, setType: 'working', completed: false },
         data:  { targetReps: recommendation.suggestedReps },
@@ -162,6 +206,8 @@ export async function POST(req: NextRequest) {
     }
 
     if (recommendation.state === 'REDUCE_WEIGHT' && recommendation.suggestedWeightKg != null) {
+      const guard = validateAndGuardWeight(recommendation.suggestedWeightKg)
+      if (guard) return guard
       await prisma.workoutSet.updateMany({
         where: { workoutExerciseId, setType: 'working', completed: false },
         data:  { targetWeightKg: recommendation.suggestedWeightKg },

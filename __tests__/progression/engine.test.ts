@@ -159,32 +159,15 @@ describe('INCREASE_WEIGHT', () => {
     expect(r.suggestedWeightKg).toBe(110)
   })
 
-  test('10% safeguard blocks oversized custom increment', () => {
-    // 50 kg, custom increment 15 kg → rawProposed = 65, cap = floor(55/15)*15 = floor(3.67)*15 = 3*15 = 45
-    // 45 <= 50 (lastWeight), so use rawProposed = 65
-    // This means the safeguard only helps when cap > lastWeight.
-    // Let's use: 60 kg, increment 15 kg → rawProposed = 75, cap = floor(66/15)*15 = floor(4.4)*15 = 4*15 = 60
-    // 60 <= 60 → use raw 75. So safeguard falls back for this case.
-    // Better: 60 kg, increment 10 kg → rawProposed = 70, cap = floor(66/10)*10 = 60, 60 <= 60 → use raw 70.
-    // Let's find a clean case: 50 kg, increment 10 kg → rawProposed = 60, cap = floor(55/10)*10 = 50, 50 <= 50 → raw 60.
-    // The safeguard kicks in when rawProposed > cap AND cap > lastWeight.
-    // 100 kg, increment 20 kg → raw 120, cap = floor(110/20)*20 = 100, 100 <= 100 → raw 120.
-    // 60 kg, increment 7.5 kg → raw 67.5 (round to 7.5) = 67.5, cap = floor(66/7.5)*7.5 = 8*7.5=60, 60<=60 → raw 67.5.
-    // Conclusion: safeguard fires when cap > lastWeight.
-    // 60 kg, increment 5 kg → raw 65, cap = floor(66/5)*5 = 13*5=65, min(65,65)=65 ✓ OK no safeguard needed
-    // 100 kg, increment 5 kg → raw 105, cap = floor(110/5)*5 = 22*5=110, min(105,110)=105 ✓ passes through
-    // A large increment relative to weight:
-    // 25 kg, increment 5 kg → raw 30, cap = floor(27.5/5)*5 = 5*5=25, 25<=25 → raw 30. Hm.
-    // Weight = 30 kg, increment 5 kg → raw 35, cap = floor(33/5)*5 = 6*5=30, 30<=30 → raw 35. Hm.
-    // The safeguard only fires when max > lastWeight, e.g. weight=100, increment=15:
-    //   raw=115, cap=floor(110/15)*15=7*15=105, 105>100 → suggestedWeightKg=105 ✓
+  test('10% safeguard blocks oversized increment → MAINTAIN', () => {
+    // 100 kg, custom increment 15 kg: rawProposed = 115, 115 > 100*1.10=110 → MAINTAIN
+    // (no fractional increment fallback — real equipment only comes in whole increments)
     const r = computeProgression(base({
-      sessions:         [makeSession([12, 12, 12], 100)],
-      equipment:        'barbell',
+      sessions:          [makeSession([12, 12, 12], 100)],
+      equipment:         'barbell',
       customIncrementKg: 15,
     }))
-    expect(r.state).toBe('INCREASE_WEIGHT')
-    expect(r.suggestedWeightKg).toBe(105)
+    expect(r.state).toBe('MAINTAIN')
   })
 
   test('customIncrementKg overrides equipment increment', () => {
@@ -307,6 +290,52 @@ describe('PLATEAU', () => {
     ]
     const r = computeProgression(base({ sessions }))
     expect(r.state).toBe('REDUCE_WEIGHT')
+  })
+})
+
+// ─── 10% safeguard edge cases ────────────────────────────────────────────────
+
+describe('10% safeguard — edge cases', () => {
+  test('lastWeight = 0 → MAINTAIN (no valid current weight)', () => {
+    const session: ExerciseSession = {
+      workoutId:   'w1',
+      completedAt: '2026-01-01T00:00:00Z',
+      sets: [{ setNumber: 1, setType: 'working', actualReps: 12, actualWeightKg: 0 }],
+    }
+    const r = computeProgression(base({
+      sessions: [session],
+      targetRepsMin: 8,
+      targetRepsMax: 12,
+    }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('lastWeight = 5, dumbbell (2.0 kg increment) → MAINTAIN (increment exceeds 10% of 5)', () => {
+    // rawProposed = 7.0, 7.0 > 5 * 1.10 = 5.5 → MAINTAIN
+    const r = computeProgression(base({
+      sessions:  [makeSession([12, 12, 12], 5)],
+      equipment: 'dumbbell',
+    }))
+    expect(r.state).toBe('MAINTAIN')
+  })
+
+  test('lastWeight = 25, barbell (2.5 kg increment) → INCREASE_WEIGHT to 27.5 (exactly 10%)', () => {
+    // rawProposed = 27.5, 27.5 <= 25 * 1.10 = 27.5 ✓
+    const r = computeProgression(base({
+      sessions:  [makeSession([12, 12, 12], 25)],
+      equipment: 'barbell',
+    }))
+    expect(r.state).toBe('INCREASE_WEIGHT')
+    expect(r.suggestedWeightKg).toBe(27.5)
+  })
+
+  test('lastWeight = 24, barbell (2.5 kg increment) → MAINTAIN (26.5 > 26.4)', () => {
+    // rawProposed = 26.5, 26.5 > 24 * 1.10 = 26.4 → MAINTAIN
+    const r = computeProgression(base({
+      sessions:  [makeSession([12, 12, 12], 24)],
+      equipment: 'barbell',
+    }))
+    expect(r.state).toBe('MAINTAIN')
   })
 })
 

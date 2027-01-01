@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import Link from 'next/link'
 import { TrendingUp, TrendingDown, Minus, AlertTriangle, Pause, Play, Loader2, Check } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ProgressionRecommendation as Recommendation, ProgressionState } from '@/lib/progression/types'
@@ -15,6 +16,8 @@ interface Props {
   active: boolean
   /** Called after a successful Apply with the suggested values. */
   onApplied?: (result: { suggestedWeightKg?: number; suggestedReps?: number }) => void
+  /** Called when the parent detects that the exercise prescription changed externally. */
+  onPrescriptionChange?: () => void
 }
 
 const STATE_CONFIG: Partial<Record<ProgressionState, { label: string; icon: React.ReactNode; color: string }>> = {
@@ -36,28 +39,41 @@ export function ProgressionRecommendation({
   active,
   onApplied,
 }: Props) {
-  const [rec, setRec]           = useState<Recommendation | null>(null)
-  const [loading, setLoading]   = useState(false)
-  const [dismissed, setDismissed] = useState(false)
-  const [applying, setApplying] = useState(false)
-  const [pausing, setPausing]   = useState(false)
-  const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null)
+  const [rec, setRec]               = useState<Recommendation | null>(null)
+  const [fingerprint, setFingerprint] = useState<string | null>(null)
+  const [globallyPaused, setGloballyPaused] = useState(false)
+  const [loading, setLoading]       = useState(false)
+  const [dismissed, setDismissed]   = useState(false)
+  const [applying, setApplying]     = useState(false)
+  const [pausing, setPausing]       = useState(false)
+  const [feedback, setFeedback]     = useState<{ ok: boolean; message: string } | null>(null)
   const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  useEffect(() => {
-    if (!active || dismissed) return
+  type ProgressionResponse = {
+    recommendation?: Recommendation
+    prescriptionFingerprint?: string
+    globallyPaused?: boolean
+  }
 
+  function fetchRecommendation() {
     setLoading(true)
     setRec(null)
+    setFingerprint(null)
     setFeedback(null)
-
     void fetch(`/api/training/progression?workoutExerciseId=${encodeURIComponent(workoutExerciseId)}`)
       .then(r => r.json())
-      .then((d: { recommendation?: Recommendation }) => {
+      .then((d: ProgressionResponse) => {
         if (d.recommendation) setRec(d.recommendation)
+        if (d.prescriptionFingerprint) setFingerprint(d.prescriptionFingerprint)
+        setGloballyPaused(d.globallyPaused ?? false)
       })
       .catch(() => { /* never surface progression errors */ })
       .finally(() => setLoading(false))
+  }
+
+  useEffect(() => {
+    if (!active || dismissed) return
+    fetchRecommendation()
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workoutExerciseId, active])
 
@@ -78,17 +94,31 @@ export function ProgressionRecommendation({
       const res = await fetch('/api/training/progression/apply', {
         method:  'POST',
         headers: { 'Content-Type': 'application/json' },
-        body:    JSON.stringify({ workoutExerciseId }),
+        body:    JSON.stringify({ workoutExerciseId, prescriptionFingerprint: fingerprint }),
       })
       const data = await res.json() as {
         ok?: boolean
         applied?: string | null
+        alreadyApplied?: boolean
         suggestedWeightKg?: number
         suggestedReps?: number
         error?: string
+        message?: string
+      }
+      if (res.status === 409) {
+        // Prescription changed since we loaded the recommendation — re-fetch.
+        showFeedback(false, 'Your prescription was updated — refreshing…')
+        setTimeout(() => {
+          setDismissed(false)
+          fetchRecommendation()
+        }, 500)
+        return
       }
       if (!res.ok || !data.ok) {
         showFeedback(false, data.error ?? 'Could not apply.')
+      } else if (data.alreadyApplied) {
+        showFeedback(true, 'Already applied.')
+        setTimeout(() => setDismissed(true), 1200)
       } else if (data.applied == null) {
         showFeedback(false, 'Nothing to apply for this state.')
       } else {
@@ -215,8 +245,8 @@ export function ProgressionRecommendation({
           </button>
         )}
 
-        {/* Resume button — shown only when paused */}
-        {rec.state === 'PAUSED' && (
+        {/* Resume button — per-exercise, hidden when globally paused */}
+        {rec.state === 'PAUSED' && !globallyPaused && (
           <button
             onClick={handleResume}
             disabled={pausing}
@@ -237,6 +267,14 @@ export function ProgressionRecommendation({
           ×
         </button>
       </div>
+
+      {/* Global pause note */}
+      {rec.state === 'PAUSED' && globallyPaused && (
+        <p className="pl-[18px] text-[10px] text-zinc-400">
+          Progression is globally paused.{' '}
+          <Link href="/settings" className="underline hover:opacity-80">Resume in Settings</Link>
+        </p>
+      )}
 
       {/* Apply row */}
       {canApply && !feedback && (

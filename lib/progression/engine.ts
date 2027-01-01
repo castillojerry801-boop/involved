@@ -83,17 +83,27 @@ export function computeProgression(input: ProgressionInput): ProgressionRecommen
 
   if (allHitMax) {
     let suggestedWeightKg: number | undefined
+
     if (lastWeight != null) {
-      const rawProposed = roundToIncrement(lastWeight + increment, increment)
-      // 10% safeguard: for weights over 20 kg, don't suggest more than a 10% jump.
-      if (lastWeight > 20) {
-        const maxAllowed = Math.floor((lastWeight * 1.10) / increment) * increment
-        suggestedWeightKg = Math.min(rawProposed, maxAllowed)
-        if (suggestedWeightKg <= lastWeight) suggestedWeightKg = rawProposed
-      } else {
-        suggestedWeightKg = rawProposed
+      if (!Number.isFinite(lastWeight) || lastWeight <= 0) {
+        return {
+          state: 'MAINTAIN',
+          message: 'Cannot determine a safe weight increase without a valid current weight.',
+        }
       }
+      const rawProposed = roundToIncrement(lastWeight + increment, increment)
+      // 10% safeguard: applies to all positive working weights.
+      // If even one increment would exceed the 10% cap, return MAINTAIN rather
+      // than inventing fractional increments that don't exist on real equipment.
+      if (rawProposed > lastWeight * 1.10) {
+        return {
+          state: 'MAINTAIN',
+          message: 'The smallest available increment exceeds the 10% safety limit. Maintain current weight until ready to progress.',
+        }
+      }
+      suggestedWeightKg = rawProposed
     }
+
     return {
       state: 'INCREASE_WEIGHT',
       suggestedWeightKg,

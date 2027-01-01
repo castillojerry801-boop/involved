@@ -3,6 +3,7 @@ import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { computeProgression } from '@/lib/progression/engine'
+import { fingerprintSets } from '@/lib/progression/fingerprint'
 import { getExerciseById } from '@/lib/exercises'
 import type { CompletedSet, ExerciseSession } from '@/lib/progression/types'
 
@@ -40,10 +41,17 @@ export async function GET(req: NextRequest) {
           select: { userId: true, status: true, assignedById: true },
         },
         sets: {
-          where:   { setType: 'working' },
           orderBy: { setNumber: 'asc' },
-          select:  { targetReps: true, targetRepsMin: true, targetRepsMax: true },
-          take: 1,
+          select: {
+            id:            true,
+            setNumber:     true,
+            setType:       true,
+            targetReps:    true,
+            targetRepsMin: true,
+            targetRepsMax: true,
+            targetWeightKg: true,
+            completed:     true,
+          },
         },
       },
     })
@@ -63,10 +71,11 @@ export async function GET(req: NextRequest) {
     }
 
     const { exerciseId, trackingType } = we
-    const firstWorkingSet  = we.sets[0]
+    const firstWorkingSet  = we.sets.find(s => s.setType === 'working')
     const targetRepsMin    = firstWorkingSet?.targetRepsMin  ?? null
     const targetRepsMax    = firstWorkingSet?.targetRepsMax  ?? null
     const targetReps       = firstWorkingSet?.targetReps     ?? null
+    const prescriptionFingerprint = fingerprintSets(we.sets)
 
     // Look up equipment from the exercise catalog (static metadata, not user data).
     const equipment = getExerciseById(exerciseId)?.equipment ?? ''
@@ -75,6 +84,7 @@ export async function GET(req: NextRequest) {
     // A config load failure returns INSUFFICIENT_HISTORY rather than silently
     // treating the user as "not paused" — we cannot make a safe recommendation
     // without knowing the user's pause preferences.
+    let globallyPaused = false
     let paused = false
     let customIncrementKg: number | undefined
     try {
@@ -82,7 +92,9 @@ export async function GET(req: NextRequest) {
         where:  { userId: user.id },
         select: { paused: true, pausedExerciseIds: true, defaultIncrementKg: true },
       })
-      paused = (config?.paused ?? false) || (config?.pausedExerciseIds?.includes(exerciseId) ?? false)
+      globallyPaused = config?.paused ?? false
+      // Global pause takes precedence over per-exercise pause state.
+      paused = globallyPaused || (config?.pausedExerciseIds?.includes(exerciseId) ?? false)
       if (config?.defaultIncrementKg != null) {
         customIncrementKg = Number(config.defaultIncrementKg)
       }
@@ -148,7 +160,7 @@ export async function GET(req: NextRequest) {
       customIncrementKg,
     })
 
-    return Response.json({ recommendation })
+    return Response.json({ recommendation, prescriptionFingerprint, globallyPaused })
   } catch {
     return Response.json({
       recommendation: { state: 'INSUFFICIENT_HISTORY', message: 'Progression data unavailable.' },

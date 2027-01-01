@@ -9,6 +9,7 @@ import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
 import { AppleHealthCard } from '@/components/settings/AppleHealthCard'
 import { ChangePasswordCard } from '@/components/settings/ChangePasswordCard'
 import { DietaryPreferencesCard } from '@/components/settings/DietaryPreferencesCard'
+import { ProgressionSettingsCard } from '@/components/settings/ProgressionSettingsCard'
 
 export default function SettingsPage() {
   const { unit, setUnit } = useWeightUnit()
@@ -83,6 +84,8 @@ export default function SettingsPage() {
         <AppleHealthCard />
 
         <DietaryPreferencesCard />
+
+        <ProgressionSettingsCard />
 
         <ChangePasswordCard />
 
