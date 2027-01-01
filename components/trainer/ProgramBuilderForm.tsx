@@ -137,12 +137,16 @@ function ExerciseCard({
   onChange,
   onRemove,
   numSetsDraftRef,
+  repsMinDraftRef,
+  repsMaxDraftRef,
 }: {
   ex: ExerciseDraft
   unit: 'kg' | 'lbs'
   onChange: (patch: Partial<ExerciseDraft>) => void
   onRemove: () => void
   numSetsDraftRef?: MutableRefObject<string | null>
+  repsMinDraftRef?: MutableRefObject<string | null>
+  repsMaxDraftRef?: MutableRefObject<string | null>
 }) {
   const [numSets, setNumSets]         = useState(Math.max(ex.sets.length, 1))
   const [repsMin, setRepsMin]         = useState(ex.sets[0]?.targetRepsMin ?? 8)
@@ -245,16 +249,21 @@ function ExerciseCard({
                   type="number"
                   min={1}
                   value={repsMinDraft ?? String(repsMin)}
-                  onChange={e => setRepsMinDraft(e.target.value)}
+                  onChange={e => {
+                    if (repsMinDraftRef) repsMinDraftRef.current = e.target.value
+                    setRepsMinDraft(e.target.value)
+                  }}
                   onBlur={() => {
-                    const committed = commitDraftCount(repsMinDraft, repsMin, 1, 999)
+                    const committed = commitDraftCount(repsMinDraft, repsMin, 1, repsMax)
                     if (committed !== repsMin) { setRepsMin(committed); push({ rMin: committed }) }
+                    if (repsMinDraftRef) repsMinDraftRef.current = null
                     setRepsMinDraft(null)
                   }}
                   onKeyDown={e => {
                     if (e.key === 'Enter') {
-                      const committed = commitDraftCount(repsMinDraft, repsMin, 1, 999)
+                      const committed = commitDraftCount(repsMinDraft, repsMin, 1, repsMax)
                       if (committed !== repsMin) { setRepsMin(committed); push({ rMin: committed }) }
+                      if (repsMinDraftRef) repsMinDraftRef.current = null
                       setRepsMinDraft(null)
                       e.currentTarget.blur()
                     }
@@ -267,16 +276,21 @@ function ExerciseCard({
                   type="number"
                   min={1}
                   value={repsMaxDraft ?? String(repsMax)}
-                  onChange={e => setRepsMaxDraft(e.target.value)}
+                  onChange={e => {
+                    if (repsMaxDraftRef) repsMaxDraftRef.current = e.target.value
+                    setRepsMaxDraft(e.target.value)
+                  }}
                   onBlur={() => {
-                    const committed = commitDraftCount(repsMaxDraft, repsMax, 1, 999)
+                    const committed = commitDraftCount(repsMaxDraft, repsMax, repsMin, 999)
                     if (committed !== repsMax) { setRepsMax(committed); push({ rMax: committed }) }
+                    if (repsMaxDraftRef) repsMaxDraftRef.current = null
                     setRepsMaxDraft(null)
                   }}
                   onKeyDown={e => {
                     if (e.key === 'Enter') {
-                      const committed = commitDraftCount(repsMaxDraft, repsMax, 1, 999)
+                      const committed = commitDraftCount(repsMaxDraft, repsMax, repsMin, 999)
                       if (committed !== repsMax) { setRepsMax(committed); push({ rMax: committed }) }
+                      if (repsMaxDraftRef) repsMaxDraftRef.current = null
                       setRepsMaxDraft(null)
                       e.currentTarget.blur()
                     }
@@ -646,6 +660,8 @@ export function ProgramBuilderForm({
   const [error, setError]                     = useState<string | null>(null)
   // Per-exercise refs for synchronous draft reads in handleSave (keyed by ex.id)
   const numSetsDraftRefs                      = useRef<Record<string, MutableRefObject<string | null>>>({})
+  const repsMinDraftRefs                      = useRef<Record<string, MutableRefObject<string | null>>>({})
+  const repsMaxDraftRefs                      = useRef<Record<string, MutableRefObject<string | null>>>({})
 
   function addDay() {
     setDays(prev => [...prev, {
@@ -694,22 +710,45 @@ export function ProgramBuilderForm({
     setSaving(true)
     setError(null)
 
-    // Resolve any in-flight numSets drafts (user may have typed without blurring before Save)
+    // Resolve any in-flight drafts (user may have typed without blurring before Save)
     const effectiveDays = days.map(day => ({
       ...day,
       exercises: day.exercises.map(ex => {
-        const draft = numSetsDraftRefs.current[ex.id]?.current ?? null
-        const committed = commitDraftCount(draft, ex.sets.length, 1, 20)
-        if (committed === ex.sets.length) return ex
-        return {
-          ...ex,
-          sets: resizeSets(ex.sets, committed, () => ({
-            targetRepsMin:  ex.sets[0]?.targetRepsMin,
-            targetRepsMax:  ex.sets[0]?.targetRepsMax,
-            targetWeightKg: ex.sets[0]?.targetWeightKg,
-            restSeconds:    ex.sets[0]?.restSeconds,
-          })),
+        let sets = ex.sets
+
+        // Resolve pending set-count draft
+        const numSetsDraft = numSetsDraftRefs.current[ex.id]?.current ?? null
+        const committedCount = commitDraftCount(numSetsDraft, sets.length, 1, 20)
+        if (committedCount !== sets.length) {
+          sets = resizeSets(sets, committedCount, () => ({
+            targetRepsMin:  sets[0]?.targetRepsMin,
+            targetRepsMax:  sets[0]?.targetRepsMax,
+            targetWeightKg: sets[0]?.targetWeightKg,
+            restSeconds:    sets[0]?.restSeconds,
+          }))
         }
+
+        // Resolve pending repsMin/repsMax drafts.
+        // Current committed repsMin/repsMax come from the first set (post count-resize).
+        const currentRepsMin = sets[0]?.targetRepsMin ?? 8
+        const currentRepsMax = sets[0]?.targetRepsMax ?? 12
+        const repsMinDraft = repsMinDraftRefs.current[ex.id]?.current ?? null
+        const repsMaxDraft = repsMaxDraftRefs.current[ex.id]?.current ?? null
+        const committedRepsMax = repsMaxDraft !== null
+          ? commitDraftCount(repsMaxDraft, currentRepsMax, currentRepsMin, 999)
+          : currentRepsMax
+        const committedRepsMin = repsMinDraft !== null
+          ? commitDraftCount(repsMinDraft, currentRepsMin, 1, committedRepsMax)
+          : currentRepsMin
+        if (committedRepsMin !== currentRepsMin || committedRepsMax !== currentRepsMax) {
+          sets = sets.map(s => ({
+            ...s,
+            targetRepsMin: committedRepsMin,
+            targetRepsMax: committedRepsMax,
+          }))
+        }
+
+        return sets === ex.sets ? ex : { ...ex, sets }
       }),
     }))
 
@@ -849,9 +888,11 @@ export function ProgramBuilderForm({
             {day.expanded && (
               <div className="p-4 space-y-3">
                 {day.exercises.map(ex => {
-                  // Lazily create a stable ref object for each exercise so handleSave
+                  // Lazily create stable ref objects for each exercise so handleSave
                   // can read in-flight drafts synchronously without relying on blur.
                   numSetsDraftRefs.current[ex.id] ??= { current: null }
+                  repsMinDraftRefs.current[ex.id] ??= { current: null }
+                  repsMaxDraftRefs.current[ex.id] ??= { current: null }
                   return (
                     <ExerciseCard
                       key={ex.id}
@@ -860,6 +901,8 @@ export function ProgramBuilderForm({
                       onChange={patch => patchExercise(day.id, ex.id, patch)}
                       onRemove={() => removeExercise(day.id, ex.id)}
                       numSetsDraftRef={numSetsDraftRefs.current[ex.id]}
+                      repsMinDraftRef={repsMinDraftRefs.current[ex.id]}
+                      repsMaxDraftRef={repsMaxDraftRefs.current[ex.id]}
                     />
                   )
                 })}

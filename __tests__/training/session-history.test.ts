@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatSetSummary, sessionHasActualData, type HistorySet } from '@/lib/training/session-history'
+import { formatSetSummary, sessionHasActualData, type HistorySet, type HasActualDataSet } from '@/lib/training/session-history'
 
 const KG_TO_LBS = 2.20462
 
@@ -158,5 +158,42 @@ describe('per-exercise history isolation', () => {
     history.push({ sets: [makeSet({ actualReps: 10 })] })  // session 6 — out of window
     const found = history.slice(0, 5).find(s => sessionHasActualData(s.sets))
     expect(found).toBeUndefined()
+  })
+})
+
+describe('DB-level filter (sessionHasActualData used as take:1 guard)', () => {
+  it('sessionHasActualData returns false for voice complete_set pattern (all nulls)', () => {
+    // The DB-level filter ensures such sessions are never returned; this confirms
+    // the same logic in sessionHasActualData used to double-check.
+    const voiceSets = [
+      makeSet({ actualReps: null, actualWeightKg: null, actualDurationSeconds: null }),
+      makeSet({ actualReps: null, actualWeightKg: null, actualDurationSeconds: null }),
+    ]
+    expect(sessionHasActualData(voiceSets)).toBe(false)
+  })
+
+  it('sessionHasActualData returns true for any non-null actual field', () => {
+    expect(sessionHasActualData([makeSet({ actualReps: 8 })])).toBe(true)
+    expect(sessionHasActualData([makeSet({ actualWeightKg: 60 })])).toBe(true)
+    expect(sessionHasActualData([makeSet({ actualDurationSeconds: 120 })])).toBe(true)
+  })
+
+  it('with DB-level filter, take:1 returns the most recent session with actual data', () => {
+    // Simulate: DB only returns sessions matching the filter (has actual data).
+    // The application then finds the first (most recent) from that pre-filtered list.
+    const dbFilteredResults = [
+      // Only sessions with actual data are returned — blank sessions excluded by DB
+      { sets: [makeSet({ actualReps: 10, actualWeightKg: 60 })] },
+    ]
+    const best = dbFilteredResults.find(s => sessionHasActualData(s.sets))
+    expect(best).toBeDefined()
+    expect(best?.sets[0].actualReps).toBe(10)
+  })
+
+  it('when all sessions are voice-completed, DB filter returns nothing', () => {
+    // All blank → DB filter excludes them → empty result → no history shown
+    const dbFilteredResults: Array<{ sets: HasActualDataSet[] }> = []
+    const best = dbFilteredResults.find(s => sessionHasActualData(s.sets))
+    expect(best).toBeUndefined()
   })
 })

@@ -47,6 +47,9 @@ export async function GET(_req: NextRequest, { params }: Params) {
     // Fetch up to 5 recent completed sessions per exercise independently (excluding this
     // workout). Per-exercise queries avoid a global take limit that could starve exercises
     // when recent sessions have no logged data (e.g. voice "complete_set" completions).
+    // Filter at the DB level: only return WorkoutExercise records that have at least
+    // one set with recorded actual data. This prevents voice "complete_set" sessions
+    // (completed=true but all actual fields null) from exhausting the take limit.
     const priorSessionsByExercise = exerciseIds.length > 0
       ? await Promise.all(
           exerciseIds.map(exerciseId =>
@@ -54,13 +57,23 @@ export async function GET(_req: NextRequest, { params }: Params) {
               where: {
                 exerciseId,
                 workout: { userId: user.id, status: 'completed', id: { not: id } },
+                sets: {
+                  some: {
+                    OR: [
+                      { actualReps: { not: null } },
+                      { actualWeightKg: { not: null } },
+                      { actualDurationSeconds: { not: null } },
+                      { actualDistanceM: { not: null } },
+                    ],
+                  },
+                },
               },
               include: {
                 sets: { where: { completed: true }, orderBy: { setNumber: 'asc' } },
                 workout: { select: { completedAt: true } },
               },
               orderBy: { workout: { completedAt: 'desc' } },
-              take: 5,
+              take: 1,
             })
           )
         )

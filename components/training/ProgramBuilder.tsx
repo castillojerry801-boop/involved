@@ -2,6 +2,8 @@
 
 import { cleanGroups, groupId, groupLabel, toggleLink } from '@/lib/training/groups'
 import { commitDraftCount, resizeSets } from '@/lib/training/numeric-input-draft'
+
+const MAX_ROUNDS = 50
 import { useId, useRef, useState } from 'react'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import Link from 'next/link'
@@ -738,8 +740,8 @@ export default function ProgramBuilder({
     setSaving(true)
     setError('')
     try {
-      // Resolve pending set-count drafts synchronously before reading from state.
-      const effectiveDays = days.map(day => ({
+      // 1. Resolve pending set-count drafts synchronously before reading from state.
+      let effectiveDays: ProgramDay[] = days.map(day => ({
         ...day,
         exercises: day.exercises.map(ex => {
           if (advancedMode.has(ex.key)) return ex
@@ -763,6 +765,44 @@ export default function ProgramBuilder({
           }
         }),
       }))
+
+      // 2. Resolve pending superset/circuit round-count drafts synchronously.
+      for (const [roundKey, draft] of Object.entries(roundDraftRefs.current)) {
+        if (!draft) continue
+        for (let di = 0; di < effectiveDays.length; di++) {
+          const day = effectiveDays[di]
+          if (!roundKey.startsWith(day.key + '-')) continue
+          const group = roundKey.slice(day.key.length + 1)
+          const members = day.exercises.filter(item => groupId(item) === group)
+          if (members.length === 0) break
+          const hasMixed = !members.every(m => m.sets.length === members[0].sets.length)
+          let committed: number
+          if (hasMixed) {
+            const trimmed = draft.trim()
+            if (!/^\d+$/.test(trimmed)) break
+            const p = Number(trimmed)
+            if (p < 1 || p > MAX_ROUNDS) break
+            committed = p
+          } else {
+            const currentRounds = members[0].sets.length
+            committed = commitDraftCount(draft, currentRounds, 1, MAX_ROUNDS)
+            if (committed === currentRounds) break
+          }
+          effectiveDays = effectiveDays.map((d, idx) => {
+            if (idx !== di) return d
+            const exercises = d.exercises.map(item => {
+              if (groupId(item) !== group) return item
+              const sets = Array.from({ length: committed }, (_, i) => ({
+                ...(item.sets[i] ?? item.sets.at(-1) ?? defaultSet(i + 1)), setNumber: i + 1,
+              }))
+              return { ...item, sets }
+            })
+            return { ...d, exercises }
+          })
+          break
+        }
+      }
+
       await onSave(name, description, effectiveDays)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save program')
@@ -913,9 +953,9 @@ export default function ProgramBuilder({
                           const key=`${day.key}-${group}`
                           const draft=roundDrafts[key]
                           const currentRounds=members.every(m=>m.sets.length===ex.sets.length)?ex.sets.length:NaN
-                          const committed=commitDraftCount(draft,isNaN(currentRounds)?1:currentRounds,1,20)
+                          const committed=commitDraftCount(draft,isNaN(currentRounds)?1:currentRounds,1,MAX_ROUNDS)
                           if(!isNaN(currentRounds)&&committed!==currentRounds)changeGroup(day,group,'rounds',committed)
-                          else if(isNaN(currentRounds)){const p=parseInt(draft??'',10);if(!isNaN(p)&&p>=1&&p<=20)changeGroup(day,group,'rounds',p)}
+                          else if(isNaN(currentRounds)){const trimmed=(draft??'').trim();if(/^\d+$/.test(trimmed)){const p=Number(trimmed);if(p>=1&&p<=MAX_ROUNDS)changeGroup(day,group,'rounds',p)}}
                           roundDraftRefs.current[key]=null
                           setRoundDrafts(prev=>({...prev,[key]:null}))
                         }}
@@ -924,9 +964,9 @@ export default function ProgramBuilder({
                             const key=`${day.key}-${group}`
                             const draft=roundDrafts[key]
                             const currentRounds=members.every(m=>m.sets.length===ex.sets.length)?ex.sets.length:NaN
-                            const committed=commitDraftCount(draft,isNaN(currentRounds)?1:currentRounds,1,20)
+                            const committed=commitDraftCount(draft,isNaN(currentRounds)?1:currentRounds,1,MAX_ROUNDS)
                             if(!isNaN(currentRounds)&&committed!==currentRounds)changeGroup(day,group,'rounds',committed)
-                            else if(isNaN(currentRounds)){const p=parseInt(draft??'',10);if(!isNaN(p)&&p>=1&&p<=20)changeGroup(day,group,'rounds',p)}
+                            else if(isNaN(currentRounds)){const trimmed=(draft??'').trim();if(/^\d+$/.test(trimmed)){const p=Number(trimmed);if(p>=1&&p<=MAX_ROUNDS)changeGroup(day,group,'rounds',p)}}
                             roundDraftRefs.current[key]=null
                             setRoundDrafts(prev=>({...prev,[key]:null}))
                             e.currentTarget.blur()

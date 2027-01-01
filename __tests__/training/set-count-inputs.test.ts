@@ -161,3 +161,45 @@ describe('set array preservation on count change', () => {
     }
   })
 })
+
+describe('round count validation (MAX_ROUNDS = 50)', () => {
+  it('accepts 50 (MAX_ROUNDS) as a valid round count', () => {
+    expect(commitDraftCount('50', 3, 1, 50)).toBe(50)
+  })
+
+  it('rejects 51 (above MAX_ROUNDS)', () => {
+    expect(commitDraftCount('51', 3, 1, 50)).toBe(3)
+  })
+
+  it('rejects fractional round count "2.5"', () => {
+    expect(commitDraftCount('2.5', 3, 1, 50)).toBe(3)
+  })
+
+  it('rejects "3abc" in round count field', () => {
+    expect(commitDraftCount('3abc', 3, 1, 50)).toBe(3)
+  })
+
+  it('reverts empty draft for mixed rounds', () => {
+    expect(commitDraftCount('', 1, 1, 50)).toBe(1)
+  })
+})
+
+describe('rep range cross-field enforcement via commitDraftCount bounds', () => {
+  it('rejects repsMin that exceeds repsMax (uses repsMax as upper bound)', () => {
+    // repsMax is 10; user tries to set repsMin to 12 → revert to current repsMin=8
+    expect(commitDraftCount('12', 8, 1, 10)).toBe(8)
+  })
+
+  it('accepts repsMin equal to repsMax', () => {
+    expect(commitDraftCount('10', 8, 1, 10)).toBe(10)
+  })
+
+  it('rejects repsMax below repsMin (uses repsMin as lower bound)', () => {
+    // repsMin is 8; user tries to set repsMax to 5 → revert to current repsMax=12
+    expect(commitDraftCount('5', 12, 8, 999)).toBe(12)
+  })
+
+  it('accepts repsMax equal to repsMin', () => {
+    expect(commitDraftCount('8', 12, 8, 999)).toBe(8)
+  })
+})
