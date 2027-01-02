@@ -7,7 +7,7 @@ import { Play, X, VideoOff } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
 interface MediaResponse {
-  source: 'ymove' | 'exercisedb'
+  source: 'ymove' | 'exercisedb' | 'involved'
   ymoveId?: string
   videoUrl?: string
   videoHlsUrl?: string

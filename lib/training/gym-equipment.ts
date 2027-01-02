@@ -8,6 +8,8 @@ export function gymEquipmentKey(value: string): string {
     'weighted vest': 'weighted', bosu: 'bosu ball',
     'foam roller': 'roller', 'ab wheel': 'wheel roller',
     'olympic barbell': 'barbell',
+    ladder: 'agility ladder', 'speed ladder': 'agility ladder',
+    cone: 'cones', 'agility cones': 'cones',
   }
   return aliases[key] ?? key
 }
@@ -34,4 +36,5 @@ export const EXTRA_GYM_EQUIPMENT = [
   'mat', 'plate', 'chair', 'wall', 'box', 'rings', 'bench', 'treadmill',
   'landmine', 'dip bar', 'pull up bar', 'rowing machine', 'suspension trainer',
   'air bike', 'push up handles', 'battle rope', 'block', 'towel', 'ab wheel',
+  'agility ladder', 'cones', 'jump rope',
 ] as const

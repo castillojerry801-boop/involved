@@ -1,5 +1,6 @@
 import exercisesRaw from '@/data/exercises.json'
 import aliasesRaw from '@/data/exercise-aliases.json'
+import { getAthleticExercise } from '@/lib/exercises/athletic'
 
 export interface Exercise {
   id: string
@@ -32,6 +33,8 @@ export const BODY_PARTS = [
 ] as const
 
 export function getGifUrl(id: string) {
+  const original = getAthleticExercise(id)
+  if (original) return original.originalVisualPath ?? '/involved-logo.png'
   const base = process.env.NEXT_PUBLIC_EXERCISE_GIF_BASE_URL ?? '/exercises'
   return `${base}/${id}.gif`
 }
@@ -604,7 +607,7 @@ export function searchExercises(query: string, bodyPart: string, limit = 30, off
 }
 
 export function getExerciseById(id: string): Exercise | undefined {
-  return _byId.get(id)
+  return _byId.get(id) ?? getAthleticExercise(id)
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i

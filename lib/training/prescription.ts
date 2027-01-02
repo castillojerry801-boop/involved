@@ -165,6 +165,34 @@ export function buildResolvedSetSpecs(resolved: ResolvedPrescription): ResolvedS
   }))
 }
 
+/** Manual programs may prescribe different distances, times, weights and set
+ * types. Preserve each saved row rather than expanding the first set into
+ * clones. Keep the existing week-override expansion for multi-week plans. */
+export function buildProgramWorkoutSetSpecs(
+  ex: Omit<ResolvableExercise, 'sets'> & {
+    sets: Array<ResolvableExercise['sets'][number] & {
+      setNumber: number
+      setType: 'working' | 'warmup' | 'amrap' | 'drop' | 'failure'
+    }>
+  },
+  week: number,
+): Array<Omit<ResolvedSetSpec, 'setType'> & { setType: typeof ex.sets[number]['setType'] }> {
+  if (ex.weekProgressions?.length || ex.sets.length === 0) {
+    return buildResolvedSetSpecs(resolveExercisePrescriptionForWeek(ex, week))
+  }
+  return ex.sets.map(s => ({
+    setNumber: s.setNumber,
+    setType: s.setType,
+    targetRepsMin: s.targetRepsMin ?? null,
+    targetRepsMax: s.targetRepsMax ?? null,
+    targetRir: s.targetRir ?? null,
+    targetWeightKg: num(s.targetWeightKg) ?? ex.startingLoad ?? null,
+    targetDurationSeconds: s.targetDurationSeconds ?? null,
+    targetDistanceM: num(s.targetDistanceM),
+    restSeconds: s.restSeconds ?? ex.restSeconds ?? null,
+  }))
+}
+
 // ── Phase helpers ─────────────────────────────────────────────────────────────
 
 /** Which phase covers this week, if any. */

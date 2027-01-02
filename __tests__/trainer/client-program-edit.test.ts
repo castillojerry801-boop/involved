@@ -304,3 +304,24 @@ describe('Week 1 Baseline isolation scenario', () => {
     expect(FOUR_SETS.length).toBe(4)
   })
 })
+
+describe('client athletic prescription editing', () => {
+  beforeEach(() => {
+    mockGetUser.mockResolvedValue({data:{user:{id:TRAINER_ID}}})
+    vi.mocked(getUserEntitlement).mockResolvedValue({isTrainer:true} as never)
+    mockFindRel.mockResolvedValue({status:'active',revokedAt:null})
+    mockFindProgram.mockResolvedValue({id:PROGRAM_A,userId:CLIENT_A,trainerCreatedById:TRAINER_ID})
+    mockFindExercise.mockResolvedValue({id:EXERCISE_ID,programDay:{programId:PROGRAM_A}})
+  })
+  it('persists the original set type, distance, duration, and rest',async () => {
+    const sets=[{setNumber:1,setType:'warmup',targetDistanceM:18.29,targetDurationSeconds:10,restSeconds:0},{setNumber:2,setType:'working',targetDistanceM:36.58,targetDurationSeconds:20,restSeconds:30}]
+    const res=await PUT(makeRequest(CLIENT_A,PROGRAM_A,EXERCISE_ID,{sets}),makeParams(CLIENT_A,PROGRAM_A,EXERCISE_ID))
+    expect(res.status).toBe(200)
+    expect(mockCreateSets.mock.calls[0][0].data).toMatchObject(sets.map(s=>({...s,targetDistanceM:String(s.targetDistanceM)})))
+  })
+  it('rejects invalid distance without destroying current sets',async () => {
+    const res=await PUT(makeRequest(CLIENT_A,PROGRAM_A,EXERCISE_ID,{sets:[{setNumber:1,targetDistanceM:-1}]}),makeParams(CLIENT_A,PROGRAM_A,EXERCISE_ID))
+    expect(res.status).toBe(400)
+    expect(mockDeleteSets).not.toHaveBeenCalled()
+  })
+})

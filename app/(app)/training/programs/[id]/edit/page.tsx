@@ -142,9 +142,9 @@ export default function EditProgramPage({ params }: { params: Promise<{ id: stri
             setType: s.setType as 'warmup' | 'working' | 'amrap',
             targetRepsMin: s.targetRepsMin,
             targetRepsMax: s.targetRepsMax,
-            targetWeightKg: s.targetWeightKg,
+            targetWeightKg: s.targetWeightKg != null ? Number(s.targetWeightKg) : null,
             targetDurationSeconds: s.targetDurationSeconds,
-            targetDistanceM: s.targetDistanceM,
+            targetDistanceM: s.targetDistanceM != null ? Number(s.targetDistanceM) : null,
             restSeconds: s.restSeconds,
             notes: null,
           }))

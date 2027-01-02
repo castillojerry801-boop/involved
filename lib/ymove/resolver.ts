@@ -3,6 +3,7 @@ import type { PrismaClient } from '@prisma/client'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { getExerciseById, isCustomExerciseId } from '@/lib/exercises'
 import { customToMeta } from '@/lib/training/custom-exercises'
+import { athleticProfile, athleticTrackingType } from '@/lib/training/athletic-classification'
 import { isYmvId, parseYmvId, formatYmvId } from '@/lib/exercises/identity'
 
 interface YmoveCatalogRow {
@@ -35,9 +36,10 @@ export function ymvToMeta(row: YmoveCatalogRow): ExerciseMeta {
   return {
     id:               formatYmvId(row.ymoveId),
     name:             row.name,
-    bodyPart:         muscleGroupToBodyPart(row.primaryMuscleGroup),
+    bodyPart:         athleticProfile(row.name, row.category)?.family === 'fam_running' ? 'cardio' : muscleGroupToBodyPart(row.primaryMuscleGroup),
     equipment:        row.equipment ?? 'unknown',
-    target:           row.primaryMuscleGroup ?? 'unknown',
+    target:           athleticProfile(row.name, row.category)?.family === 'fam_running' ? 'cardio' : row.primaryMuscleGroup ?? 'unknown',
+    ...(athleticProfile(row.name, row.category) ? { trackingType: athleticTrackingType(row.name, row.category, row.equipment) } : {}),
     secondaryMuscles: [],
     instructions:     [],
     description:      '',

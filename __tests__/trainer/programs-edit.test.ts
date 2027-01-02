@@ -323,3 +323,19 @@ describe('client copy independence', () => {
     }
   })
 })
+
+describe('athletic program edit validation', () => {
+  it('preserves mixed distance and time on full replacement',async () => {
+    mockTrainer(); mockOwnedProgram(); setupTransaction()
+    const sets=[{setNumber:1,targetDistanceM:18.29,targetDurationSeconds:10,restSeconds:0},{setNumber:2,targetDistanceM:36.58,targetDurationSeconds:20,restSeconds:30}]
+    const res=await PATCH(makeRequest({days:[makeDay([makeExercise('shuttle',sets,'intervals')]) ]}) as never,{params:Promise.resolve({id:PROGRAM_ID})})
+    expect(res.status).toBe(200)
+    expect(mockCreateDay.mock.calls[0][0].data.exercises.create[0].sets.create).toMatchObject(sets)
+  })
+  it('does not delete existing days if new distance is invalid',async () => {
+    mockTrainer(); mockOwnedProgram(); setupTransaction()
+    const res=await PATCH(makeRequest({days:[makeDay([makeExercise('shuttle',[{setNumber:1,targetDistanceM:'bad'}],'intervals')]) ]}) as never,{params:Promise.resolve({id:PROGRAM_ID})})
+    expect(res.status).toBe(400)
+    expect(mockDeleteManyDays).not.toHaveBeenCalled()
+  })
+})

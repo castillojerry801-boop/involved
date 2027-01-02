@@ -1,4 +1,5 @@
 import 'server-only'
+import { validDistanceM } from '@/lib/training/distance'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
@@ -26,6 +27,7 @@ interface CreateDayBody {
       targetRepsMax?: number
       targetWeightKg?: number
       targetDurationSeconds?: number
+      targetDistanceM?: number
       targetRir?: number
       restSeconds?: number
     }>
@@ -41,6 +43,10 @@ export async function POST(req: NextRequest, { params }: Params) {
   const body = await req.json() as CreateDayBody
 
   if (!body.name?.trim()) return Response.json({ error: 'Day name is required' }, { status: 400 })
+
+  if ((body.exercises ?? []).some(ex => (ex.sets ?? []).some(s => s.targetDistanceM != null && !validDistanceM(s.targetDistanceM)))) {
+    return Response.json({ error: 'Invalid target distance' }, { status: 400 })
+  }
 
   try {
     const program = await prisma.program.findFirst({ where: { id: programId, userId: user.id } })
@@ -84,6 +90,7 @@ export async function POST(req: NextRequest, { params }: Params) {
                 targetRepsMax: s.targetRepsMax ?? null,
                 targetWeightKg: s.targetWeightKg ?? null,
                 targetDurationSeconds: s.targetDurationSeconds ?? null,
+                targetDistanceM: s.targetDistanceM ?? null,
                 targetRir: s.targetRir ?? null,
                 restSeconds: s.restSeconds ?? null,
               })),

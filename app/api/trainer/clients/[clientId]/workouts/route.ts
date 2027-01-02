@@ -81,6 +81,8 @@ export async function POST(req: NextRequest, { params }: Params) {
               targetRepsMax: s.targetRepsMax,
               targetWeightKg: s.targetWeightKg,
               targetDurationSeconds: s.targetDurationSeconds,
+              targetDistanceM: s.targetDistanceM,
+              targetRir: s.targetRir,
               restSeconds: s.restSeconds,
             })),
           },

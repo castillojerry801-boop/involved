@@ -1,4 +1,5 @@
 import 'server-only'
+import { validDistanceM } from '@/lib/training/distance'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
@@ -144,6 +145,10 @@ export async function PUT(req: NextRequest, { params }: Params) {
 
   const { id } = await params
   const body = await req.json() as PutProgramBody
+
+  if (body.days.flatMap(day => day.exercises ?? []).some(ex => (ex.sets ?? []).some(s => s.targetDistanceM != null && !validDistanceM(s.targetDistanceM)))) {
+    return Response.json({ error: 'Invalid target distance' }, { status: 400 })
+  }
 
   const allExerciseIds = body.days.flatMap(d => (d.exercises ?? []).map(e => e.exerciseId))
   for (const eid of allExerciseIds) {

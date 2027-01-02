@@ -53,6 +53,10 @@ const YMOVE_MOVEMENT_FAMILIES = [
   { id: 'fam_core', label: 'Core' },
   { id: 'fam_legs', label: 'Legs' },
   { id: 'fam_cardio', label: 'Cardio' },
+  { id: 'fam_running', label: 'Running & Walking' },
+  { id: 'fam_plyometrics', label: 'Plyometrics' },
+  { id: 'fam_agility', label: 'Agility' },
+  { id: 'fam_sports_performance', label: 'Sports Performance' },
   { id: 'fam_arms', label: 'Arms' },
   { id: 'fam_shoulders', label: 'Shoulders' },
 ]
@@ -66,6 +70,10 @@ const YMOVE_EQ_FAMILIES = [
   { id: 'kettlebell', label: 'Kettlebell' },
   { id: 'band', label: 'Band' },
   { id: 'smith', label: 'Smith' },
+  { id: 'agility ladder', label: 'Agility Ladder' },
+  { id: 'cones', label: 'Cones' },
+  { id: 'box', label: 'Box' },
+  { id: 'treadmill', label: 'Treadmill' },
 ]
 
 const PILL_BASE = 'shrink-0 rounded-full px-3 py-1.5 text-xs font-semibold capitalize transition-colors'
@@ -216,7 +224,7 @@ export function ExerciseBrowser({
       const params = new URLSearchParams({ limit: '20', page: String(page) })
       if (q.trim()) params.set('q', q.trim())
       if (movement) params.set('movement', movement)
-      if (eqFamily) params.set('eqFamily', eqFamily)
+      if (eqFamily) params.set(['agility ladder', 'cones', 'box', 'treadmill'].includes(eqFamily) ? 'equipment' : 'eqFamily', eqFamily)
       if (ymoveGymFilter && activeEquipmentProfile) params.set('gymEquipment', activeEquipmentProfile.equipment.join(','))
       const r = await fetch(`/api/training/exercises/ymove?${params}`, { signal: request.signal })
       if (!r.ok) throw new Error('Search failed')
