@@ -3,6 +3,9 @@ import { searchExercises, getExerciseById, classifyExercise } from '@/lib/exerci
 import type { Exercise, ExerciseMeta, MovementPattern, MovementFamily, ExerciseRole, Laterality, ClassificationConfidence, ExerciseClassification } from '@/lib/exercises'
 import type { PrismaClient } from '@prisma/client'
 import { isYmvId, parseYmvId, formatYmvId } from '@/lib/exercises/identity'
+import { getAthleticExercise, searchAthleticExercises } from '@/lib/exercises/athletic'
+import { athleticProfile } from '@/lib/training/athletic-classification'
+import { gymEquipmentKey } from '@/lib/training/gym-equipment'
 import { classifyYmoveExercise } from '@/lib/ymove/classify'
 import type { MovementClass, MovementSubclass } from '@/lib/ymove/hierarchy-scorer'
 import { normalizeYmoveEquipment, inferCardioSubtype } from '@/lib/ymove/hierarchy-scorer'
@@ -193,7 +196,7 @@ function ymoveClassToRole(cls: MovementClass): ExerciseRole {
 // For ymv: exercises, reads ymoveCategory from ExerciseMeta so cardio/category-gated
 // movement classes resolve correctly without a second catalog query.
 export function classifyAnyExercise(exercise: Exercise): ExerciseClassification {
-  if (!isYmvId(exercise.id)) return classifyExercise(exercise)
+  if (!isYmvId(exercise.id) && !getAthleticExercise(exercise.id)) return classifyExercise(exercise)
   const category = (exercise as ExerciseMeta).ymoveCategory ?? null
   const cls = classifyYmoveExercise({ name: exercise.name, equipment: exercise.equipment, category })
   const { primary, secondary } = ymoveClassToMovementPattern(cls.movementClass, cls.movementSubclass, exercise.name)
@@ -248,11 +251,11 @@ export const PATTERN_DB_HINTS: Partial<Record<string, { categories: string[]; na
   // Cardio exercises are diffuse across the alphabet (~80 entries spanning '8' to 'W').
   // The category hint scopes the query to cardio/hiit-cardio rows only; the scan take
   // is raised to 300 so the full domain is reachable regardless of alphabetical position.
-  cardio:             { categories: ['cardio', 'hiit-cardio'], nameKeywords: [] },
+  cardio:             { categories: ['cardio', 'hiit-cardio'], nameKeywords: ['run', 'jog', 'walking'] },
 }
 
 // YMove-first search. When YMOVE_CATALOG_ENABLED=true and db is provided, searches
-// the YMove catalog exclusively — ExerciseDB results are NOT merged. This prevents
+// the YMove catalog plus explicit named first-party drills — legacy ExerciseDB results are NOT merged. This prevents
 // ExerciseDB from crowding out YMove exercises and ensures honest no-match behavior:
 // if YMove has no suitable result, an empty list is returned rather than a silent
 // ExerciseDB fallback. ExerciseDB resolution is preserved for existing legacy records
@@ -294,6 +297,16 @@ export async function executeExerciseSearchAsync(
     take: scanTake,
   })
 
+  const originals: ExerciseSummary[] = query.trim() ? searchAthleticExercises({ q: query }).flatMap(ex => {
+    const c = classifyAnyExercise(ex)
+    if (equipment && gymEquipmentKey(ex.equipment) !== gymEquipmentKey(equipment)) return []
+    if (bodyPart !== 'all' && ex.bodyPart !== bodyPart.toLowerCase()) return []
+    if (muscle && ![ex.target, ...ex.secondaryMuscles].some(m => m.toLowerCase().includes(muscle.toLowerCase()))) return []
+    if (movementPattern && c.primaryMovementPattern !== movementPattern && !c.secondaryMovementPatterns.includes(movementPattern as MovementPattern)) return []
+    return [{ id: ex.id, name: ex.name, bodyPart: ex.bodyPart, equipment: ex.equipment, target: ex.target, secondaryMuscles: ex.secondaryMuscles,
+      movementPattern: c.primaryMovementPattern, secondaryMovementPatterns: c.secondaryMovementPatterns,
+      movementFamily: c.movementFamily, exerciseRole: c.exerciseRole, laterality: c.laterality, classificationConfidence: c.classificationConfidence }]
+  }) : []
   const ymoveResults: ExerciseSummary[] = []
   const ymoveSubtypes: ReturnType<typeof inferCardioSubtype>[] = []
 
@@ -306,8 +319,9 @@ export async function executeExerciseSearchAsync(
       const m = muscle.toLowerCase()
       if (!(row.primaryMuscleGroup ?? '').toLowerCase().includes(m)) continue
     }
+    const running = athleticProfile(row.name, row.category)?.family === 'fam_running'
     if (bodyPart && bodyPart !== 'all') {
-      const bp = muscleGroupToBodyPart(row.primaryMuscleGroup)
+      const bp = running ? 'cardio' : muscleGroupToBodyPart(row.primaryMuscleGroup)
       if (bp !== bodyPart.toLowerCase()) continue
     }
 
@@ -316,9 +330,9 @@ export async function executeExerciseSearchAsync(
     ymoveResults.push({
       id:                        formatYmvId(row.ymoveId),
       name:                      row.name,
-      bodyPart:                  muscleGroupToBodyPart(row.primaryMuscleGroup),
+      bodyPart:                  running ? 'cardio' : muscleGroupToBodyPart(row.primaryMuscleGroup),
       equipment:                 row.equipment ?? 'unknown',
-      target:                    row.primaryMuscleGroup ?? 'unknown',
+      target:                    running ? 'cardio' : row.primaryMuscleGroup ?? 'unknown',
       secondaryMuscles:          [],
       movementPattern:           primary,
       secondaryMovementPatterns: secondary,
@@ -352,7 +366,7 @@ export async function executeExerciseSearchAsync(
     // Sort continuous_aerobic candidates: within each equipment type, prefer shortest name
     const continuousCandidates = ymoveResults
       .map((ex, i) => ({ ex, sub: ymoveSubtypes[i] }))
-      .filter(({ sub, ex }) => sub === 'continuous_aerobic' && normalizeYmoveEquipment(ex.equipment) === null)
+      .filter(({ sub, ex }) => sub === 'continuous_aerobic' && (normalizeYmoveEquipment(ex.equipment) === null || athleticProfile(ex.name)?.family === 'fam_running'))
       .sort((a, b) =>
         a.ex.equipment === b.ex.equipment
           ? a.ex.name.length - b.ex.name.length || a.ex.name.localeCompare(b.ex.name)
@@ -404,11 +418,11 @@ export async function executeExerciseSearchAsync(
     for (const ex of diverse) {
       if (!seen.has(ex.id)) { seen.add(ex.id); deduped.push(ex) }
     }
-    return deduped.slice(0, safeLimit)
+    return [...originals, ...deduped].slice(0, safeLimit)
   }
 
   ymoveResults.sort((a, b) => (ROLE_PRIORITY[a.exerciseRole] ?? 7) - (ROLE_PRIORITY[b.exerciseRole] ?? 7))
-  return ymoveResults.slice(0, safeLimit)
+  return [...originals, ...ymoveResults].slice(0, safeLimit)
 }
 
 // Validate an exercise ID across all supported spaces with server-side catalog verification.

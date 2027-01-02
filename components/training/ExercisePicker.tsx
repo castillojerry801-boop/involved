@@ -4,6 +4,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Image from 'next/image'
 import { Search, X, Plus, Loader2, Dumbbell, ChevronLeft, ChevronRight, ArrowLeftRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { getAthleticExercise } from '@/lib/exercises/athletic'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { normalizeExdbEquipment } from '@/lib/ymove/hierarchy-scorer'
 import { gymAllowsEquipment } from '@/lib/training/gym-equipment'
@@ -43,6 +44,9 @@ const MOVEMENT_FAMILIES: { id: string; label: string }[] = [
   { id: 'fam_legs',            label: 'Legs' },
   { id: 'fam_leg_accessories', label: 'Leg Accessories' },
   { id: 'fam_cardio',          label: 'Cardio' },
+  { id: 'fam_running',         label: 'Running & Walking' },
+  { id: 'fam_agility',         label: 'Agility' },
+  { id: 'fam_sports_performance', label: 'Sports Performance' },
   { id: 'fam_mobility',        label: 'Mobility' },
   { id: 'fam_power',           label: 'Power' },
   { id: 'fam_plyometrics',     label: 'Plyometrics' },
@@ -62,6 +66,10 @@ const YMOVE_EQUIPMENT = [
   { id: 'smith',      label: 'Smith' },
   { id: 'weighted',   label: 'Weighted' },
   { id: 'trap_bar',   label: 'Trap Bar' },
+  { id: 'agility ladder', label: 'Agility Ladder' },
+  { id: 'cones', label: 'Cones' },
+  { id: 'box', label: 'Box' },
+  { id: 'treadmill', label: 'Treadmill' },
 ]
 
 // Re-export normalizeExdbEquipment under the picker's public name so callers
@@ -137,8 +145,8 @@ function ScrollableFilters<T extends string | null>({ label, options, selected, 
 }
 
 interface YmoveItem extends ExerciseMeta {
-  source: 'ymove'
-  ymoveId: string
+  source: 'ymove' | 'involved'
+  ymoveId?: string
   thumbnailMediaId: string | null
   hasVideo: boolean
   movementFamilyId: string | null
@@ -274,7 +282,7 @@ export default function ExercisePicker({
     try {
       const params = new URLSearchParams({ q: query, limit: String(YMOVE_PAGE_SIZE), page: String(pg) })
       if (mov !== 'all') params.set('movement', mov)
-      if (eq) params.set('eqFamily', eq)
+      if (eq) params.set(['agility ladder', 'cones', 'box', 'treadmill'].includes(eq) ? 'equipment' : 'eqFamily', eq)
       if (profileActive && activeEquipmentStrings) params.set('gymEquipment', activeEquipmentStrings.join(','))
 
       if (isFirstPage) {
@@ -494,6 +502,7 @@ export default function ExercisePicker({
             <ul className="divide-y divide-zinc-50 dark:divide-zinc-900">
               {exercises.map(ex => {
                 const already = selectedIds?.has(ex.id)
+                const originalVisual = getAthleticExercise(ex.id)?.originalVisualPath
                 const ymvItem = ymoveMode && 'thumbnailMediaId' in ex ? ex as YmoveItem : null
                 return (
                   <li key={ex.id}>
@@ -508,7 +517,7 @@ export default function ExercisePicker({
                         aria-label={`Preview ${ex.name}`}
                       >
                         {/* Thumbnail — YMove exercises only */}
-                        {ymvItem ? (
+                        {originalVisual ? <Image src={originalVisual} alt="" width={40} height={40} unoptimized loading="lazy" className="size-10 rounded-lg object-cover shrink-0" /> : ymvItem ? (
                           ymvItem.thumbnailMediaId ? (
                             <Image
                               src={`/api/ymove/thumbnail/${ymvItem.thumbnailMediaId}?crop=square`}

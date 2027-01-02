@@ -8,6 +8,7 @@ import { validWorkoutGroups } from '@/lib/training/groups'
 import { resolveExerciseMeta, verifyYmvIds } from '@/lib/ymove/resolver'
 import { verifyCustomExerciseIds } from '@/lib/training/custom-exercises'
 import { parseCalendarDate } from '@/lib/checkins/schedule'
+import { validDistanceM } from '@/lib/training/distance'
 
 // ─── GET: list workouts ───────────────────────────────────────────────────────
 
@@ -84,6 +85,7 @@ interface CreateWorkoutBody {
       targetRepsMax?: number
       targetWeightKg?: number
       targetDurationSeconds?: number
+      targetDistanceM?: number
       restSeconds?: number
     }>
   }>
@@ -176,6 +178,9 @@ export async function POST(req: NextRequest) {
           (typeof s.targetDurationSeconds !== 'number' || !Number.isFinite(s.targetDurationSeconds) || !Number.isInteger(s.targetDurationSeconds) || (s.targetDurationSeconds < 0 || s.targetDurationSeconds > 2147483647))) {
         return Response.json({ error: 'targetDurationSeconds must be a non-negative integer' }, { status: 400 })
       }
+      if (s.targetDistanceM != null && !validDistanceM(s.targetDistanceM)) {
+        return Response.json({ error: 'targetDistanceM must be a positive finite distance in metres' }, { status: 400 })
+      }
       if (s.restSeconds !== undefined && s.restSeconds !== null &&
           (typeof s.restSeconds !== 'number' || !Number.isFinite(s.restSeconds) || !Number.isInteger(s.restSeconds) || (s.restSeconds < 0 || s.restSeconds > 2147483647))) {
         return Response.json({ error: 'restSeconds must be a non-negative integer' }, { status: 400 })
@@ -229,6 +234,7 @@ export async function POST(req: NextRequest) {
                 targetRepsMax: s.targetRepsMax ?? null,
                 targetWeightKg: s.targetWeightKg ?? null,
                 targetDurationSeconds: s.targetDurationSeconds ?? null,
+                targetDistanceM: s.targetDistanceM ?? null,
                 restSeconds: s.restSeconds ?? null,
               })),
             } : undefined,

@@ -223,7 +223,8 @@ describe('GET /api/training/exercises/ymove — eqFamily filter', () => {
     mockFindMany.mockResolvedValue([barbellRow, dumbbellRow])
     const res  = await getYmove(ymoveReq())
     const body = await res.json() as { items: { name: string }[] }
-    expect(body.items).toHaveLength(2)
+    expect(body.items.filter(item => (item as { source?: string }).source === 'ymove')).toHaveLength(2)
+    expect(body.items.filter(item => (item as { source?: string }).source === 'involved').length).toBeGreaterThan(0)
   })
 
   it('returns empty items when eqFamily matches nothing', async () => {

@@ -1,5 +1,8 @@
 'use client'
 
+import { supportsDistanceTracking } from '@/lib/training/athletic-classification'
+import { parseDistanceM, formatDistanceM } from '@/lib/training/distance'
+
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import Link from 'next/link'
@@ -65,6 +68,7 @@ interface SetData {
   targetRepsMax: number | null
   targetWeightKg: number | null
   targetDurationSeconds: number | null
+  targetDistanceM?: number | null
   actualReps: number | null
   actualWeightKg: number | null
   actualDurationSeconds: number | null
@@ -193,6 +197,7 @@ function SetRow({
   const showWeight = trackingType === 'strength' || trackingType === 'assisted' || trackingType === 'carry'
   const showReps = trackingType === 'strength' || trackingType === 'bodyweight' || trackingType === 'assisted'
   const showDuration = trackingType === 'cardio' || trackingType === 'carry' || trackingType === 'isometric' || trackingType === 'intervals'
+  const showDistance = supportsDistanceTracking(exerciseName, trackingType) || set.targetDistanceM != null || set.actualDistanceM != null
 
   const targetRepsDisplay = set.targetRepsMin
     ? set.targetRepsMax ? `${set.targetRepsMin}–${set.targetRepsMax}` : String(set.targetRepsMin)
@@ -201,6 +206,7 @@ function SetRow({
   const { unit, toDisplay, fromInput } = useWeightUnit()
   const { reps, weight } = draft
   const [duration, setDuration] = useState(String(set.actualDurationSeconds ?? (set.completed ? null : set.targetDurationSeconds) ?? ''))
+  const [distance, setDistance] = useState(String(set.actualDistanceM ?? (set.completed ? null : set.targetDistanceM) ?? ''))
   const [failed, setFailed] = useState(false)
   const [rpe, setRpe] = useState(String(set.rpe ?? ''))
   const [rir, setRir] = useState(String(set.rir ?? ''))
@@ -215,7 +221,9 @@ function SetRow({
     if (showReps && !Number.isInteger(parsedReps)) return
     const parsedWeight = parseFloat(weight)
     const parsedDuration = parseInt(duration)
-    const hasValue = (showReps && parsedReps > 0) || (showDuration && parsedDuration > 0)
+    const parsedDistance = parseDistanceM(distance)
+    if (showDistance && distance.trim() && parsedDistance === null) { setFailed(true); return }
+    const hasValue = (showReps && parsedReps > 0) || (showDuration && parsedDuration > 0) || (showDistance && parsedDistance !== null)
     if (!hasValue) return
 
     setFailed(false)
@@ -229,6 +237,7 @@ function SetRow({
       if (showReps && parsedReps > 0) bodyData.actualReps = parsedReps
       if (showWeight && parsedWeight > 0) bodyData.actualWeightKg = fromInput(String(parsedWeight)) ?? parsedWeight
       if (showDuration && parsedDuration > 0) bodyData.actualDurationSeconds = parsedDuration
+      if (showDistance && parsedDistance !== null) bodyData.actualDistanceM = parsedDistance
       if (rpe && parseInt(rpe) > 0) bodyData.rpe = parseInt(rpe)
       if (rir && parseInt(rir) >= 0) bodyData.rir = parseInt(rir)
 
@@ -259,6 +268,7 @@ function SetRow({
         actualReps: (showReps && parsedReps > 0) ? parsedReps : undefined,
         actualWeightKg: (showWeight && parsedWeight > 0) ? fromInput(weight) : undefined,
         actualDurationSeconds: (showDuration && parsedDuration > 0) ? parsedDuration : undefined,
+        actualDistanceM: showDistance && parsedDistance !== null ? parsedDistance : undefined,
         completed: true,
       })
     } catch {
@@ -314,6 +324,15 @@ function SetRow({
           />
         )}
 
+        {showDistance && (
+          <input aria-label={`Set ${set.setNumber} distance in metres`} type="number" min={0.01} step="any"
+            value={done ? String(set.actualDistanceM ?? '') : distance}
+            onChange={e => setDistance(e.target.value)}
+            disabled={done || saving || swapBusy}
+            placeholder={set.targetDistanceM ? String(set.targetDistanceM) : 'm'}
+            className="w-20 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50"
+          />
+        )}
         {/* Spacer — pushes action buttons to the right edge regardless of how many inputs are shown */}
         <div className="flex-1" />
 
@@ -360,6 +379,7 @@ function SetRow({
           </div>
         </button>
       </div>
+      {showDistance && !done && set.targetDistanceM != null && <p className="ml-7 text-xs text-zinc-500">Target {formatDistanceM(set.targetDistanceM)}</p>}
       {failed && <p role="alert" className="text-xs text-red-500">Set wasn’t saved. Tap again to retry.</p>}
       {!done && set.targetRepsMax && set.targetRepsMin !== set.targetRepsMax &&
         <p className="ml-7 text-xs text-zinc-500">Target {targetRepsDisplay} reps</p>}
@@ -469,6 +489,7 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
   const showWeight = trackingType === 'strength' || trackingType === 'assisted' || trackingType === 'carry'
   const showReps = trackingType === 'strength' || trackingType === 'bodyweight' || trackingType === 'assisted'
   const showDuration = trackingType === 'cardio' || trackingType === 'carry' || trackingType === 'isometric' || trackingType === 'intervals'
+  const showDistance = supportsDistanceTracking(ex.exercise?.name, trackingType) || sets.some(row => row.targetDistanceM != null || row.actualDistanceM != null)
   const { unit, toDisplay } = useWeightUnit()
   const [changes, setChanges] = useState<Record<string, Draft>>({})
   const [undo, setUndo] = useState<{ source: string; before: Record<string, Draft> } | null>(null)
@@ -830,6 +851,7 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
             {showWeight && <span className="w-14 text-[10px] font-bold text-zinc-400 text-center tracking-wider">{unit.toUpperCase()}</span>}
             {showReps && <span className="w-14 text-[10px] font-bold text-zinc-400 text-center tracking-wider">REPS</span>}
             {showDuration && <span className="w-14 text-[10px] font-bold text-zinc-400 text-center tracking-wider">SEC</span>}
+            {showDistance && <span className="w-20 text-[10px] font-bold text-zinc-400 text-center tracking-wider">METRES</span>}
           </div>
 
           {sets.map((s, i) => (

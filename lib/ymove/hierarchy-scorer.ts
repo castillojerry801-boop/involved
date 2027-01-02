@@ -1,3 +1,4 @@
+import { athleticProfile } from '@/lib/training/athletic-classification'
 /**
  * Pure scoring functions for the hierarchical YMove matching pipeline.
  *
@@ -366,6 +367,11 @@ export type CardioSubtype = 'continuous_aerobic' | 'interval' | 'running_drill' 
 export function inferCardioSubtype(
   name: string,
 ): CardioSubtype | null {
+  const athletic = athleticProfile(name)
+  if (athletic?.family === 'fam_running') return 'continuous_aerobic'
+  if (athletic?.family === 'fam_agility') return 'agility'
+  if (athletic?.family === 'fam_plyometrics') return 'interval'
+  if (athletic?.family === 'fam_sports_performance') return athletic.prescription === 'time' ? 'running_drill' : 'interval'
   const sub = detectMovementSubclass(null, name)
   if (
     sub === 'continuous_aerobic' ||

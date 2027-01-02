@@ -1,3 +1,4 @@
+import { formatDistanceM } from './distance'
 /**
  * Helpers for previous-session history display on the workout page.
  */
@@ -22,6 +23,7 @@ export interface HasActualDataSet {
   actualReps: number | null
   actualWeightKg: { toNumber?: () => number } | number | null
   actualDurationSeconds: number | null
+  actualDistanceM?: { toNumber?: () => number } | number | null
 }
 
 /**
@@ -32,7 +34,7 @@ export interface HasActualDataSet {
  */
 export function sessionHasActualData(sets: HasActualDataSet[]): boolean {
   return sets.some(
-    s => s.actualReps !== null || s.actualWeightKg !== null || s.actualDurationSeconds !== null,
+    s => s.actualReps !== null || s.actualWeightKg !== null || s.actualDurationSeconds !== null || s.actualDistanceM != null,
   )
 }
 
@@ -58,9 +60,10 @@ export function formatSetSummary(
   )
     parts.push(`× ${s.actualReps}`)
   if (
-    (tracking === 'cardio' || tracking === 'isometric' || tracking === 'intervals') &&
+    (tracking === 'cardio' || tracking === 'isometric' || tracking === 'intervals' || tracking === 'carry') &&
     s.actualDurationSeconds != null
   )
     parts.push(`${s.actualDurationSeconds}s`)
+  if (s.actualDistanceM != null && Number(s.actualDistanceM) > 0) parts.push(formatDistanceM(s.actualDistanceM))
   return parts.join(' ') || '—'
 }

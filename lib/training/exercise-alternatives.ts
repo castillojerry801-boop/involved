@@ -1,3 +1,4 @@
+import { athleticTrackingType } from '@/lib/training/athletic-classification'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { gymAllowsEquipment, gymEquipmentKey } from './gym-equipment'
 import type { TrackingType } from './tracking-types'
@@ -60,6 +61,8 @@ export function swapMuscle(value: string): string {
 export function replacementTrackingType(exercise: Pick<ExerciseMeta, 'name' | 'equipment' | 'bodyPart' | 'ymoveCategory' | 'trackingType'>): TrackingType {
   if (/assisted/i.test(exercise.name + ' ' + exercise.equipment)) return 'assisted'
   if (exercise.trackingType && !isRepTracking(exercise.trackingType)) return exercise.trackingType as TrackingType
+  const athletic = athleticTrackingType(exercise.name, exercise.ymoveCategory, exercise.equipment)
+  if (athletic) return athletic
   if (exercise.bodyPart.toLowerCase() === 'cardio' || exercise.ymoveCategory?.toLowerCase() === 'cardio') return 'cardio'
   return gymEquipmentKey(exercise.equipment) === 'body weight' ? 'bodyweight' : 'strength'
 }

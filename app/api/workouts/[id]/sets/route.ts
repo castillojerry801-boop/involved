@@ -2,6 +2,7 @@ import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import { validDistanceM } from '@/lib/training/distance'
 import { estimated1RM, isValid1RMEstimate } from '@/lib/training/one-rm'
 
 type Params = { params: Promise<{ id: string }> }
@@ -28,6 +29,8 @@ export async function POST(req: NextRequest, { params }: Params) {
   const { id: workoutId } = await params
   const body = await req.json() as LogSetBody
 
+  if (body.actualDistanceM != null && !validDistanceM(body.actualDistanceM)) return Response.json({ error: 'actualDistanceM must be a positive finite distance in metres' }, { status: 400 })
+
   try {
     const workout = await prisma.workout.findFirst({
       where: { id: workoutId, userId: user.id },
@@ -44,7 +47,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     const now = new Date()
     const setType = body.setType ?? 'working'
     const isCompleted = body.completed !== false && (
-      body.actualReps != null || body.actualDurationSeconds != null
+      body.actualReps != null || body.actualDurationSeconds != null || validDistanceM(body.actualDistanceM)
     )
 
     const set = await prisma.workoutSet.create({

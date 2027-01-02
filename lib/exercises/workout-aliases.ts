@@ -22,6 +22,10 @@ const aliases: Record<string, string> = {
   'rdls': 'Romanian Deadlift',
   'rear foot elevated split squat': 'Bulgarian Split Squat',
   'bulgarian split squat': 'Bulgarian Split Squat',
+  'running': 'Run',
+  'outdoor run': 'Run',
+  'outdoor running': 'Run',
+  'run': 'Run',
 }
 
 export function exerciseAlias(name: string): string | undefined {

@@ -2,6 +2,7 @@ import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import { validDistanceM } from '@/lib/training/distance'
 import { estimated1RM, isValid1RMEstimate } from '@/lib/training/one-rm'
 
 type Params = { params: Promise<{ id: string; setId: string }> }
@@ -28,6 +29,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const { id: workoutId, setId } = await params
   const body = await req.json() as UpdateSetBody
 
+  if (body.actualDistanceM != null && !validDistanceM(body.actualDistanceM)) return Response.json({ error: 'actualDistanceM must be a positive finite distance in metres' }, { status: 400 })
+
   try {
     // Verify ownership via workout chain; include workoutExercise for PR detection
     const set = await prisma.workoutSet.findFirst({
@@ -42,7 +45,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     const now = new Date()
     const wasCompleted = set.completed
     const isCompleted = body.completed !== false && (
-      body.actualReps != null || body.actualDurationSeconds != null
+      body.actualReps != null || body.actualDurationSeconds != null || validDistanceM(body.actualDistanceM)
     )
 
     const updated = await prisma.workoutSet.update({

@@ -81,8 +81,8 @@ describe('PATTERN_DB_HINTS cardio entry', () => {
     expect(hint.categories).toContain('hiit-cardio')
   })
 
-  it('cardio hint has empty nameKeywords (category is sufficient)', () => {
-    expect(PATTERN_DB_HINTS['cardio']!.nameKeywords).toHaveLength(0)
+  it('cardio hint includes running names miscategorized upstream', () => {
+    expect(PATTERN_DB_HINTS['cardio']!.nameKeywords).toContain('run')
   })
 
   it('non-cardio hints are unchanged', () => {

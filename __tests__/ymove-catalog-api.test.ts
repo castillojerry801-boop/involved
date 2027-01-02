@@ -130,13 +130,15 @@ describe('GET /api/training/exercises/ymove — feature flag', () => {
 describe('GET /api/training/exercises/ymove — response shape', () => {
   beforeEach(() => vi.stubEnv('YMOVE_CATALOG_ENABLED', 'true'))
 
-  it('returns items with ymv:-prefixed IDs', async () => {
+  it('returns provider-prefixed and stable first-party IDs', async () => {
     const { GET } = await import('../app/api/training/exercises/ymove/route')
     const res  = await GET(makeRequest('/api/training/exercises/ymove'))
-    const body = await res.json() as { items: Array<{ id: string }> }
+    const body = await res.json() as { items: Array<{ id: string; source: string }> }
     expect(Array.isArray(body.items)).toBe(true)
+    expect(body.items.some(item => item.source === 'ymove')).toBe(true)
+    expect(body.items.some(item => item.source === 'involved')).toBe(true)
     for (const item of body.items) {
-      expect(item.id).toMatch(/^ymv:[0-9a-f-]{36}$/)
+      expect(item.id).toMatch(item.source === 'ymove' ? /^ymv:[0-9a-f-]{36}$/ : /^inv_agility_[a-z0-9_]+$/)
     }
   })
 
@@ -150,7 +152,7 @@ describe('GET /api/training/exercises/ymove — response shape', () => {
       expect(typeof item.bodyPart).toBe('string')
       expect(typeof item.equipment).toBe('string')
       expect(typeof item.target).toBe('string')
-      expect(item.source).toBe('ymove')
+      expect(['ymove', 'involved']).toContain(item.source)
     }
   })
 
@@ -274,4 +276,30 @@ it('searches aliases in YMove without bypassing curation or equipment filters',a
     equipment:{equals:'dumbbell',mode:'insensitive'},
     OR:expect.arrayContaining([{name:{contains:'Concentration Curl',mode:'insensitive'}}]),
   })}))
+})
+
+describe('first-party athletic catalog integration', () => {
+  it('returns ladder drills even when YMove contains none, with correct source and total', async () => {
+    _findManyResult = []
+    _countResult = 0
+    const { GET, _resetMovementCacheForTest } = await import('../app/api/training/exercises/ymove/route')
+    _resetMovementCacheForTest()
+    const res = await GET(makeRequest('/api/training/exercises/ymove', { q: 'ladder', movement: 'fam_agility', limit: '2' }))
+    const body = await res.json()
+    expect(body.items).toHaveLength(2)
+    expect(body.total).toBeGreaterThanOrEqual(5)
+    expect(body.pages).toBe(Math.ceil(body.total / 2))
+    expect(body.items.every((e: {source: string; trackingType: string}) => e.source === 'involved' && e.trackingType === 'intervals')).toBe(true)
+    const page2 = await (await GET(makeRequest('/api/training/exercises/ymove', { q: 'ladder', movement: 'fam_agility', limit: '2', page: '2' }))).json()
+    expect(page2.items).toHaveLength(2)
+    expect(page2.items.some((e: {id: string}) => body.items.some((first: {id: string}) => first.id === e.id))).toBe(false)
+  })
+  it('exposes exact Run as cardio despite upstream core classification', async () => {
+    _findManyResult = [{...MOCK_ROWS[0], name:'Run', category:'Core', equipment:'Bodyweight', primaryMuscleGroup:'Core'}]
+    _countResult = 1
+    const { GET, _resetMovementCacheForTest } = await import('../app/api/training/exercises/ymove/route')
+    _resetMovementCacheForTest()
+    const body = await (await GET(makeRequest('/api/training/exercises/ymove', { q: 'run', movement: 'fam_running' }))).json()
+    expect(body.items[0]).toMatchObject({name:'Run', bodyPart:'cardio', trackingType:'cardio', movementFamilyId:'fam_running'})
+  })
 })
