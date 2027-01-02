@@ -39,6 +39,17 @@ export function athleticProfile(name: string, category?: string | null): Athleti
   return null
 }
 
+/** Secondary browse categories are not exercise identities or prescriptions. */
+export function athleticBrowseFamilies(profile: AthleticProfile): (AthleticFamily | 'fam_cardio')[] {
+  const families: (AthleticFamily | 'fam_cardio')[] = [profile.family]
+  if (profile.sports) {
+    if (!families.includes('fam_agility')) families.push('fam_agility')
+    if (!families.includes('fam_sports_performance')) families.push('fam_sports_performance')
+  }
+  if (profile.family === 'fam_running') families.push('fam_cardio')
+  return families
+}
+
 export function supportsDistanceTracking(name: string | undefined, trackingType: string): boolean {
   const profile = name ? athleticProfile(name) : null
   return trackingType === 'cardio' || trackingType === 'carry'

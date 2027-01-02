@@ -42,7 +42,8 @@
     "aliases": [
       "b skip",
       "b steps"
-    ]
+    ],
+    "originalVisualPath": "/originals/inv_agility_b_skip.webp"
   },
   {
     "id": "inv_agility_power_skip",
@@ -61,7 +62,8 @@
       "Land softly and alternate sides."
     ],
     "description": "An explosive skipping drill that develops vertical force, knee drive, and coordination.",
-    "aliases": []
+    "aliases": [],
+    "originalVisualPath": "/originals/inv_agility_power_skip.webp"
   },
   {
     "id": "inv_agility_backpedal",
@@ -182,7 +184,8 @@
     "aliases": [
       "cone drill",
       "cone zigzag"
-    ]
+    ],
+    "originalVisualPath": "/originals/inv_agility_cone_weave.webp"
   },
   {
     "id": "inv_agility_ladder_one_in",
@@ -229,7 +232,8 @@
       "2 in 2 in",
       "two feet in each square",
       "ladder 2 in"
-    ]
+    ],
+    "originalVisualPath": "/originals/inv_agility_ladder_two_in.webp"
   },
   {
     "id": "inv_agility_ladder_icky_shuffle",
@@ -345,7 +349,8 @@
       "Face the ladder.",
       "Step both feet into the first square, then step both feet outside the rails.",
       "Repeat in the next square with controlled contacts."
-    ]
+    ],
+    "originalVisualPath": "/originals/inv_agility_ladder_in_out.webp"
   },
   {
     "id": "inv_agility_ladder_crossover",
@@ -366,7 +371,8 @@
       "Stand sideways beside the ladder.",
       "Cross the trailing foot into the next square.",
       "Follow with the lead foot and continue down the ladder."
-    ]
+    ],
+    "originalVisualPath": "/originals/inv_agility_ladder_crossover.webp"
   },
   {
     "id": "inv_agility_defensive_slide",
@@ -387,6 +393,7 @@
       "Stand with feet comfortably apart and knees bent.",
       "Push off the trailing foot and slide laterally without crossing the feet.",
       "Reverse direction after reaching the marker."
-    ]
+    ],
+    "originalVisualPath": "/originals/inv_agility_defensive_slide.webp"
   }
 ]
