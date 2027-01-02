@@ -1,0 +1,16 @@
+Workout Date,Workout Name,Exercise Name,Set Order,Weight,Reps,Distance,Duration,Notes,Workout Notes,RPE,Set Type
+Jan 1 2025,Push Day,Bench Press (Barbell),1,100,8,,,,,8,Normal
+Jan 1 2025,Push Day,Bench Press (Barbell),2,100,8,,,,,8,Normal
+Jan 1 2025,Push Day,Bench Press (Barbell),3,100,7,,,,,9,Normal
+Jan 1 2025,Push Day,Overhead Press (Barbell),1,60,10,,,,,,Warm Up
+Jan 1 2025,Push Day,Overhead Press (Barbell),2,80,8,,,,,,Normal
+Jan 1 2025,Push Day,Overhead Press (Barbell),3,80,8,,,,,,Normal
+Jan 3 2025,Pull Day,Barbell Row,1,80,10,,,,Good session,,Normal
+Jan 3 2025,Pull Day,Barbell Row,2,80,10,,,,,, Normal
+Jan 3 2025,Pull Day,Barbell Row,3,82.5,8,,,,,,Normal
+Jan 3 2025,Pull Day,Barbell Row,4,82.5,6,,,,,,Drop Set
+Jan 3 2025,Pull Day,Pull Up,1,0,8,,,,,,Normal
+Jan 3 2025,Pull Day,Pull Up,2,0,7,,,,,,Normal
+Jan 5 2025,Legs,Barbell Squat,1,120,8,,,,,,Normal
+Jan 5 2025,Legs,Barbell Squat,2,125,6,,,,,,Normal
+Jan 5 2025,Legs,Running,1,,,,5000,60,,, Normal

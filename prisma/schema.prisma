@@ -45,6 +45,7 @@ model Profile {
 
   // Training
   workouts            Workout[]
+  importBatches       ImportBatch[]
   personalRecords     PersonalRecord[]
   programs            Program[]
   workoutTemplates    WorkoutTemplate[]
@@ -780,12 +781,38 @@ model TemplateSet {
 // WORKOUTS — active/completed sessions
 // ═════════════════════════════════════════════════════════════════════
 
+model ImportBatch {
+  id             String    @id @default(cuid())
+  userId         String    @map("user_id") @db.Uuid
+  source         String    @db.VarChar(20)
+  status         String    @default("pending") @db.VarChar(20)
+  totalWorkouts  Int       @default(0) @map("total_workouts")
+  importedCount  Int       @default(0) @map("imported_count")
+  skippedCount   Int       @default(0) @map("skipped_count")
+  errorCount     Int       @default(0) @map("error_count")
+  nextChunk      Int       @default(0) @map("next_chunk")
+  lastChunkHash  String?   @map("last_chunk_hash") @db.VarChar(64)
+  lastChunkResult Json?    @map("last_chunk_result")
+  errors         Json?
+  createdAt      DateTime  @default(now()) @map("created_at")
+  completedAt    DateTime? @map("completed_at")
+
+  profile  Profile   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workouts Workout[]
+
+  @@index([userId, createdAt])
+  @@map("import_batches")
+}
+
 model Workout {
   id              String        @id @default(uuid()) @db.Uuid
   userId          String        @map("user_id") @db.Uuid
   assignedById    String?       @map("assigned_by_id") @db.Uuid
   templateId      String?       @map("template_id") @db.Uuid
   programDayId    String?       @map("program_day_id") @db.Uuid
+  importBatchId     String?       @map("import_batch_id")
+  importSourceId    String?       @map("import_source_id") @db.VarChar(32)
+  importContentHash String?       @map("import_content_hash") @db.VarChar(32)
   title           String        @db.VarChar(200)
   notes           String?       @db.Text
   scheduledDate   DateTime?     @map("scheduled_date") @db.Date
@@ -805,12 +832,14 @@ model Workout {
   template        WorkoutTemplate?  @relation(fields: [templateId], references: [id], onDelete: SetNull)
   programDay      ProgramDay?       @relation(fields: [programDayId], references: [id], onDelete: SetNull)
   healthActivity  HealthActivity?   @relation("WorkoutHealthActivity")
+  importBatch     ImportBatch?      @relation(fields: [importBatchId], references: [id], onDelete: SetNull)
 
   @@index([userId, scheduledDate])
   @@index([userId, status])
   @@index([userId, completedAt])
   @@index([templateId])
   @@index([programDayId])
+  @@index([importBatchId])
   @@map("workouts")
 }
 
@@ -1506,6 +1535,7 @@ enum WorkoutSource {
   coach_generated
   trainer_assigned
   strava
+  imported
 }
 
 enum PRMetric {
