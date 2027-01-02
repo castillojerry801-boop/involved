@@ -4,8 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { groupId } from '@/lib/training/groups'
 import {
-  resolveExercisePrescriptionForWeek,
-  buildResolvedSetSpecs,
+  buildProgramWorkoutSetSpecs,
   type PersistedWeekProgression,
 } from '@/lib/training/prescription'
 
@@ -63,12 +62,14 @@ export async function POST(req: NextRequest, { params }: Params) {
         startedAt: now,
         exercises: {
           create: day.exercises.map((ex, idx) => {
-            const resolved = resolveExercisePrescriptionForWeek(
+            const specs = buildProgramWorkoutSetSpecs(
               {
                 restSeconds: ex.restSeconds,
                 startingLoad: ex.startingLoad,
                 weekProgressions: (ex.weekProgressions as PersistedWeekProgression[] | null) ?? null,
                 sets: ex.sets.map(s => ({
+                  setNumber: s.setNumber,
+                  setType: s.setType,
                   targetRepsMin: s.targetRepsMin,
                   targetRepsMax: s.targetRepsMax,
                   targetRir: s.targetRir,
@@ -80,7 +81,6 @@ export async function POST(req: NextRequest, { params }: Params) {
               },
               week,
             )
-            const specs = buildResolvedSetSpecs(resolved)
             return {
               exerciseId: ex.exerciseId,
               order: idx,

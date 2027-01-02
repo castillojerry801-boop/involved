@@ -13,7 +13,11 @@ import ExercisePicker from '@/components/training/ExercisePicker'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { formatProgramTarget } from '@/lib/training/format'
 import { resolveExercisePrescriptionForWeek, type PersistedWeekProgression } from '@/lib/training/prescription'
-import { formatDistanceM, useDistanceUnit } from '@/lib/hooks/use-distance-unit'
+import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
+import { DistanceInput, DistanceUnitSelect } from '@/components/training/DistanceInput'
+import { defaultAthleticDistanceUnit, supportsDistanceTracking } from '@/lib/training/athletic-classification'
+import { distanceLabel, validDistanceM, type AthleticDistanceUnit } from '@/lib/training/distance'
+import { replacementTrackingType } from '@/lib/training/exercise-alternatives'
 import {
   quickEntryToSets,
   defaultPrescription,
@@ -73,9 +77,7 @@ export function defaultSet(n: number): ProgramSet {
 
 export function inferTrackingType(ex: ExerciseMeta): ProgramExercise['trackingType'] {
   if (ex.trackingType) return ex.trackingType as ProgramExercise['trackingType']
-  if (ex.bodyPart?.toLowerCase() === 'cardio') return 'cardio'
-  if (ex.equipment?.toLowerCase().includes('body weight')) return 'bodyweight'
-  return 'strength'
+  return replacementTrackingType(ex)
 }
 
 function toSetInput(s: ProgramSet): ProgramSetInput {
@@ -103,7 +105,11 @@ function PrescriptionEditor({
   trackingType,
   exKey,
   setsDraftMap,
+  showDistance,
+  distanceUnit,
 }: {
+  showDistance: boolean
+  distanceUnit: AthleticDistanceUnit
   prescription: QuickPrescription
   onChange: (p: QuickPrescription) => void
   trackingType: string
@@ -111,7 +117,7 @@ function PrescriptionEditor({
   setsDraftMap?: React.MutableRefObject<Record<string, string | null>>
 }) {
   const showWeight = ['strength', 'assisted', 'carry'].includes(trackingType)
-  const showReps = !['cardio', 'isometric'].includes(trackingType)
+  const showReps = ['strength', 'bodyweight', 'assisted'].includes(trackingType)
   const showDuration = ['cardio', 'carry', 'isometric', 'intervals'].includes(trackingType)
   const showMinutes = trackingType === 'cardio' || trackingType === 'intervals'
   const duration = prescription.duration ?? 0
@@ -212,6 +218,13 @@ function PrescriptionEditor({
             <span className="text-xs text-zinc-400">sec</span>
           </div>
         )}
+        {showDistance && (
+          <div className="flex items-center gap-1">
+            <DistanceInput label="Target distance" unit={distanceUnit} valueM={prescription.distanceM}
+              onChange={v => u('distanceM', v)} className={cn(durationInputClass, 'w-20')} />
+            <span className="text-xs text-zinc-400">{distanceUnit}</span>
+          </div>
+        )}
         <div className="flex items-center gap-1">
           <input
             type="number"
@@ -276,13 +289,18 @@ function AdvancedSetEditor({
   sets,
   onChange,
   trackingType,
+  showDistance,
+  distanceUnit,
 }: {
+  showDistance: boolean
+  distanceUnit: AthleticDistanceUnit
   sets: ProgramSet[]
   onChange: (sets: ProgramSet[]) => void
   trackingType: string
 }) {
   const showWeight = ['strength', 'assisted', 'carry'].includes(trackingType)
-  const showReps = !['cardio', 'isometric'].includes(trackingType)
+  const showReps = ['strength', 'bodyweight', 'assisted'].includes(trackingType)
+  const showDuration = ['cardio', 'carry', 'isometric', 'intervals'].includes(trackingType)
   const colClass = showWeight && showReps
     ? 'grid-cols-[20px_52px_1fr_1fr_40px_16px]'
     : 'grid-cols-[20px_52px_1fr_40px_16px]'
@@ -301,7 +319,8 @@ function AdvancedSetEditor({
         <span />
       </div>
       {sets.map((s, i) => (
-        <div key={i} className={cn('grid gap-1.5 mb-1.5 items-center', colClass)}>
+        <div key={i} className="mb-2">
+        <div className={cn('grid gap-1.5 mb-1.5 items-center', colClass)}>
           <span className="text-xs text-zinc-400">{s.setNumber}</span>
           <select
             value={s.setType}
@@ -361,9 +380,29 @@ function AdvancedSetEditor({
             <span className="text-sm leading-none">×</span>
           </button>
         </div>
+        {(showDuration || showDistance) && (
+          <div className="flex flex-wrap gap-2 ml-5 text-xs text-zinc-500">
+            {showDuration && (
+              <label className="flex items-center gap-1">
+                <input type="number" inputMode="numeric" min={1} step={1} aria-label={`Set ${s.setNumber} duration seconds`}
+                  value={s.targetDurationSeconds ?? ''} onChange={e => update(i, 'targetDurationSeconds', e.target.value === '' ? null : Number(e.target.value))}
+                  className="w-20 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1" />
+                sec
+              </label>
+            )}
+            {showDistance && (
+              <div className="flex items-center gap-1">
+                <DistanceInput label={`Set ${s.setNumber} target distance`} unit={distanceUnit} valueM={s.targetDistanceM}
+                  onChange={v => update(i, 'targetDistanceM', v)} className="w-20 rounded-md border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-2 py-1" />
+                {distanceUnit}
+              </div>
+            )}
+          </div>
+        )}
+        </div>
       ))}
       <button
-        onClick={() => onChange([...sets, defaultSet(sets.length + 1)])}
+        onClick={() => onChange([...sets, { ...(sets.at(-1) ?? fromSetInput(quickEntryToSets(defaultPrescription(trackingType))[0])), setNumber: sets.length + 1 }])}
         className="mt-1 flex items-center gap-1 text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
       >
         <Plus className="size-3" /> Add set
@@ -395,7 +434,11 @@ function ExerciseCard({
   onToggleAdvanced: () => void
   setsDraftMap?: React.MutableRefObject<Record<string, string | null>>
 }) {
-  const { unit: distanceUnit } = useDistanceUnit()
+  const { unit: preferredDistanceUnit } = useDistanceUnit()
+  const [override, setOverride] = useState<AthleticDistanceUnit | null>(null)
+  const showDistance = supportsDistanceTracking(ex.exercise?.name, ex.trackingType) || ex.sets.some(s => s.targetDistanceM != null)
+  const distanceUnit = override ?? defaultAthleticDistanceUnit(ex.exercise?.name, ex.trackingType, preferredDistanceUnit)
+  const canUseQuick = prescriptionFromSets(ex.sets.map(toSetInput)).mode === 'quick' 
   const weeklyTargets = ex.weekProgressions?.length
     ? [...new Set([1, ...ex.weekProgressions.map(target => target.week)])]
       .sort((a, b) => a - b)
@@ -430,6 +473,8 @@ function ExerciseCard({
           </button>
           <button
             onClick={onToggleAdvanced}
+            disabled={isAdvanced && !canUseQuick}
+            title={isAdvanced && !canUseQuick ? "Individual sets differ; keep Advanced to preserve them." : undefined}
             className="px-2 py-1 rounded-lg text-[10px] font-medium text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 border border-zinc-200 dark:border-zinc-700 hover:border-zinc-300 dark:hover:border-zinc-600 transition-colors"
           >
             {isAdvanced ? 'Quick' : 'Advanced'}
@@ -443,10 +488,13 @@ function ExerciseCard({
         </div>
       </div>
 
+      {showDistance && <div className="mt-2 flex items-center gap-2 text-xs text-zinc-500">Distance unit <DistanceUnitSelect unit={distanceUnit} onChange={setOverride} /></div>}
       {isAdvanced ? (
         <AdvancedSetEditor
           sets={ex.sets}
           trackingType={ex.trackingType}
+          showDistance={showDistance}
+          distanceUnit={distanceUnit}
           onChange={onSetsChange}
         />
       ) : (
@@ -454,6 +502,8 @@ function ExerciseCard({
           prescription={prescription}
           onChange={onPrescriptionChange}
           trackingType={ex.trackingType}
+          showDistance={showDistance}
+          distanceUnit={distanceUnit}
           exKey={ex.key}
           setsDraftMap={setsDraftMap}
         />
@@ -470,7 +520,7 @@ function ExerciseCard({
                   <dd>
                     {formatProgramTarget(target, target.distanceM === null
                       ? null
-                      : `${formatDistanceM(target.distanceM, distanceUnit)} ${distanceUnit}`)}
+                      : distanceLabel(target.distanceM, distanceUnit))}
                   </dd>
                 </div>
               ))}
@@ -602,12 +652,12 @@ export default function ProgramBuilder({
   const addExercise = (dayKey: string, ex: ExerciseMeta) => {
     const exKey = `ex-${crypto.randomUUID()}`
     const trackingType = inferTrackingType(ex)
-    const prescription = defaultPrescription(trackingType)
+    const prescription = defaultPrescription(trackingType, ex.name)
     const sets = quickEntryToSets(prescription).map(fromSetInput)
     setPrescriptions(prev => ({ ...prev, [exKey]: prescription }))
     setDays(prev => prev.map(d => {
       if (d.key !== dayKey) return d
-      const newEx: ProgramExercise = { key: exKey, exerciseId: ex.id, exercise: ex, trackingType, notes: '', restSeconds: 90, sets }
+      const newEx: ProgramExercise = { key: exKey, exerciseId: ex.id, exercise: ex, trackingType, notes: '', restSeconds: prescription.rest, sets }
       return { ...d, exercises: [...d.exercises, newEx] }
     }))
   }
@@ -626,6 +676,7 @@ export default function ProgramBuilder({
       swappingExercise.sets.map(toSetInput),
       swappingExercise.trackingType,
       trackingType,
+      exercise.name,
     ).map(fromSetInput)
     const replacement: ProgramExercise = {
       ...swappingExercise,
@@ -638,7 +689,8 @@ export default function ProgramBuilder({
         ? swappingExercise.weekProgressions
         : undefined,
     }
-    const { prescription } = prescriptionFromSets(sets)
+    const { prescription, mode } = prescriptionFromSets(sets)
+    setAdvancedMode(prev => { const next = new Set(prev); if (mode === "advanced") next.add(replacement.key); return next })
     setPrescriptions(prev => ({ ...prev, [replacement.key]: prescription }))
     updateDay(pickerDay.key, {
       exercises: pickerDay.exercises.map(item => item.key === replacement.key ? replacement : item),
@@ -664,7 +716,7 @@ export default function ProgramBuilder({
         p.rest === prevP.rest && p.baseWeightKg === prevP.baseWeightKg &&
         p.progressionMode === prevP.progressionMode &&
         p.progressionStep === prevP.progressionStep &&
-        p.duration === prevP.duration
+        p.duration === prevP.duration && Object.is(p.distanceM, prevP.distanceM)
       setDays(prev => prev.map(d => {
         if (d.key !== dayKey) return d
         return {
@@ -674,11 +726,11 @@ export default function ProgramBuilder({
             const newSets = isCountOnly
               ? resizeSets(e.sets, p.sets, () => ({
                   setType: 'working' as const,
-                  targetRepsMin: p.repsMin ?? 8,
-                  targetRepsMax: p.repsMax ?? 12,
-                  targetWeightKg: null,
-                  targetDurationSeconds: null,
-                  targetDistanceM: null,
+                  targetRepsMin: p.repsMin,
+                  targetRepsMax: p.repsMax,
+                  targetWeightKg: p.baseWeightKg,
+                  targetDurationSeconds: p.duration,
+                  targetDistanceM: p.distanceM ?? null,
                   restSeconds: p.rest,
                   notes: null,
                 }))
@@ -705,7 +757,8 @@ export default function ProgramBuilder({
       const day = days.find(d => d.key === dayKey)
       const ex = day?.exercises.find(e => e.key === exKey)
       if (ex) {
-        const { prescription } = prescriptionFromSets(ex.sets.map(toSetInput))
+        const { prescription, mode } = prescriptionFromSets(ex.sets.map(toSetInput))
+        if (mode === "advanced") return
         setPrescriptions(prev => ({ ...prev, [exKey]: prescription }))
       }
       setAdvancedMode(prev => { const n = new Set(prev); n.delete(exKey); return n })
@@ -754,11 +807,11 @@ export default function ProgramBuilder({
             ...ex,
             sets: resizeSets(ex.sets, committed, () => ({
               setType: 'working' as const,
-              targetRepsMin: p.repsMin ?? 8,
-              targetRepsMax: p.repsMax ?? 12,
-              targetWeightKg: null,
-              targetDurationSeconds: null,
-              targetDistanceM: null,
+              targetRepsMin: p.repsMin,
+              targetRepsMax: p.repsMax,
+              targetWeightKg: p.baseWeightKg,
+              targetDurationSeconds: p.duration,
+              targetDistanceM: p.distanceM ?? null,
               restSeconds: p.rest,
               notes: null,
             })),
@@ -803,6 +856,10 @@ export default function ProgramBuilder({
         }
       }
 
+      if (effectiveDays.some(d => d.exercises.some(e => e.sets.some(s =>
+        (s.targetDistanceM != null && !validDistanceM(s.targetDistanceM)) ||
+        (s.targetDurationSeconds != null && (!Number.isInteger(s.targetDurationSeconds) || s.targetDurationSeconds <= 0))
+      )))) throw new Error('Enter a valid positive distance or duration, or clear the field.')
       await onSave(name, description, effectiveDays)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Failed to save program')

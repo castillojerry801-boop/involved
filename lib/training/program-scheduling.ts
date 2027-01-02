@@ -1,3 +1,5 @@
+import { athleticProfile, supportsDistanceTracking } from './athletic-classification'
+
 export const WEEKDAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const
 export const WEEKDAY_FULL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const
 export type Weekday = 0 | 1 | 2 | 3 | 4 | 5 | 6
@@ -40,6 +42,7 @@ export interface QuickPrescription {
   repsMin: number | null
   repsMax: number | null
   duration: number | null
+  distanceM?: number | null
   rest: number
   progressionMode: 'same' | 'increase' | 'decrease' | 'custom'
   progressionStep: number | null
@@ -74,20 +77,24 @@ export function quickEntryToSets(p: QuickPrescription): ProgramSetInput[] {
       targetRepsMax: p.repsMax,
       targetWeightKg: weight,
       targetDurationSeconds: p.duration,
-      targetDistanceM: null,
+      targetDistanceM: p.distanceM ?? null,
       restSeconds: p.rest,
     }
   })
 }
 
-export function defaultPrescription(trackingType: string): QuickPrescription {
-  const isTimed = trackingType === 'cardio' || trackingType === 'isometric' || trackingType === 'intervals'
+export function defaultPrescription(trackingType: string, exerciseName?: string): QuickPrescription {
+  const isTimed = ['cardio', 'isometric', 'intervals', 'carry'].includes(trackingType)
+  const profile = exerciseName ? athleticProfile(exerciseName) : null
+  const continuous = profile?.family === 'fam_running'
+  const jump = profile?.prescription === 'jump_distance'
   return {
-    sets: 3,
-    repsMin: isTimed ? null : 8,
-    repsMax: isTimed ? null : 12,
-    duration: isTimed ? 30 : null,
-    rest: 90,
+    sets: continuous ? 1 : 3,
+    repsMin: isTimed ? null : jump ? 1 : 8,
+    repsMax: isTimed ? null : jump ? 1 : 12,
+    duration: isTimed && !continuous ? 30 : null,
+    distanceM: null,
+    rest: continuous ? 0 : 90,
     progressionMode: 'same',
     progressionStep: null,
     baseWeightKg: null,
@@ -98,14 +105,15 @@ export function setsForExerciseSwap(
   sets: ProgramSetInput[],
   previousTrackingType: string,
   trackingType: string,
+  exerciseName?: string,
 ): ProgramSetInput[] {
   if (previousTrackingType === trackingType) {
-    return sets.map(set => ({ ...set, targetWeightKg: null }))
+    return sets.map(set => ({ ...set, targetWeightKg: null, targetDistanceM: exerciseName && !supportsDistanceTracking(exerciseName, trackingType) ? null : set.targetDistanceM }))
   }
 
-  const defaults = defaultPrescription(trackingType)
-  const showReps = trackingType !== 'cardio' && trackingType !== 'isometric'
-  const showDuration = ['cardio', 'isometric', 'intervals'].includes(trackingType)
+  const defaults = defaultPrescription(trackingType, exerciseName)
+  const showReps = ['strength', 'bodyweight', 'assisted'].includes(trackingType)
+  const showDuration = ['cardio', 'isometric', 'intervals', 'carry'].includes(trackingType)
 
   return sets.map(set => ({
     ...set,
@@ -127,14 +135,22 @@ export function prescriptionFromSets(
   const allSameReps = sets.every(s => s.targetRepsMin === first.targetRepsMin && s.targetRepsMax === first.targetRepsMax)
   const allSameRest = sets.every(s => s.restSeconds === first.restSeconds)
   const allWorking = sets.every(s => s.setType === 'working')
+  const allSameDistance = sets.every(s => s.targetDistanceM === first.targetDistanceM)
+  const allSameDuration = sets.every(s => s.targetDurationSeconds === first.targetDurationSeconds)
+  const weights = sets.map(s => s.targetWeightKg)
+  const allSameWeight = weights.every(w => w === weights[0])
+  const numericWeights = weights.every(w => w !== null)
+  const deltas = numericWeights ? weights.slice(1).map((w, i) => (w as number) - (weights[i] as number)) : []
+  const linearWeights = numericWeights && deltas.every(d => d === deltas[0])
 
-  if (!allSameReps || !allSameRest || !allWorking) {
+  if (!allSameReps || !allSameRest || !allWorking || !allSameDistance || !allSameDuration || (!allSameWeight && !linearWeights)) {
     return {
       prescription: {
         sets: sets.length,
         repsMin: first.targetRepsMin,
         repsMax: first.targetRepsMax,
         duration: first.targetDurationSeconds,
+        distanceM: first.targetDistanceM,
         rest: first.restSeconds ?? 90,
         progressionMode: 'custom',
         progressionStep: null,
@@ -144,7 +160,6 @@ export function prescriptionFromSets(
     }
   }
 
-  const weights = sets.map(s => s.targetWeightKg)
   let progressionMode: QuickPrescription['progressionMode'] = 'same'
   let progressionStep: number | null = null
 
@@ -162,6 +177,7 @@ export function prescriptionFromSets(
       repsMin: first.targetRepsMin,
       repsMax: first.targetRepsMax,
       duration: first.targetDurationSeconds,
+      distanceM: first.targetDistanceM,
       rest: first.restSeconds ?? 90,
       progressionMode,
       progressionStep,

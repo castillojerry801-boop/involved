@@ -47,6 +47,7 @@ export function formatSetSummary(
   s: HistorySet,
   tracking: TrackingType,
   display: (kg: number) => string,
+  distanceDisplay: (m: number) => string = formatDistanceM,
 ): string {
   const parts: string[] = []
   if (
@@ -64,6 +65,6 @@ export function formatSetSummary(
     s.actualDurationSeconds != null
   )
     parts.push(`${s.actualDurationSeconds}s`)
-  if (s.actualDistanceM != null && Number(s.actualDistanceM) > 0) parts.push(formatDistanceM(s.actualDistanceM))
+  if (s.actualDistanceM != null && Number(s.actualDistanceM) > 0) parts.push(distanceDisplay(s.actualDistanceM))
   return parts.join(' ') || '—'
 }

@@ -1,7 +1,9 @@
 'use client'
 
-import { supportsDistanceTracking } from '@/lib/training/athletic-classification'
-import { parseDistanceM, formatDistanceM } from '@/lib/training/distance'
+import { supportsDistanceTracking, defaultAthleticDistanceUnit, athleticProfile } from '@/lib/training/athletic-classification'
+import { validDistanceM, distanceLabel, runningPace, type AthleticDistanceUnit } from '@/lib/training/distance'
+import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
+import { DistanceInput, DistanceUnitSelect } from '@/components/training/DistanceInput'
 
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useParams, useRouter } from 'next/navigation'
@@ -146,8 +148,8 @@ function formatDate(iso: string) {
   return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }).toUpperCase()
 }
 
-function formatSetSummary(s: PreviousSetSummary, tracking: TrackingType, display: (kg: number) => string) {
-  return formatSetSummaryUtil(s, tracking, display)
+function formatSetSummary(s: PreviousSetSummary, tracking: TrackingType, display: (kg: number) => string, distanceUnit: AthleticDistanceUnit) {
+  return formatSetSummaryUtil(s, tracking, display, m => distanceLabel(m, distanceUnit))
 }
 
 // ─── Set type badge helpers ───────────────────────────────────────────────────
@@ -181,7 +183,7 @@ function PRBadges({ prs }: { prs: Record<string, boolean> }) {
 // ─── Set row ──────────────────────────────────────────────────────────────────
 
 function SetRow({
-  set, exerciseId, workoutId, onComplete, trackingType, exerciseName, draft, edit, swapBusy, onSavingChange,
+  set, exerciseId, workoutId, onComplete, trackingType, exerciseName, distanceUnit, paceUnit, draft, edit, swapBusy, onSavingChange,
 }: {
   set: SetData
   draft: Draft
@@ -191,6 +193,8 @@ function SetRow({
   onComplete: (setId: string, updates: Partial<SetData> & { completed: boolean }) => void
   trackingType: TrackingType
   exerciseName?: string
+  distanceUnit: AthleticDistanceUnit
+  paceUnit: 'mi' | 'km'
   swapBusy?: boolean
   onSavingChange?: (id: string, saving: boolean) => void
 }) {
@@ -206,7 +210,10 @@ function SetRow({
   const { unit, toDisplay, fromInput } = useWeightUnit()
   const { reps, weight } = draft
   const [duration, setDuration] = useState(String(set.actualDurationSeconds ?? (set.completed ? null : set.targetDurationSeconds) ?? ''))
-  const [distance, setDistance] = useState(String(set.actualDistanceM ?? (set.completed ? null : set.targetDistanceM) ?? ''))
+  const [distance, setDistance] = useState<number | null>(() => {
+    const m = set.actualDistanceM ?? (set.completed ? null : set.targetDistanceM)
+    return m != null && validDistanceM(Number(m)) ? Number(m) : null
+  })
   const [failed, setFailed] = useState(false)
   const [rpe, setRpe] = useState(String(set.rpe ?? ''))
   const [rir, setRir] = useState(String(set.rir ?? ''))
@@ -221,8 +228,8 @@ function SetRow({
     if (showReps && !Number.isInteger(parsedReps)) return
     const parsedWeight = parseFloat(weight)
     const parsedDuration = parseInt(duration)
-    const parsedDistance = parseDistanceM(distance)
-    if (showDistance && distance.trim() && parsedDistance === null) { setFailed(true); return }
+    if (showDistance && distance != null && !validDistanceM(distance)) return
+    const parsedDistance = validDistanceM(distance) ? distance : null
     const hasValue = (showReps && parsedReps > 0) || (showDuration && parsedDuration > 0) || (showDistance && parsedDistance !== null)
     if (!hasValue) return
 
@@ -325,13 +332,12 @@ function SetRow({
         )}
 
         {showDistance && (
-          <input aria-label={`Set ${set.setNumber} distance in metres`} type="number" min={0.01} step="any"
-            value={done ? String(set.actualDistanceM ?? '') : distance}
-            onChange={e => setDistance(e.target.value)}
+          <DistanceInput label={`Set ${set.setNumber} distance`} unit={distanceUnit}
+            valueM={done ? (set.actualDistanceM != null ? Number(set.actualDistanceM) : null) : distance}
+            onChange={setDistance}
             disabled={done || saving || swapBusy}
-            placeholder={set.targetDistanceM ? String(set.targetDistanceM) : 'm'}
-            className="w-20 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50"
-          />
+            placeholder={distanceUnit}
+            className="w-20 min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1.5 py-1.5 text-center text-sm text-zinc-900 dark:text-white focus:outline-none focus:border-zinc-400 disabled:opacity-50" />
         )}
         {/* Spacer — pushes action buttons to the right edge regardless of how many inputs are shown */}
         <div className="flex-1" />
@@ -379,7 +385,11 @@ function SetRow({
           </div>
         </button>
       </div>
-      {showDistance && !done && set.targetDistanceM != null && <p className="ml-7 text-xs text-zinc-500">Target {formatDistanceM(set.targetDistanceM)}</p>}
+      {showDistance && !done && set.targetDistanceM != null && <p className="ml-7 text-xs text-zinc-500">Target {distanceLabel(set.targetDistanceM, distanceUnit)}</p>}
+      {showDistance && !done && distance != null && !validDistanceM(distance) && <p role="alert" className="text-xs text-red-500 ml-7">Enter a valid positive distance or clear the field.</p>}
+      {done && exerciseName && athleticProfile(exerciseName)?.family === 'fam_running' && runningPace(set.actualDistanceM, set.actualDurationSeconds, paceUnit) && (
+        <p className="ml-7 text-xs text-emerald-600 dark:text-emerald-400">Pace {runningPace(set.actualDistanceM, set.actualDurationSeconds, paceUnit)}</p>
+      )}
       {failed && <p role="alert" className="text-xs text-red-500">Set wasn’t saved. Tap again to retry.</p>}
       {!done && set.targetRepsMax && set.targetRepsMin !== set.targetRepsMax &&
         <p className="ml-7 text-xs text-zinc-500">Target {targetRepsDisplay} reps</p>}
@@ -491,6 +501,10 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
   const showDuration = trackingType === 'cardio' || trackingType === 'carry' || trackingType === 'isometric' || trackingType === 'intervals'
   const showDistance = supportsDistanceTracking(ex.exercise?.name, trackingType) || sets.some(row => row.targetDistanceM != null || row.actualDistanceM != null)
   const { unit, toDisplay } = useWeightUnit()
+  const { unit: preferredDistanceUnit } = useDistanceUnit()
+  const [distanceUnitOverride, setDistanceUnitOverride] = useState<AthleticDistanceUnit | null>(null)
+  const distanceUnit = distanceUnitOverride ?? defaultAthleticDistanceUnit(ex.exercise?.name, trackingType, preferredDistanceUnit)
+  const paceUnit = distanceUnit === 'km' || distanceUnit === 'mi' ? distanceUnit : preferredDistanceUnit
   const [changes, setChanges] = useState<Record<string, Draft>>({})
   const [undo, setUndo] = useState<{ source: string; before: Record<string, Draft> } | null>(null)
   const [progressive, setProgressive] = useState(false)
@@ -805,7 +819,7 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
                 {prev.sets.map(s => (
                   <div key={s.setNumber} className="flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400">
                     <span className="w-4 text-center text-zinc-300 shrink-0">{s.setNumber}</span>
-                    <span>{formatSetSummary(s, trackingType, kg => `${toDisplay(kg)} ${unit}`)}</span>
+                    <span>{formatSetSummary(s, trackingType, kg => `${toDisplay(kg)} ${unit}`, distanceUnit)}</span>
                     {s.rpe != null && <span className="text-zinc-300">RPE {s.rpe}</span>}
                   </div>
                 ))}
@@ -845,13 +859,14 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
               {progressive && <label>+ <input aria-label="Weight increment" className="w-14 rounded border bg-transparent p-1" type="number" min="0" step="any" value={step} onChange={e => changeProgression(true, e.target.value)} /> {unit} per set</label>}
             </div>
           )}
+          {showDistance && <div className="flex items-center justify-end gap-2 text-xs text-zinc-500 pb-1">Distance <DistanceUnitSelect label={`${ex.exercise?.name ?? 'Exercise'} distance unit`} unit={distanceUnit} onChange={setDistanceUnitOverride} /></div>}
           {/* Today's sets headers */}
           <div className="flex items-center gap-1.5 py-2 border-b border-zinc-50 dark:border-zinc-800/50 mb-0.5">
             <span className="w-5 text-[10px] font-bold text-zinc-400 text-center tracking-wider">SET</span>
             {showWeight && <span className="w-14 text-[10px] font-bold text-zinc-400 text-center tracking-wider">{unit.toUpperCase()}</span>}
             {showReps && <span className="w-14 text-[10px] font-bold text-zinc-400 text-center tracking-wider">REPS</span>}
             {showDuration && <span className="w-14 text-[10px] font-bold text-zinc-400 text-center tracking-wider">SEC</span>}
-            {showDistance && <span className="w-20 text-[10px] font-bold text-zinc-400 text-center tracking-wider">METRES</span>}
+            {showDistance && <span className="w-20 text-[10px] font-bold text-zinc-400 text-center tracking-wider">{distanceUnit.toUpperCase()}</span>}
           </div>
 
           {sets.map((s, i) => (
@@ -865,6 +880,8 @@ function ExerciseCard({ ex, workoutId, workoutEditable, gymSelectionKey, onUpdat
               onComplete={handleComplete}
               trackingType={trackingType}
               exerciseName={ex.exercise?.name}
+              distanceUnit={distanceUnit}
+              paceUnit={paceUnit}
               swapBusy={!!applyingSubId}
               onSavingChange={(id, saving) => setSavingSetIds(current => saving ? [...new Set([...current, id])] : current.filter(item => item !== id))}
             />

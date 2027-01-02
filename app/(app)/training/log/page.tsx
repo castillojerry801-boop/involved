@@ -1,7 +1,9 @@
 'use client'
 
-import { supportsDistanceTracking, athleticProfile } from '@/lib/training/athletic-classification'
-import { parseDistanceM } from '@/lib/training/distance'
+import { supportsDistanceTracking, athleticProfile, defaultAthleticDistanceUnit } from '@/lib/training/athletic-classification'
+import { validDistanceM, type AthleticDistanceUnit } from '@/lib/training/distance'
+import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
+import { DistanceInput, DistanceUnitSelect } from '@/components/training/DistanceInput'
 
 import { useState, useEffect, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -97,6 +99,8 @@ function LogWorkoutForm() {
   const [saveError, setSaveError] = useState('')
   const [saving, setSaving] = useState(false)
   const { unit, toDisplay, fromInput } = useWeightUnit()
+  const { unit: preferredDistanceUnit } = useDistanceUnit()
+  const [distanceUnits, setDistanceUnits] = useState<Record<string, AthleticDistanceUnit>>({})
 
   useEffect(() => {
     fetch('/api/equipment-profiles')
@@ -219,6 +223,10 @@ function LogWorkoutForm() {
       return { ...ex, sets: resizeSets(ex.sets, committed, makeDefaultSetFields) }
     })
 
+    if (effectiveSelected.some(ex => ex.sets.some(s => s.targetDistanceM != null && !validDistanceM(s.targetDistanceM)))) {
+      setSaveError('Enter a valid positive distance or clear the highlighted distance field.')
+      return
+    }
     setSaving(true)
     setSaveError('')
     try {
@@ -333,6 +341,7 @@ function LogWorkoutForm() {
             const showReps = ['strength', 'bodyweight', 'assisted'].includes(ex.trackingType)
             const showDuration = ['cardio', 'carry', 'isometric', 'intervals'].includes(ex.trackingType)
             const showDistance = supportsDistanceTracking(ex.name, ex.trackingType)
+            const distanceUnit = distanceUnits[ex.exerciseId] ?? defaultAthleticDistanceUnit(ex.name, ex.trackingType, preferredDistanceUnit)
             const firstSet = ex.sets[0]
 
             // Grid classes for the per-set editor
@@ -433,18 +442,15 @@ function LogWorkoutForm() {
                     )}
 
                     {showDistance && (
-                      <label className="flex items-center gap-1 text-xs text-zinc-500">
-                        <input aria-label="Target distance in metres" type="number" min={0.01} step="any"
-                          value={firstSet?.targetDistanceM ?? ''} placeholder="—"
-                          onChange={e => {
-                            const distance = parseDistanceM(e.target.value)
-                            setSelected(prev => prev.map(row => row.exerciseId !== ex.exerciseId ? row : {
-                              ...row, sets: row.sets.map(set => ({ ...set, targetDistanceM: distance }))
-                            }))
-                          }}
+                      <div className="flex items-center gap-1 text-xs text-zinc-500">
+                        <DistanceInput label="Target distance" unit={distanceUnit}
+                          valueM={firstSet?.targetDistanceM}
+                          onChange={distance => setSelected(prev => prev.map(row => row.exerciseId !== ex.exerciseId ? row : {
+                            ...row, sets: row.sets.map(set => ({ ...set, targetDistanceM: distance }))
+                          }))}
                           className={`w-20 ${inputCls}`} />
-                        m
-                      </label>
+                        <DistanceUnitSelect label={`${ex.name} distance unit`} unit={distanceUnit} onChange={u => setDistanceUnits(prev => ({...prev, [ex.exerciseId]: u}))} />
+                      </div>
                     )}
 
                     {showWeight && (
@@ -476,11 +482,12 @@ function LogWorkoutForm() {
                 {/* Per-set editor (expanded) */}
                 {ex.expandSets && (
                   <div className="px-3 pb-2">
+                    {showDistance && <div className="flex items-center justify-end gap-2 mb-2 text-xs text-zinc-500">Distance <DistanceUnitSelect label={`${ex.name} set distance unit`} unit={distanceUnit} onChange={u => setDistanceUnits(prev => ({...prev, [ex.exerciseId]: u}))} /></div>}
                     <div className={`grid gap-1.5 mb-1 items-center ${gridCols}`}>
                       <span className="text-[10px] text-zinc-400 text-center">#</span>
                       <span className="text-[10px] text-zinc-400">Type</span>
                       <span className="text-[10px] text-zinc-400 text-center">{showReps ? 'Reps' : 'Sec'}</span>
-                      {showDistance && <span className="text-[10px] text-zinc-400 text-center">Metres</span>}
+                      {showDistance && <span className="text-[10px] text-zinc-400 text-center">{distanceUnit}</span>}
                       {showWeight && <span className="text-[10px] text-zinc-400 text-center">{unit.toUpperCase()}</span>}
                       <span className="text-[10px] text-zinc-400 text-center">Rest</span>
                       <span />
@@ -527,9 +534,8 @@ function LogWorkoutForm() {
                         )}
 
                         {showDistance && (
-                          <input aria-label={`Set ${s.setNumber} target distance in metres`} type="number" min={0.01} step="any"
-                            value={s.targetDistanceM ?? ''} placeholder="—"
-                            onChange={e => updateSetField(ex.exerciseId, i, 'targetDistanceM', parseDistanceM(e.target.value))}
+                          <DistanceInput label={`Set ${s.setNumber} target distance`} unit={distanceUnit} valueM={s.targetDistanceM}
+                            onChange={distance => updateSetField(ex.exerciseId, i, 'targetDistanceM', distance)}
                             className={setInputCls} />
                         )}
                         {showWeight && (

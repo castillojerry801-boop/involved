@@ -52,3 +52,10 @@ export function athleticTrackingType(name: string, category?: string | null, equ
   if (profile.trackingType === 'bodyweight' && /\b(?:barbell|dumbbell|kettlebell|weighted|medicine ball|cable|machine)\b/i.test(equipment ?? '')) return 'strength' as const
   return profile.trackingType
 }
+
+/** Use the saved miles/kilometres preference for endurance work; short
+ * distances default to metres, with a per-exercise unit selector in the UI. */
+export function defaultAthleticDistanceUnit(name: string | undefined, trackingType: string, preferred: 'mi' | 'km'): 'm' | 'mi' | 'km' {
+  const profile = name ? athleticProfile(name) : null
+  return profile?.family === 'fam_running' || (trackingType === 'cardio' && !profile) ? preferred : 'm'
+}
