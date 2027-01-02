@@ -86,6 +86,11 @@ export function parseCsv(text: string, maxRows: number): CsvParseResult {
       for (let j = 0; j < headers.length; j++) {
         row[headers[j]] = (currentFields[j] ?? '').trim()
       }
+      // Warn once about extra columns beyond the known headers
+      if (currentFields.length > headers.length && rowCount === 1) {
+        const extras = currentFields.slice(headers.length).map((_, i) => `col${headers.length + i + 1}`)
+        warnings.push(`Unexpected extra column(s) ignored: ${extras.join(', ')}.`)
+      }
       rows.push(row)
     }
 
@@ -141,8 +146,22 @@ export function parseCsv(text: string, maxRows: number): CsvParseResult {
     endRecord()
   }
 
+  // Detect unterminated quoted field (EOF while still inside a quote)
+  if (inQuote) {
+    throw new CsvParseError(`Unterminated quoted field starting near row ${recordIndex}.`)
+  }
+
   if (headers.length === 0) {
     throw new CsvParseError('CSV file is empty or has no header row.')
+  }
+
+  // Detect duplicate headers
+  const headerSet = new Set<string>()
+  for (const h of headers) {
+    if (headerSet.has(h)) {
+      throw new CsvParseError(`Duplicate column name: "${h}". Headers must be unique.`)
+    }
+    headerSet.add(h)
   }
 
   return { rows, rowCount, warnings }
@@ -164,7 +183,7 @@ export function parseFloatField(
   return n
 }
 
-/** Return undefined for an invalid integer field. */
+/** Return undefined for an invalid integer field. Strictly rejects partial matches like "8abc". */
 export function parseIntField(
   value: string,
   fieldName: string,
@@ -172,9 +191,15 @@ export function parseIntField(
   rowIndex: number,
 ): number | undefined {
   if (!value) return undefined
-  const n = parseInt(value, 10)
-  if (isNaN(n) || !Number.isFinite(n)) {
+  const trimmed = value.trim()
+  // Strict: only digits (optionally leading minus for negative)
+  if (!/^-?\d+$/.test(trimmed)) {
     warnings.push(`Row ${rowIndex}: invalid integer for "${fieldName}" ("${value}") — ignored.`)
+    return undefined
+  }
+  const n = Number(trimmed)
+  if (!Number.isFinite(n)) {
+    warnings.push(`Row ${rowIndex}: integer out of safe range for "${fieldName}" ("${value}") — ignored.`)
     return undefined
   }
   return n

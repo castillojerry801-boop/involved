@@ -15,7 +15,11 @@ vi.mock('@/lib/prisma', () => ({
       create: vi.fn(),
       update: vi.fn(),
     },
-    workout: { create: vi.fn() },
+    workout: {
+      findFirst: vi.fn(),
+      findMany: vi.fn(),
+      create: vi.fn(),
+    },
   },
 }))
 
@@ -23,18 +27,42 @@ vi.mock('@/lib/training/pr-reconciliation', () => ({
   reconcilePRsForImportedWorkout: vi.fn().mockResolvedValue(undefined),
 }))
 
+vi.mock('@/lib/training/delete-workout', () => ({
+  deleteWorkoutWithReconciliation: vi.fn().mockResolvedValue({ ok: true }),
+}))
+
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
+import { reconcilePRsForImportedWorkout } from '@/lib/training/pr-reconciliation'
+import { deleteWorkoutWithReconciliation } from '@/lib/training/delete-workout'
 import { POST } from '../../app/api/training/import/batch/route'
+import { DELETE, PATCH } from '../../app/api/training/import/batch/[batchId]/route'
 import { NextRequest } from 'next/server'
 
 const mockCreateClient = vi.mocked(createClient)
 const mockDb = prisma as unknown as {
   ymoveExerciseCatalog: { findMany: ReturnType<typeof vi.fn> }
   customExercise: { findMany: ReturnType<typeof vi.fn> }
-  importBatch: { findFirst: ReturnType<typeof vi.fn>; create: ReturnType<typeof vi.fn>; update: ReturnType<typeof vi.fn> }
-  workout: { create: ReturnType<typeof vi.fn> }
+  importBatch: {
+    findFirst: ReturnType<typeof vi.fn>
+    create: ReturnType<typeof vi.fn>
+    update: ReturnType<typeof vi.fn>
+  }
+  workout: {
+    findFirst: ReturnType<typeof vi.fn>
+    findMany: ReturnType<typeof vi.fn>
+    create: ReturnType<typeof vi.fn>
+  }
 }
+const mockReconcile = vi.mocked(reconcilePRsForImportedWorkout)
+const mockDeleteWorkout = vi.mocked(deleteWorkoutWithReconciliation)
+
+// Three disjoint identity spaces:
+//   ymv:UUID  → YMove catalog exercise
+//   bare UUID → custom exercise owned by user
+const YMV_BARE_ID      = '550e8400-e29b-41d4-a716-446655440000'
+const YMV_EXERCISE_ID  = `ymv:${YMV_BARE_ID}`   // as passed in resolvedExerciseId
+const CUSTOM_EXERCISE_ID = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890'  // bare UUID
 
 function makeAuth(userId = 'user-1') {
   mockCreateClient.mockResolvedValue({
@@ -42,19 +70,31 @@ function makeAuth(userId = 'user-1') {
   } as never)
 }
 
-function makeRequest(body: unknown) {
-  return new NextRequest('http://localhost/api/training/import/batch', {
+function makeRequest(body: unknown, url = 'http://localhost/api/training/import/batch') {
+  return new NextRequest(url, {
     method: 'POST',
     body: JSON.stringify(body),
     headers: { 'content-type': 'application/json' },
   })
 }
 
-const CATALOG_EXERCISE_ID = 'cat-exercise-1'
-const CUSTOM_EXERCISE_ID  = 'custom-ex-1'
+function makePatchRequest(body: unknown, batchId: string) {
+  return new NextRequest(`http://localhost/api/training/import/batch/${batchId}`, {
+    method: 'PATCH',
+    body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function makeDeleteRequest(batchId: string) {
+  return new NextRequest(`http://localhost/api/training/import/batch/${batchId}`, {
+    method: 'DELETE',
+  })
+}
 
 const VALID_WORKOUT = {
   sourceId: 'abc1234567890abc',
+  contentHash: 'contenthash1234',
   title: 'Push Day',
   startedAt: new Date('2024-06-01T09:00:00Z').toISOString(),
   endedAt: null,
@@ -63,7 +103,7 @@ const VALID_WORKOUT = {
   exercises: [
     {
       sourceName: 'Bench Press',
-      resolvedExerciseId: CATALOG_EXERCISE_ID,
+      resolvedExerciseId: YMV_EXERCISE_ID,
       trackingType: 'strength',
       sets: [{ order: 1, weightKg: 100, reps: 8, durationSecs: null, distanceM: null, rpe: 8, notes: null, setType: 'working' }],
     },
@@ -72,12 +112,21 @@ const VALID_WORKOUT = {
 
 beforeEach(() => {
   vi.clearAllMocks()
-  mockDb.ymoveExerciseCatalog.findMany.mockResolvedValue([{ id: CATALOG_EXERCISE_ID }])
+  // verifyYmvIds queries by ymoveId (bare UUID) — mock returns the bare UUID
+  mockDb.ymoveExerciseCatalog.findMany.mockResolvedValue([{ ymoveId: YMV_BARE_ID }])
   mockDb.customExercise.findMany.mockResolvedValue([])
+  mockDb.importBatch.findFirst.mockResolvedValue(null)
   mockDb.importBatch.create.mockResolvedValue({ id: 'batch-1' })
   mockDb.importBatch.update.mockResolvedValue({})
+  // No existing workout by default (no conflict)
+  mockDb.workout.findFirst.mockResolvedValue(null)
+  mockDb.workout.findMany.mockResolvedValue([])
   mockDb.workout.create.mockResolvedValue({ id: 'workout-1', completedAt: new Date('2024-06-01T09:00:00Z') })
 })
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/training/import/batch
+// ─────────────────────────────────────────────────────────────────────────────
 
 describe('POST /api/training/import/batch — auth', () => {
   it('returns 401 when unauthenticated', async () => {
@@ -104,41 +153,71 @@ describe('POST /api/training/import/batch — validation', () => {
 
   it('returns 400 when chunk exceeds 25 workouts', async () => {
     makeAuth()
-    const workouts = Array.from({ length: 26 }, (_, i) => ({ ...VALID_WORKOUT, sourceId: `id${i}` }))
+    const workouts = Array.from({ length: 26 }, (_, i) => ({ ...VALID_WORKOUT, sourceId: `id${i}`.padEnd(16, '0') }))
     const res = await POST(makeRequest({ format: 'hevy', workouts }))
     expect(res.status).toBe(400)
   })
 })
 
 describe('POST /api/training/import/batch — exercise ownership', () => {
-  it('returns 403 when exerciseId belongs to another user', async () => {
-    makeAuth('user-1')
+  it('returns 403 for non-existent ymv: exercise', async () => {
+    makeAuth()
+    // verifyYmvIds returns false when found.length < bareIds.length
     mockDb.ymoveExerciseCatalog.findMany.mockResolvedValue([])
-    mockDb.customExercise.findMany.mockResolvedValue([{ id: CATALOG_EXERCISE_ID, userId: 'other-user' }])
     const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
     expect(res.status).toBe(403)
   })
 
-  it('returns 403 for non-existent exerciseId', async () => {
+  it('returns 403 when custom exercise belongs to another user', async () => {
+    makeAuth('user-1')
+    const customWorkout = {
+      ...VALID_WORKOUT,
+      exercises: [{ ...VALID_WORKOUT.exercises[0], resolvedExerciseId: CUSTOM_EXERCISE_ID }],
+    }
+    mockDb.ymoveExerciseCatalog.findMany.mockResolvedValue([])
+    mockDb.customExercise.findMany.mockResolvedValue([{ id: CUSTOM_EXERCISE_ID, userId: 'other-user' }])
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [customWorkout] }))
+    expect(res.status).toBe(403)
+  })
+
+  it('returns 403 for non-existent custom exercise', async () => {
     makeAuth()
+    const customWorkout = {
+      ...VALID_WORKOUT,
+      exercises: [{ ...VALID_WORKOUT.exercises[0], resolvedExerciseId: CUSTOM_EXERCISE_ID }],
+    }
     mockDb.ymoveExerciseCatalog.findMany.mockResolvedValue([])
     mockDb.customExercise.findMany.mockResolvedValue([])
-    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [customWorkout] }))
     expect(res.status).toBe(403)
   })
 
-  it('allows catalog exercises (userId implicit null)', async () => {
+  it('returns 403 for unrecognized exercise ID format', async () => {
     makeAuth()
-    mockDb.ymoveExerciseCatalog.findMany.mockResolvedValue([{ id: CATALOG_EXERCISE_ID }])
+    const badIdWorkout = {
+      ...VALID_WORKOUT,
+      exercises: [{ ...VALID_WORKOUT.exercises[0], resolvedExerciseId: 'not-a-valid-id' }],
+    }
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [badIdWorkout] }))
+    expect(res.status).toBe(403)
+  })
+
+  it('allows ymv:-prefixed catalog exercises', async () => {
+    makeAuth()
+    // Default mock: returns { ymoveId: YMV_BARE_ID } — verifyYmvIds returns true
     const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
     expect(res.status).toBe(201)
   })
 
-  it('allows the user\'s own custom exercise', async () => {
+  it('allows the user\'s own custom exercise (bare UUID)', async () => {
     makeAuth('user-1')
+    const customWorkout = {
+      ...VALID_WORKOUT,
+      exercises: [{ ...VALID_WORKOUT.exercises[0], resolvedExerciseId: CUSTOM_EXERCISE_ID }],
+    }
     mockDb.ymoveExerciseCatalog.findMany.mockResolvedValue([])
-    mockDb.customExercise.findMany.mockResolvedValue([{ id: CATALOG_EXERCISE_ID, userId: 'user-1' }])
-    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    mockDb.customExercise.findMany.mockResolvedValue([{ id: CUSTOM_EXERCISE_ID, userId: 'user-1' }])
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [customWorkout] }))
     expect(res.status).toBe(201)
   })
 })
@@ -164,13 +243,15 @@ describe('POST /api/training/import/batch — date validation', () => {
 })
 
 describe('POST /api/training/import/batch — successful import', () => {
-  it('creates a new batch and returns batchId', async () => {
+  it('creates a new batch with status "processing" and returns batchId', async () => {
     makeAuth()
     const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
     expect(res.status).toBe(201)
     const data = await res.json() as { batchId: string; imported: number }
     expect(data.batchId).toBe('batch-1')
     expect(data.imported).toBe(1)
+    // Verify batch was created with 'processing' status (not 'in_progress')
+    expect(mockDb.importBatch.create.mock.calls[0][0]).toMatchObject({ data: { status: 'processing' } })
   })
 
   it('skips exercises without a resolvedExerciseId', async () => {
@@ -184,8 +265,181 @@ describe('POST /api/training/import/batch — successful import', () => {
     }
     const res = await POST(makeRequest({ format: 'hevy', workouts: [workoutWithUnresolved] }))
     expect(res.status).toBe(201)
-    // Workout should still import, just without the unresolved exercise
     const createCall = mockDb.workout.create.mock.calls[0][0] as { data: { exercises: { create: unknown[] } } }
     expect(createCall.data.exercises.create).toHaveLength(1)
+  })
+
+  it('stores importContentHash on the created workout', async () => {
+    makeAuth()
+    await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    const createCall = mockDb.workout.create.mock.calls[0][0] as { data: { importContentHash: string } }
+    expect(createCall.data.importContentHash).toBe('contenthash1234')
+  })
+})
+
+describe('POST /api/training/import/batch — conflict detection', () => {
+  it('skips a true duplicate silently (same sourceId, same contentHash)', async () => {
+    makeAuth()
+    mockDb.workout.findFirst.mockResolvedValue({
+      id: 'existing-1',
+      importContentHash: 'contenthash1234',  // same as VALID_WORKOUT.contentHash
+    })
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(201)
+    const data = await res.json() as { skipped: number; conflicts: string[] }
+    expect(data.skipped).toBe(1)
+    expect(data.conflicts).toHaveLength(0)
+    expect(mockDb.workout.create).not.toHaveBeenCalled()
+  })
+
+  it('flags a conflict when same sourceId but different contentHash (weights changed)', async () => {
+    makeAuth()
+    mockDb.workout.findFirst.mockResolvedValue({
+      id: 'existing-1',
+      importContentHash: 'differenthash123',  // differs from VALID_WORKOUT.contentHash
+    })
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(201)
+    const data = await res.json() as { skipped: number; conflicts: string[] }
+    expect(data.skipped).toBe(1)
+    expect(data.conflicts).toContain(VALID_WORKOUT.sourceId)
+    expect(mockDb.workout.create).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/training/import/batch — PR reconciliation', () => {
+  it('counts the workout as imported even when PR reconciliation fails', async () => {
+    makeAuth()
+    mockReconcile.mockRejectedValueOnce(new Error('PR store locked'))
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(201)
+    const data = await res.json() as { imported: number; prErrors: string[] }
+    expect(data.imported).toBe(1)
+    expect(data.prErrors[0]).toMatch(/PR reconciliation failed/)
+  })
+})
+
+describe('POST /api/training/import/batch — finalized batch', () => {
+  it('returns 409 when continuing a completed batch', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: 'batch-done', status: 'completed' })
+    const res = await POST(makeRequest({ format: 'hevy', batchId: 'batch-done', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(409)
+  })
+
+  it('returns 409 when continuing a rolled_back batch', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: 'batch-rb', status: 'rolled_back' })
+    const res = await POST(makeRequest({ format: 'hevy', batchId: 'batch-rb', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(409)
+  })
+
+  it('returns 409 when continuing a failed batch', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: 'batch-failed', status: 'failed' })
+    const res = await POST(makeRequest({ format: 'hevy', batchId: 'batch-failed', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(409)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PATCH /api/training/import/batch/[batchId]
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('PATCH /api/training/import/batch/[batchId] — state machine', () => {
+  const batchId = 'batch-1'
+  const paramsStub = { params: Promise.resolve({ batchId }) }
+
+  it('allows processing → completed transition', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'processing' })
+    mockDb.importBatch.update.mockResolvedValue({ id: batchId, status: 'completed', importedCount: 3, skippedCount: 0, totalWorkouts: 3 })
+    const res = await PATCH(makePatchRequest({ status: 'completed' }, batchId), paramsStub)
+    expect(res.status).toBe(200)
+    const data = await res.json() as { batch: { status: string } }
+    expect(data.batch.status).toBe('completed')
+  })
+
+  it('rejects completing an already-completed batch (409)', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'completed' })
+    const res = await PATCH(makePatchRequest({ status: 'completed' }, batchId), paramsStub)
+    expect(res.status).toBe(409)
+  })
+
+  it('rejects completing a rolled_back batch (409)', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'rolled_back' })
+    const res = await PATCH(makePatchRequest({ status: 'completed' }, batchId), paramsStub)
+    expect(res.status).toBe(409)
+  })
+
+  it('rejects setting an arbitrary status via PATCH (400)', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'processing' })
+    const res = await PATCH(makePatchRequest({ status: 'pending' }, batchId), paramsStub)
+    expect(res.status).toBe(400)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// DELETE /api/training/import/batch/[batchId]
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('DELETE /api/training/import/batch/[batchId] — honest rollback', () => {
+  const batchId = 'batch-1'
+  const paramsStub = { params: Promise.resolve({ batchId }) }
+
+  it('marks batch rolled_back only when all workouts are deleted', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'processing' })
+    mockDb.workout.findMany.mockResolvedValue([{ id: 'w-1' }, { id: 'w-2' }])
+    mockDeleteWorkout.mockResolvedValue({ ok: true })
+
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(200)
+    expect(mockDb.importBatch.update.mock.calls[0][0]).toMatchObject({
+      data: { status: 'rolled_back' },
+    })
+  })
+
+  it('returns 500 and leaves batch un-rolled-back when a deletion fails', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'processing' })
+    mockDb.workout.findMany.mockResolvedValue([{ id: 'w-1' }, { id: 'w-2' }])
+    mockDeleteWorkout
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, error: 'DB timeout' })
+
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(500)
+    const data = await res.json() as { deleted: number; remaining: number; errors: string[] }
+    expect(data.deleted).toBe(1)
+    expect(data.remaining).toBe(1)
+    expect(data.errors[0]).toMatch(/w-2/)
+
+    // Must NOT have marked rolled_back
+    const updateCalls = mockDb.importBatch.update.mock.calls
+    for (const call of updateCalls) {
+      expect((call[0] as { data: { status?: string } }).data.status).not.toBe('rolled_back')
+    }
+  })
+
+  it('returns 409 when batch is already rolled_back', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'rolled_back' })
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(409)
+  })
+
+  it('returns 409 when batch is completed (cannot roll back)', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'completed' })
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(409)
   })
 })

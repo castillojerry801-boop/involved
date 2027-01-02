@@ -22,7 +22,6 @@ import {
   type ImportedWorkout,
   type ImportedExercise,
   type ImportedSet,
-  workoutSourceId,
   kmToM,
   capString,
   MAX_ROWS,
@@ -31,6 +30,7 @@ import {
   validReps,
   validDuration,
 } from './types'
+import { workoutSourceId, workoutContentHash } from './fingerprint'
 
 const REQUIRED_HEADERS = ['Date', 'Exercise', 'Category', 'Weight (KG)', 'Reps'] as const
 
@@ -170,14 +170,20 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     exercise.sets.push(set)
   }
 
+  // FitNotes cannot distinguish multiple sessions on the same day — always disclose.
+  warnings.push(
+    'FitNotes exports group all exercises on the same day into one session. ' +
+    'Multiple sessions on the same day cannot be distinguished and are merged into one workout.'
+  )
+
   const workouts: ImportedWorkout[] = []
   for (const [dateStr, wk] of workoutMap) {
     const exerciseNames = wk.exercises.map(e => e.sourceName)
 
-    // Warn if suspiciously many exercises on one date (possible merged sessions)
+    // Additional warning when suspiciously many exercises suggest merged sessions
     if (wk.exercises.length > LARGE_SESSION_EXERCISE_THRESHOLD) {
       warnings.push(
-        `${dateStr}: ${wk.exercises.length} exercises on one date. FitNotes cannot distinguish multiple sessions on the same day — they are merged into one workout. Review for accuracy.`
+        `${dateStr}: ${wk.exercises.length} exercises on one date — this day may contain merged sessions.`
       )
     }
 
@@ -189,11 +195,15 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
         ? `${catList.slice(0, 2).join(' & ')} Day`
         : `${dateStr} Workout`
 
-    const setCount = wk.exercises.reduce((n, e) => n + e.sets.length, 0)
-    const sourceId = workoutSourceId({ date: dateStr, name: '', exerciseNames, setCount })
+    const setCount    = wk.exercises.reduce((n, e) => n + e.sets.length, 0)
+    const weights     = wk.exercises.flatMap(e => e.sets.map(s => s.weightKg))
+    const reps        = wk.exercises.flatMap(e => e.sets.map(s => s.reps))
+    const sourceId    = workoutSourceId({ date: dateStr, name: '', exerciseNames, setCount })
+    const contentHash = workoutContentHash({ date: dateStr, name: '', exerciseNames, setCount, weights, reps })
 
     workouts.push({
       sourceId,
+      contentHash,
       title,
       startedAt: wk.date,
       endedAt: null,

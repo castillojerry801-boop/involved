@@ -807,8 +807,9 @@ model Workout {
   assignedById    String?       @map("assigned_by_id") @db.Uuid
   templateId      String?       @map("template_id") @db.Uuid
   programDayId    String?       @map("program_day_id") @db.Uuid
-  importBatchId   String?       @map("import_batch_id")
-  importSourceId  String?       @map("import_source_id") @db.VarChar(32)
+  importBatchId     String?       @map("import_batch_id")
+  importSourceId    String?       @map("import_source_id") @db.VarChar(32)
+  importContentHash String?       @map("import_content_hash") @db.VarChar(32)
   title           String        @db.VarChar(200)
   notes           String?       @db.Text
   scheduledDate   DateTime?     @map("scheduled_date") @db.Date

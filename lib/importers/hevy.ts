@@ -20,7 +20,6 @@ import {
   type ImportedExercise,
   type ImportedSet,
   type ImportedSetType,
-  workoutSourceId,
   lbsToKg,
   kmToM,
   capString,
@@ -31,6 +30,7 @@ import {
   validDuration,
   validRpe,
 } from './types'
+import { workoutSourceId, workoutContentHash } from './fingerprint'
 
 const REQUIRED_HEADERS = [
   'Workout Date',
@@ -42,7 +42,31 @@ const REQUIRED_HEADERS = [
   'Set Type',
 ] as const
 
-function parseHevyDate(raw: string): Date | null {
+/**
+ * Interpret a local datetime as being in the given IANA timezone.
+ * Shared logic with Strong adapter. DST boundary caveat applies.
+ */
+function parseInTimezone(localDatetime: string, timezone: string): Date {
+  const iso = localDatetime.replace(' ', 'T').replace(/\s*[APap][Mm]$/, '')
+  const refUtc = new Date(iso + 'Z')
+  if (isNaN(refUtc.getTime())) return new Date(NaN)
+  try {
+    const formatter = new Intl.DateTimeFormat('en-CA', {
+      timeZone: timezone,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hour12: false,
+    })
+    const formatted = formatter.format(refUtc)
+    const tzLocalAsUtc = new Date(formatted.replace(', ', 'T') + 'Z')
+    if (isNaN(tzLocalAsUtc.getTime())) return new Date(NaN)
+    return new Date(refUtc.getTime() + (refUtc.getTime() - tzLocalAsUtc.getTime()))
+  } catch {
+    return refUtc
+  }
+}
+
+function parseHevyDate(raw: string, timezone?: string): Date | null {
   if (!raw) return null
   const trimmed = raw.trim()
 
@@ -50,18 +74,30 @@ function parseHevyDate(raw: string): Date | null {
   const mmmDY = /^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?))?/.exec(trimmed)
   if (mmmDY) {
     const dateStr = `${mmmDY[1]} ${mmmDY[2]}, ${mmmDY[3]}`
-    const timeStr = mmmDY[4] ? ` ${mmmDY[4]}` : ''
-    const d = new Date(dateStr + timeStr)
+    if (mmmDY[4] && timezone) {
+      // Has time — parse as local time in the given timezone
+      // Normalize AM/PM to 24h for parseInTimezone
+      const timeRaw = mmmDY[4].trim()
+      const d24 = new Date(dateStr + ' ' + timeRaw)
+      if (!isNaN(d24.getTime())) {
+        const localStr = `${mmmDY[3]}-${String(d24.getMonth() + 1).padStart(2, '0')}-${String(d24.getDate()).padStart(2, '0')} ${String(d24.getHours()).padStart(2, '0')}:${String(d24.getMinutes()).padStart(2, '0')}:${String(d24.getSeconds()).padStart(2, '0')}`
+        const result = parseInTimezone(localStr, timezone)
+        if (!isNaN(result.getTime())) return result
+      }
+    }
+    // Date-only or timezone not provided — use date only (no time zone ambiguity)
+    const d = new Date(dateStr)
     if (!isNaN(d.getTime())) return d
-    // If time parse failed, fall back to date-only
-    const d2 = new Date(dateStr)
-    if (!isNaN(d2.getTime())) return d2
   }
 
   // ISO date: YYYY-MM-DD or YYYY-MM-DD HH:MM:SS
   const iso = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/.exec(trimmed)
   if (iso) {
-    const d = new Date(iso[1] + 'T' + (iso[2] ?? '00:00:00'))
+    if (iso[2] && timezone) {
+      const result = parseInTimezone(`${iso[1]} ${iso[2]}`, timezone)
+      if (!isNaN(result.getTime())) return result
+    }
+    const d = new Date(iso[1] + 'T' + (iso[2] ?? '00:00:00') + 'Z')
     if (!isNaN(d.getTime())) return d
   }
 
@@ -133,7 +169,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     // Skip blank rows
     if (!rawDate && !exerciseName && !workoutName.trim()) continue
 
-    const date = parseHevyDate(rawDate)
+    const date = parseHevyDate(rawDate, options.timezone)
     if (!date) {
       warnings.push(`Row ${rowNum}: unrecognized date "${rawDate}" — row skipped.`)
       continue
@@ -144,7 +180,12 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     }
 
     const dateStr = date.toISOString().slice(0, 10)
-    const workoutKey = `${dateStr}|${workoutName}`
+    // When the source date includes a time component, use the full UTC timestamp
+    // as the grouping key so two sessions on the same day are correctly separated.
+    const hasTime = /\d{1,2}:\d{2}/.test(rawDate)
+    const workoutKey = hasTime
+      ? `${date.toISOString()}|${workoutName}`
+      : `${dateStr}|${workoutName}`
 
     if (!workoutMap.has(workoutKey)) {
       workoutMap.set(workoutKey, {
@@ -234,11 +275,15 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     const exercises: ImportedExercise[] = wk.exerciseOrder.map(name => wk.exercises.get(name)!)
 
     const dateStr = wk.date.toISOString().slice(0, 10)
-    const setCount = exercises.reduce((n, e) => n + e.sets.length, 0)
-    const sourceId = workoutSourceId({ date: dateStr, name: wk.name, exerciseNames, setCount })
+    const setCount    = exercises.reduce((n, e) => n + e.sets.length, 0)
+    const weights     = exercises.flatMap(e => e.sets.map(s => s.weightKg))
+    const reps        = exercises.flatMap(e => e.sets.map(s => s.reps))
+    const sourceId    = workoutSourceId({ date: dateStr, name: wk.name, exerciseNames, setCount })
+    const contentHash = workoutContentHash({ date: dateStr, name: wk.name, exerciseNames, setCount, weights, reps })
 
     workouts.push({
       sourceId,
+      contentHash,
       title: wk.name,
       startedAt: wk.date,
       endedAt: null,

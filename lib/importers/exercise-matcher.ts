@@ -17,13 +17,27 @@ import type { PrismaClient } from '@prisma/client'
 import { formatYmvId, parseYmvId } from '@/lib/exercises/identity'
 import { customToMeta } from '@/lib/training/custom-exercises'
 
+export interface MatchCandidate {
+  exerciseId: string
+  name: string
+  confidence: number
+}
+
+export type MatchKind = 'exact' | 'alias' | 'ambiguous' | 'none'
+
+export interface ExerciseMatchResult {
+  kind: MatchKind
+  candidates: MatchCandidate[]  // 1 for exact/alias, N≥2 for ambiguous, 0 for none
+}
+
+/** @deprecated Use ExerciseMatchResult */
 export interface MatchResult {
   exerciseId: string
   name: string
   confidence: number
 }
 
-export type ExerciseMatchMap = Map<string, MatchResult | null>
+export type ExerciseMatchMap = Map<string, ExerciseMatchResult>
 
 /** Normalize a name for comparison: lowercase, collapse whitespace, strip punctuation. */
 function normalize(name: string): string {
@@ -84,53 +98,65 @@ async function buildCatalog(userId: string, db: PrismaClient): Promise<CatalogEn
   return entries
 }
 
-function findBest(query: string, catalog: CatalogEntry[]): MatchResult | null {
-  const normQuery    = normalize(query)
-  const expandQuery  = expandAliases(normQuery)
-  const normNoParens = normalize(query)   // already stripped in normalize()
+function findBest(query: string, catalog: CatalogEntry[]): ExerciseMatchResult {
+  const normQuery   = normalize(query)
+  const expandQuery = expandAliases(normQuery)
 
-  // Pass 1: exact normalized match
-  for (const entry of catalog) {
-    if (entry.normalized === normQuery || entry.expanded === normQuery) {
-      return { exerciseId: entry.id, name: entry.name, confidence: 1.0 }
+  // Pass 1: exact normalized match — collect ALL exact matches
+  const exactMatches = catalog.filter(
+    e => e.normalized === normQuery || e.expanded === normQuery
+  )
+  if (exactMatches.length === 1) {
+    return { kind: 'exact', candidates: [{ exerciseId: exactMatches[0].id, name: exactMatches[0].name, confidence: 1.0 }] }
+  }
+  if (exactMatches.length > 1) {
+    // Multiple catalog entries with the same normalized name (e.g. different equipment variants)
+    return {
+      kind: 'ambiguous',
+      candidates: exactMatches.map(e => ({ exerciseId: e.id, name: e.name, confidence: 1.0 })),
     }
   }
 
-  // Pass 2: alias-expanded match
-  for (const entry of catalog) {
-    if (entry.expanded === expandQuery || entry.normalized === expandQuery) {
-      return { exerciseId: entry.id, name: entry.name, confidence: 0.85 }
+  // Pass 2: alias-expanded match — collect ALL alias matches
+  const aliasMatches = catalog.filter(
+    e => e.expanded === expandQuery || e.normalized === expandQuery
+  )
+  if (aliasMatches.length === 1) {
+    return { kind: 'alias', candidates: [{ exerciseId: aliasMatches[0].id, name: aliasMatches[0].name, confidence: 0.85 }] }
+  }
+  if (aliasMatches.length > 1) {
+    return {
+      kind: 'ambiguous',
+      candidates: aliasMatches.map(e => ({ exerciseId: e.id, name: e.name, confidence: 0.85 })),
     }
   }
 
-  // Pass 3: longest substring containment (query inside catalog name or vice versa)
-  let bestEntry: CatalogEntry | null = null
-  let bestLen = 0
+  // Pass 3: substring containment — collect ALL matches (not just the longest)
   const minLen = Math.min(normQuery.length, 5)
+  const substringMatches: CatalogEntry[] = []
 
   if (normQuery.length >= minLen) {
     for (const entry of catalog) {
-      if (entry.normalized.includes(normQuery) || normQuery.includes(entry.normalized)) {
-        const overlap = Math.min(entry.normalized.length, normQuery.length)
-        if (overlap > bestLen) {
-          bestLen = overlap
-          bestEntry = entry
-        }
-      } else if (entry.expanded.includes(expandQuery) || expandQuery.includes(entry.expanded)) {
-        const overlap = Math.min(entry.expanded.length, expandQuery.length)
-        if (overlap > bestLen) {
-          bestLen = overlap
-          bestEntry = entry
-        }
+      if (
+        entry.normalized.includes(normQuery) || normQuery.includes(entry.normalized) ||
+        entry.expanded.includes(expandQuery) || expandQuery.includes(entry.expanded)
+      ) {
+        substringMatches.push(entry)
       }
     }
   }
 
-  if (bestEntry) {
-    return { exerciseId: bestEntry.id, name: bestEntry.name, confidence: 0.6 }
+  if (substringMatches.length === 1) {
+    return { kind: 'alias', candidates: [{ exerciseId: substringMatches[0].id, name: substringMatches[0].name, confidence: 0.6 }] }
+  }
+  if (substringMatches.length > 1) {
+    return {
+      kind: 'ambiguous',
+      candidates: substringMatches.map(e => ({ exerciseId: e.id, name: e.name, confidence: 0.6 })),
+    }
   }
 
-  return null
+  return { kind: 'none', candidates: [] }
 }
 
 /**

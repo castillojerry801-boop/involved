@@ -7,9 +7,11 @@
  * the YMove catalog and the user's custom exercises.
  *
  * Returns:
- *   { matches: { [sourceName]: { exerciseId, name, confidence } | null } }
+ *   { matches: { [sourceName]: ExerciseMatchResult } }
  *
- * Low-confidence matches (< 0.85) are returned but flagged for review.
+ * kind "exact"/"alias" → single candidate; "ambiguous" → multiple candidates
+ * for user selection; "none" → no match found. Callers should surface
+ * ambiguous results as a picker rather than auto-selecting.
  * No database writes.
  */
 
@@ -17,7 +19,7 @@ import 'server-only'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
-import { matchExerciseNames } from '@/lib/importers/exercise-matcher'
+import { matchExerciseNames, type ExerciseMatchResult } from '@/lib/importers/exercise-matcher'
 
 const MAX_NAMES = 500
 
@@ -46,7 +48,7 @@ export async function POST(req: NextRequest) {
 
   const matchMap = await matchExerciseNames(names, user.id, prisma)
 
-  const matches: Record<string, { exerciseId: string; name: string; confidence: number } | null> = {}
+  const matches: Record<string, ExerciseMatchResult> = {}
   for (const [sourceName, result] of matchMap) {
     matches[sourceName] = result
   }

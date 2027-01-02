@@ -2,11 +2,17 @@
  * DELETE /api/training/import/batch/[batchId]
  *
  * Rolls back an import batch by deleting all workouts created in the batch,
- * then marks the batch as rolled_back.
+ * then marks the batch as rolled_back ONLY when all deletions succeed.
+ * If any deletion fails, returns 500 with the count of remaining workouts
+ * and the batch is left in its current status (not falsely marked rolled_back).
  *
  * Uses deleteWorkoutWithReconciliation to maintain PR integrity.
- * Each workout is deleted sequentially to avoid contention; partial rollback
- * results are recorded in the batch error log.
+ * Each workout is deleted sequentially to avoid contention.
+ *
+ * PATCH /api/training/import/batch/[batchId]
+ *
+ * Finalizes a batch. Only the transition processing → completed is allowed.
+ * Attempts to resurrect a finalized batch are rejected with 409.
  *
  * Security: batch ownership is verified via userId.
  */
@@ -18,6 +24,9 @@ import { prisma } from '@/lib/prisma'
 import { deleteWorkoutWithReconciliation } from '@/lib/training/delete-workout'
 
 type Params = { params: Promise<{ batchId: string }> }
+
+// Terminal states — cannot transition out of these.
+const TERMINAL_STATUSES = new Set(['completed', 'failed', 'rolled_back'])
 
 export async function DELETE(_req: NextRequest, { params }: Params) {
   const supabase = await createClient()
@@ -33,6 +42,9 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
   if (!batch) return Response.json({ error: 'Batch not found.' }, { status: 404 })
   if (batch.status === 'rolled_back') {
     return Response.json({ error: 'Batch is already rolled back.' }, { status: 409 })
+  }
+  if (batch.status === 'completed') {
+    return Response.json({ error: 'Finalized batches cannot be rolled back.' }, { status: 409 })
   }
 
   const workouts = await prisma.workout.findMany({
@@ -52,16 +64,29 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     }
   }
 
+  // Only mark rolled_back if ALL workouts were deleted.
+  // If any remain, return 500 — the caller must retry or investigate.
+  if (deleteErrors.length > 0) {
+    const remaining = workouts.length - deleted
+    await prisma.importBatch.update({
+      where: { id: batchId },
+      data: { errors: deleteErrors },
+    })
+    return Response.json(
+      { batchId, deleted, remaining, errors: deleteErrors },
+      { status: 500 },
+    )
+  }
+
   await prisma.importBatch.update({
     where: { id: batchId },
     data: {
       status: 'rolled_back',
       completedAt: new Date(),
-      errors: deleteErrors.length ? deleteErrors : undefined,
     },
   })
 
-  return Response.json({ batchId, deleted, errors: deleteErrors })
+  return Response.json({ batchId, deleted, errors: [] })
 }
 
 export async function GET(_req: NextRequest, { params }: Params) {
@@ -103,6 +128,11 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   })
   if (!batch) return Response.json({ error: 'Batch not found.' }, { status: 404 })
 
+  // Reject attempts to resurrect or modify a finalized batch.
+  if (TERMINAL_STATUSES.has(batch.status)) {
+    return Response.json({ error: 'Batch is already finalized and cannot be modified.' }, { status: 409 })
+  }
+
   let body: { status?: unknown; totalWorkouts?: unknown }
   try {
     body = await req.json()
@@ -111,10 +141,22 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }
 
   const updates: Record<string, unknown> = {}
-  if (body.status === 'completed') {
+
+  // Only processing → completed is an allowed transition.
+  if (body.status !== undefined) {
+    if (body.status !== 'completed') {
+      return Response.json({ error: 'Only status "completed" is accepted via PATCH.' }, { status: 400 })
+    }
+    if (batch.status !== 'processing') {
+      return Response.json(
+        { error: `Batch is in status "${batch.status}" — only a processing batch can be completed.` },
+        { status: 409 },
+      )
+    }
     updates.status = 'completed'
     updates.completedAt = new Date()
   }
+
   if (typeof body.totalWorkouts === 'number' && body.totalWorkouts >= 0) {
     updates.totalWorkouts = Math.round(body.totalWorkouts)
   }

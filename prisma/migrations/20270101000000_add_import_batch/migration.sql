@@ -50,6 +50,8 @@ ALTER TABLE "workouts"
 CREATE INDEX IF NOT EXISTS "workouts_import_batch_id_idx"
   ON "workouts"("import_batch_id");
 
+ALTER TABLE "workouts" ADD COLUMN IF NOT EXISTS "import_content_hash" VARCHAR(32);
+
 -- 4. Partial unique index for idempotent duplicate prevention.
 --    A NULL import_source_id means it is a regular (non-imported) workout;
 --    PostgreSQL UNIQUE allows multiple NULLs, so this only enforces uniqueness

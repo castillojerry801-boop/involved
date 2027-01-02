@@ -14,7 +14,7 @@
  * }
  *
  * Returns:
- *   { batchId, imported, skipped, errors }
+ *   { batchId, imported, skipped, conflicts, prErrors, errors }
  *
  * Security:
  * - All writes scoped to authenticated user.
@@ -32,10 +32,15 @@ import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { reconcilePRsForImportedWorkout } from '@/lib/training/pr-reconciliation'
 import type { ImportedWorkout } from '@/lib/importers/types'
+import { isYmvId, isCustomExerciseId } from '@/lib/exercises/identity'
+import { verifyYmvIds } from '@/lib/ymove/resolver'
 
 const MAX_WORKOUTS_PER_CHUNK = 25
 const VALID_FORMATS = new Set(['hevy', 'strong', 'fitnotes'])
 const VALID_TRACKING_TYPES = new Set(['strength', 'bodyweight', 'assisted', 'cardio', 'carry', 'isometric', 'intervals'])
+
+// Terminal states — a batch in any of these cannot accept more workouts.
+const FINALIZED_STATUSES = new Set(['completed', 'failed', 'rolled_back'])
 
 // Control-character stripping (keep printable ASCII and common Unicode; remove C0/C1 controls except tab/newline)
 const CONTROL_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g
@@ -66,8 +71,8 @@ function clampSetField(value: unknown, min: number, max: number): number | null 
 
 /**
  * Validate that all resolved exercise IDs in a batch belong to:
- *   (a) the public YMove catalog (userId IS NULL), or
- *   (b) a custom exercise owned by the requesting user.
+ *   (a) the public YMove catalog (ymv:-prefixed IDs), or
+ *   (b) a custom exercise owned by the requesting user (bare UUID).
  *
  * Returns an error string if any exerciseId is invalid, otherwise null.
  */
@@ -77,31 +82,39 @@ async function validateExerciseOwnership(
 ): Promise<string | null> {
   if (exerciseIds.length === 0) return null
 
-  // Fetch all referenced exercises in one query
-  const found = await prisma.ymoveExerciseCatalog.findMany({
-    where: { id: { in: exerciseIds } },
-    select: { id: true },
-  })
-  const catalogIds = new Set(found.map(e => e.id))
+  const ymvIds    = exerciseIds.filter(isYmvId)
+  const customIds = exerciseIds.filter(isCustomExerciseId)
+  const unknownIds = exerciseIds.filter(id => !isYmvId(id) && !isCustomExerciseId(id))
 
-  const remaining = exerciseIds.filter(id => !catalogIds.has(id))
-  if (remaining.length === 0) return null
+  if (unknownIds.length > 0) {
+    return `Unrecognized exercise ID format: "${unknownIds[0]}".`
+  }
 
-  // Check remaining against custom exercises
-  const custom = await prisma.customExercise.findMany({
-    where: { id: { in: remaining } },
-    select: { id: true, userId: true },
-  })
-  const customIdMap = new Map(custom.map(e => [e.id, e.userId]))
-
-  for (const id of remaining) {
-    if (!customIdMap.has(id)) {
-      return `Exercise ID "${id}" does not exist.`
-    }
-    if (customIdMap.get(id) !== userId) {
-      return `Exercise ID "${id}" does not belong to the current user.`
+  // Verify all ymv: IDs exist in the catalog (queries ymoveId, not id)
+  if (ymvIds.length > 0) {
+    const allFound = await verifyYmvIds(ymvIds, prisma)
+    if (!allFound) {
+      return 'One or more exercise IDs do not exist in the YMove catalog.'
     }
   }
+
+  // Verify all custom IDs belong to the requesting user
+  if (customIds.length > 0) {
+    const found = await prisma.customExercise.findMany({
+      where: { id: { in: customIds } },
+      select: { id: true, userId: true },
+    })
+    const foundMap = new Map(found.map(e => [e.id, e.userId]))
+    for (const id of customIds) {
+      if (!foundMap.has(id)) {
+        return `Custom exercise "${id}" does not exist.`
+      }
+      if (foundMap.get(id) !== userId) {
+        return `Custom exercise "${id}" does not belong to the current user.`
+      }
+    }
+  }
+
   return null
 }
 
@@ -152,12 +165,12 @@ export async function POST(req: NextRequest) {
       select: { id: true, status: true },
     })
     if (!existing) return Response.json({ error: 'Batch not found.' }, { status: 404 })
-    if (existing.status === 'completed' || existing.status === 'rolled_back') {
+    if (FINALIZED_STATUSES.has(existing.status)) {
       return Response.json({ error: 'Batch is already finalized.' }, { status: 409 })
     }
   } else {
     const batch = await prisma.importBatch.create({
-      data: { userId: user.id, source: format, status: 'in_progress' },
+      data: { userId: user.id, source: format, status: 'processing' },
       select: { id: true },
     })
     batchId = batch.id
@@ -165,8 +178,10 @@ export async function POST(req: NextRequest) {
 
   const workouts = body.workouts as ImportedWorkout[]
   const now = new Date()
-  let imported = 0
-  let skipped  = 0
+  let imported  = 0
+  let skipped   = 0
+  const conflicts:   string[] = []
+  const prErrors:    string[] = []
   const batchErrors: string[] = []
 
   for (const w of workouts) {
@@ -201,14 +216,31 @@ export async function POST(req: NextRequest) {
       continue
     }
 
+    // Conflict detection: check if a workout with this sourceId already exists for this user.
+    // Same sourceId + same contentHash → true duplicate, skip silently.
+    // Same sourceId + different contentHash → data changed, flag as conflict for user review.
+    const existing = await prisma.workout.findFirst({
+      where: { userId: user.id, importSourceId: w.sourceId },
+      select: { id: true, importContentHash: true },
+    })
+    if (existing) {
+      const incomingHash = typeof w.contentHash === 'string' ? w.contentHash : null
+      if (incomingHash && existing.importContentHash && incomingHash !== existing.importContentHash) {
+        conflicts.push(w.sourceId)
+      }
+      skipped++
+      continue
+    }
+
     const title = sanitizeTitle(w.title)
 
     try {
       const created = await prisma.workout.create({
         data: {
-          userId:          user.id,
-          importBatchId:   batchId,
-          importSourceId:  w.sourceId,
+          userId:            user.id,
+          importBatchId:     batchId,
+          importSourceId:    w.sourceId,
+          importContentHash: typeof w.contentHash === 'string' ? w.contentHash : null,
           title,
           notes:           w.notes ? w.notes.slice(0, 10000).replace(CONTROL_CHARS_RE, '') : null,
           scheduledDate:   completedAt,
@@ -250,7 +282,8 @@ export async function POST(req: NextRequest) {
         select: { id: true, completedAt: true },
       })
 
-      // PR reconciliation — runs after workout is committed, no Apple Health events
+      // PR reconciliation — runs after workout is committed.
+      // Failures are collected but must never abort the import.
       try {
         await reconcilePRsForImportedWorkout(
           created.id,
@@ -258,32 +291,35 @@ export async function POST(req: NextRequest) {
           user.id,
           prisma,
         )
-      } catch {
-        // PR reconciliation failure must not abort the import
+      } catch (prErr) {
+        prErrors.push(
+          `Workout "${title}" (${created.id}): PR reconciliation failed — ${prErr instanceof Error ? prErr.message : 'unknown error'}`
+        )
       }
 
       imported++
     } catch (err: unknown) {
-      // P2002: unique constraint (import dedup)
+      // P2002: unique constraint (import dedup) — should not reach here given the pre-check above,
+      // but guard defensively in case of a race between two concurrent imports of the same workout.
       if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {
         skipped++
       } else {
-        batchErrors.push(`Workout "${w.title ?? w.sourceId}": ${err instanceof Error ? err.message : 'unknown error'}`)
+        batchErrors.push(`Workout "${w.title ?? w.sourceId}": import failed.`)
         skipped++
       }
     }
   }
 
-  // Update batch counters
+  // Update batch counters atomically.
   await prisma.importBatch.update({
     where: { id: batchId },
     data: {
       importedCount: { increment: imported },
       skippedCount:  { increment: skipped },
-      errorCount:    { increment: batchErrors.length },
+      errorCount:    { increment: batchErrors.length + conflicts.length },
       errors:        batchErrors.length ? batchErrors : undefined,
     },
   })
 
-  return Response.json({ batchId, imported, skipped, errors: batchErrors }, { status: 201 })
+  return Response.json({ batchId, imported, skipped, conflicts, prErrors, errors: batchErrors }, { status: 201 })
 }
