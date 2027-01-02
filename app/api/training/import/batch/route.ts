@@ -34,6 +34,7 @@ import { reconcilePRsForImportedWorkout } from '@/lib/training/pr-reconciliation
 import type { ImportedWorkout } from '@/lib/importers/types'
 import { isYmvId, isCustomExerciseId } from '@/lib/exercises/identity'
 import { verifyYmvIds } from '@/lib/ymove/resolver'
+import { workoutContentHash } from '@/lib/importers/fingerprint'
 
 const MAX_WORKOUTS_PER_CHUNK = 25
 const VALID_FORMATS = new Set(['hevy', 'strong', 'fitnotes'])
@@ -146,10 +147,28 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: `Send at most ${MAX_WORKOUTS_PER_CHUNK} workouts per request.` }, { status: 400 })
   }
 
+  // Validate every item in the workouts array before creating the batch or performing any writes.
+  // Reject null/non-object items immediately — downstream code accesses .exercises unconditionally.
+  for (let i = 0; i < (body.workouts as unknown[]).length; i++) {
+    const item = (body.workouts as unknown[])[i]
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
+      return Response.json(
+        { error: `workouts[${i}] must be a workout object, got ${item === null ? 'null' : typeof item}.` },
+        { status: 400 },
+      )
+    }
+    if (!Array.isArray((item as Record<string, unknown>).exercises)) {
+      return Response.json(
+        { error: `workouts[${i}]: exercises must be an array.` },
+        { status: 400 },
+      )
+    }
+  }
+
   // Collect and validate all resolvedExerciseIds across the entire batch before writing anything.
   // An unresolved exercise (no resolvedExerciseId) is fine — those exercises are skipped below.
   const resolvedIds = (body.workouts as ImportedWorkout[])
-    .flatMap(w => (w.exercises ?? []).map(ex => ex.resolvedExerciseId))
+    .flatMap(w => w.exercises.map(ex => ex.resolvedExerciseId))
     .filter((id): id is string => typeof id === 'string' && id.length > 0)
 
   const ownershipError = await validateExerciseOwnership([...new Set(resolvedIds)], user.id)
@@ -216,6 +235,14 @@ export async function POST(req: NextRequest) {
       continue
     }
 
+    // Recompute content hash server-side to prevent clients from supplying a fake hash
+    // that would bypass conflict detection or falsely claim deduplication.
+    const serverContentHash = workoutContentHash({
+      rawSourceTimestamp: typeof w.rawSourceTimestamp === 'string' ? w.rawSourceTimestamp : '',
+      name: w.title ?? '',
+      exercises: w.exercises,
+    })
+
     // Conflict detection: check if a workout with this sourceId already exists for this user.
     // Same sourceId + same contentHash → true duplicate, skip silently.
     // Same sourceId + different contentHash → data changed, flag as conflict for user review.
@@ -224,8 +251,7 @@ export async function POST(req: NextRequest) {
       select: { id: true, importContentHash: true },
     })
     if (existing) {
-      const incomingHash = typeof w.contentHash === 'string' ? w.contentHash : null
-      if (incomingHash && existing.importContentHash && incomingHash !== existing.importContentHash) {
+      if (existing.importContentHash && serverContentHash !== existing.importContentHash) {
         conflicts.push(w.sourceId)
       }
       skipped++
@@ -240,7 +266,7 @@ export async function POST(req: NextRequest) {
           userId:            user.id,
           importBatchId:     batchId,
           importSourceId:    w.sourceId,
-          importContentHash: typeof w.contentHash === 'string' ? w.contentHash : null,
+          importContentHash: serverContentHash,
           title,
           notes:           w.notes ? w.notes.slice(0, 10000).replace(CONTROL_CHARS_RE, '') : null,
           scheduledDate:   completedAt,

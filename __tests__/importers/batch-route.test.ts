@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { workoutContentHash } from '../../lib/importers/fingerprint'
 
 vi.mock('server-only', () => ({}))
 
@@ -14,6 +15,7 @@ vi.mock('@/lib/prisma', () => ({
       findFirst: vi.fn(),
       create: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
     },
     workout: {
       findFirst: vi.fn(),
@@ -47,6 +49,7 @@ const mockDb = prisma as unknown as {
     findFirst: ReturnType<typeof vi.fn>
     create: ReturnType<typeof vi.fn>
     update: ReturnType<typeof vi.fn>
+    updateMany: ReturnType<typeof vi.fn>
   }
   workout: {
     findFirst: ReturnType<typeof vi.fn>
@@ -94,7 +97,8 @@ function makeDeleteRequest(batchId: string) {
 
 const VALID_WORKOUT = {
   sourceId: 'abc1234567890abc',
-  contentHash: 'contenthash1234',
+  contentHash: 'client-supplied-hash-ignored',  // server recomputes — this value is ignored
+  rawSourceTimestamp: '2024-06-01 09:00:00',
   title: 'Push Day',
   startedAt: new Date('2024-06-01T09:00:00Z').toISOString(),
   endedAt: null,
@@ -110,6 +114,17 @@ const VALID_WORKOUT = {
   ],
 }
 
+// Server-computed content hash from VALID_WORKOUT's exercise data.
+// Used to assert that the batch route stores a server-computed hash, not the client's.
+const VALID_WORKOUT_SERVER_HASH = workoutContentHash({
+  rawSourceTimestamp: VALID_WORKOUT.rawSourceTimestamp,
+  name: VALID_WORKOUT.title,
+  exercises: [{
+    sourceName: 'Bench Press',
+    sets: [{ order: 1, weightKg: 100, reps: 8, durationSecs: null, distanceM: null, setType: 'working', rpe: 8 }],
+  }],
+})
+
 beforeEach(() => {
   vi.clearAllMocks()
   // verifyYmvIds queries by ymoveId (bare UUID) — mock returns the bare UUID
@@ -118,6 +133,8 @@ beforeEach(() => {
   mockDb.importBatch.findFirst.mockResolvedValue(null)
   mockDb.importBatch.create.mockResolvedValue({ id: 'batch-1' })
   mockDb.importBatch.update.mockResolvedValue({})
+  // updateMany used by DELETE for transactional rollback claiming; count: 1 = claim succeeded
+  mockDb.importBatch.updateMany.mockResolvedValue({ count: 1 })
   // No existing workout by default (no conflict)
   mockDb.workout.findFirst.mockResolvedValue(null)
   mockDb.workout.findMany.mockResolvedValue([])
@@ -269,20 +286,23 @@ describe('POST /api/training/import/batch — successful import', () => {
     expect(createCall.data.exercises.create).toHaveLength(1)
   })
 
-  it('stores importContentHash on the created workout', async () => {
+  it('stores server-computed importContentHash (ignores client-supplied hash)', async () => {
     makeAuth()
     await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
     const createCall = mockDb.workout.create.mock.calls[0][0] as { data: { importContentHash: string } }
-    expect(createCall.data.importContentHash).toBe('contenthash1234')
+    // Must equal the server-computed hash, NOT VALID_WORKOUT.contentHash ('client-supplied-hash-ignored')
+    expect(createCall.data.importContentHash).toBe(VALID_WORKOUT_SERVER_HASH)
+    expect(createCall.data.importContentHash).not.toBe('client-supplied-hash-ignored')
   })
 })
 
 describe('POST /api/training/import/batch — conflict detection', () => {
-  it('skips a true duplicate silently (same sourceId, same contentHash)', async () => {
+  it('skips a true duplicate silently (same sourceId, server hash matches stored hash)', async () => {
     makeAuth()
+    // The stored hash must match what the server would compute from this workout's data
     mockDb.workout.findFirst.mockResolvedValue({
       id: 'existing-1',
-      importContentHash: 'contenthash1234',  // same as VALID_WORKOUT.contentHash
+      importContentHash: VALID_WORKOUT_SERVER_HASH,
     })
     const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
     expect(res.status).toBe(201)
@@ -435,11 +455,145 @@ describe('DELETE /api/training/import/batch/[batchId] — honest rollback', () =
     expect(res.status).toBe(409)
   })
 
-  it('returns 409 when batch is completed (cannot roll back)', async () => {
+  it('allows rollback of a completed batch (200)', async () => {
     makeAuth()
     mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'completed' })
+    mockDb.workout.findMany.mockResolvedValue([{ id: 'w-1' }])
+    mockDeleteWorkout.mockResolvedValue({ ok: true })
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(200)
+    expect(mockDb.importBatch.update.mock.calls[0][0]).toMatchObject({
+      data: { status: 'rolled_back' },
+    })
+  })
+
+  it('allows rollback of a failed batch (200)', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'failed' })
+    mockDb.workout.findMany.mockResolvedValue([])
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(200)
+  })
+
+  it('uses transactional claiming — claims via updateMany before deleting workouts', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'processing' })
+    mockDb.workout.findMany.mockResolvedValue([])
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    await DELETE(req, paramsStub)
+    expect(mockDb.importBatch.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ id: batchId, status: { in: expect.arrayContaining(['processing', 'completed', 'failed']) } }),
+        data: { status: 'rolling_back' },
+      })
+    )
+  })
+
+  it('returns 409 when concurrent rollback races (updateMany count = 0)', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'processing' })
+    mockDb.importBatch.updateMany.mockResolvedValue({ count: 0 })  // lost the race
     const req = makeDeleteRequest(batchId) as unknown as NextRequest
     const res = await DELETE(req, paramsStub)
     expect(res.status).toBe(409)
+    expect(mockDb.workout.findMany).not.toHaveBeenCalled()
+  })
+
+  it('marks rollback_partial when some deletions fail and does NOT mark rolled_back', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'processing' })
+    mockDb.workout.findMany.mockResolvedValue([{ id: 'w-1' }, { id: 'w-2' }])
+    mockDeleteWorkout
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, error: 'locked' })
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(500)
+    expect(mockDb.importBatch.update.mock.calls[0][0]).toMatchObject({
+      data: { status: 'rollback_partial' },
+    })
+    // Must NOT have marked rolled_back
+    for (const call of mockDb.importBatch.update.mock.calls) {
+      expect((call[0] as { data: { status?: string } }).data.status).not.toBe('rolled_back')
+    }
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Blocker 5: Upfront payload validation
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('POST /api/training/import/batch — upfront payload validation (Blocker 5)', () => {
+  it('returns 400 for workouts: [null] without creating a batch', async () => {
+    makeAuth()
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [null] }))
+    expect(res.status).toBe(400)
+    const data = await res.json() as { error: string }
+    expect(data.error).toMatch(/null/i)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 when a workout item is a primitive string', async () => {
+    makeAuth()
+    const res = await POST(makeRequest({ format: 'hevy', workouts: ['not-an-object'] }))
+    expect(res.status).toBe(400)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 when exercises is not an array', async () => {
+    makeAuth()
+    const badWorkout = { ...VALID_WORKOUT, exercises: 'invalid' }
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [badWorkout] }))
+    expect(res.status).toBe(400)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 for a mixed array [null, validWorkout]', async () => {
+    makeAuth()
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [null, VALID_WORKOUT] }))
+    expect(res.status).toBe(400)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Blocker 3: Server-side content hash
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('POST /api/training/import/batch — server-side content hash (Blocker 3)', () => {
+  it('server ignores client contentHash and stores its own computed hash', async () => {
+    makeAuth()
+    // Submit with a totally fake contentHash — server must not trust it
+    const tampered = { ...VALID_WORKOUT, contentHash: 'aaaaaaaaaaaaaaaa' }
+    await POST(makeRequest({ format: 'hevy', workouts: [tampered] }))
+    const createCall = mockDb.workout.create.mock.calls[0][0] as { data: { importContentHash: string } }
+    expect(createCall.data.importContentHash).toBe(VALID_WORKOUT_SERVER_HASH)
+    expect(createCall.data.importContentHash).not.toBe('aaaaaaaaaaaaaaaa')
+  })
+
+  it('conflict detection uses server hash — same data does not trigger conflict', async () => {
+    makeAuth()
+    // Stored hash matches server-computed hash → no conflict
+    mockDb.workout.findFirst.mockResolvedValue({
+      id: 'existing-1',
+      importContentHash: VALID_WORKOUT_SERVER_HASH,
+    })
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    const data = await res.json() as { conflicts: string[] }
+    expect(data.conflicts).toHaveLength(0)
+  })
+
+  it('conflict detection uses server hash — changed data triggers conflict', async () => {
+    makeAuth()
+    // Stored hash does NOT match server-computed hash from new data → conflict
+    mockDb.workout.findFirst.mockResolvedValue({
+      id: 'existing-1',
+      importContentHash: 'deadbeef12345678',  // from previous import with different weights
+    })
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    const data = await res.json() as { conflicts: string[] }
+    expect(data.conflicts).toContain(VALID_WORKOUT.sourceId)
   })
 })

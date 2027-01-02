@@ -140,9 +140,10 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
   }
   if (errors.length) return { workouts: [], warnings, errors }
 
-  // Group rows into workouts (by date + workout name)
+  // Group rows into workouts (by raw source timestamp + workout name)
   const workoutMap = new Map<string, {
     date: Date
+    rawSourceTimestamp: string  // exact CSV string for stable fingerprinting
     name: string
     notes: string
     exercises: Map<string, ImportedExercise>
@@ -179,17 +180,16 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
       continue
     }
 
-    const dateStr = date.toISOString().slice(0, 10)
-    // When the source date includes a time component, use the full UTC timestamp
-    // as the grouping key so two sessions on the same day are correctly separated.
-    const hasTime = /\d{1,2}:\d{2}/.test(rawDate)
-    const workoutKey = hasTime
-      ? `${date.toISOString()}|${workoutName}`
-      : `${dateStr}|${workoutName}`
+    // Use the raw CSV timestamp string as the grouping key so two sessions
+    // on the same day (e.g. "Jan 1 2025 08:30 AM" vs "Jan 1 2025 06:00 PM")
+    // produce distinct workout entries.
+    const rawTs = rawDate.trim()
+    const workoutKey = `${rawTs}|${workoutName}`
 
     if (!workoutMap.has(workoutKey)) {
       workoutMap.set(workoutKey, {
         date,
+        rawSourceTimestamp: rawTs,
         name: workoutName,
         notes: workoutNotesRaw,
         exercises: new Map(),
@@ -271,19 +271,15 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
 
   const workouts: ImportedWorkout[] = []
   for (const [, wk] of workoutMap) {
-    const exerciseNames = wk.exerciseOrder
     const exercises: ImportedExercise[] = wk.exerciseOrder.map(name => wk.exercises.get(name)!)
 
-    const dateStr = wk.date.toISOString().slice(0, 10)
-    const setCount    = exercises.reduce((n, e) => n + e.sets.length, 0)
-    const weights     = exercises.flatMap(e => e.sets.map(s => s.weightKg))
-    const reps        = exercises.flatMap(e => e.sets.map(s => s.reps))
-    const sourceId    = workoutSourceId({ date: dateStr, name: wk.name, exerciseNames, setCount })
-    const contentHash = workoutContentHash({ date: dateStr, name: wk.name, exerciseNames, setCount, weights, reps })
+    const sourceId    = workoutSourceId({ source: 'hevy', rawSourceTimestamp: wk.rawSourceTimestamp, name: wk.name })
+    const contentHash = workoutContentHash({ rawSourceTimestamp: wk.rawSourceTimestamp, name: wk.name, exercises })
 
     workouts.push({
       sourceId,
       contentHash,
+      rawSourceTimestamp: wk.rawSourceTimestamp,
       title: wk.name,
       startedAt: wk.date,
       endedAt: null,

@@ -11,22 +11,28 @@
 
 import { useState, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { Upload, CheckCircle, AlertTriangle, X, ChevronRight, RotateCcw, Loader2, Plus } from 'lucide-react'
+import { Upload, CheckCircle, AlertTriangle, X, ChevronRight, RotateCcw, Loader2, Plus, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { ImportedWorkout } from '@/lib/importers/types'
+import type { ExerciseMeta } from '@/lib/exercises'
 import { parse as parseHevy }     from '@/lib/importers/hevy'
 import { parse as parseStrong }   from '@/lib/importers/strong'
 import { parse as parseFitnotes } from '@/lib/importers/fitnotes'
+import ExercisePicker from '@/components/training/ExercisePicker'
 
 type Format = 'hevy' | 'strong' | 'fitnotes'
 type WeightUnit = 'kg' | 'lbs'
 type Step = 'format' | 'upload' | 'preview' | 'matching' | 'review' | 'confirm' | 'importing' | 'done' | 'error'
 
+type MatchKind = 'exact' | 'alias' | 'ambiguous' | 'none'
+interface MatchCandidate { exerciseId: string; name: string; confidence: number }
+
 interface MatchedExercise {
   sourceName: string
   resolvedExerciseId?: string
   resolvedName?: string
-  confidence?: number
+  matchKind?: MatchKind
+  candidates?: MatchCandidate[]
   trackingType?: string
   sets: ImportedWorkout['exercises'][number]['sets']
 }
@@ -39,6 +45,8 @@ interface BatchSummary {
   batchId: string
   imported: number
   skipped: number
+  conflicts: string[]
+  prErrors: string[]
   errors: string[]
 }
 
@@ -74,8 +82,13 @@ export default function ImportHistoryPage() {
   const [createLoading, setCreateLoading] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
+  const [activeBatchId, setActiveBatchId] = useState<string | null>(null)
   const [summary, setSummary]     = useState<BatchSummary | null>(null)
   const [errorMsg, setErrorMsg]   = useState<string | null>(null)
+
+  // ExercisePicker open for manual matching of a specific source exercise name
+  const [pickingFor, setPickingFor] = useState<string | null>(null)
+
   const fileRef = useRef<HTMLInputElement>(null)
 
   const reset = useCallback(() => {
@@ -91,8 +104,10 @@ export default function ImportHistoryPage() {
     setCreatingFor(null)
     setCreateName('')
     setCreateError(null)
+    setActiveBatchId(null)
     setSummary(null)
     setErrorMsg(null)
+    setPickingFor(null)
   }, [])
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -144,7 +159,7 @@ export default function ImportHistoryPage() {
       })
       if (!res.ok) throw new Error('Exercise matching failed.')
       const { matches } = await res.json() as {
-        matches: Record<string, { exerciseId: string; name: string; confidence: number } | null>
+        matches: Record<string, { kind: MatchKind; candidates: MatchCandidate[] }>
       }
 
       const needsReview: string[] = []
@@ -153,26 +168,24 @@ export default function ImportHistoryPage() {
       const resolved: MatchedWorkout[] = workouts.map(w => ({
         ...w,
         exercises: w.exercises.map(ex => {
-          const m = matches[ex.sourceName]
-          if (!m) {
-            // Unmatched — needs review
-            if (!needsReview.includes(ex.sourceName)) needsReview.push(ex.sourceName)
-          } else if (m.confidence >= 0.85) {
-            // High confidence — auto-confirm
+          const m = matches[ex.sourceName] ?? { kind: 'none' as const, candidates: [] }
+          if (m.kind === 'exact' || m.kind === 'alias') {
+            // Unambiguous match — auto-confirm
             initialResolutions.set(ex.sourceName, {
               action: 'confirmed',
-              resolvedExerciseId: m.exerciseId,
-              resolvedName: m.name,
+              resolvedExerciseId: m.candidates[0]?.exerciseId,
+              resolvedName: m.candidates[0]?.name,
             })
           } else {
-            // Low confidence — needs review
+            // ambiguous or none — always requires user decision, never auto-select
             if (!needsReview.includes(ex.sourceName)) needsReview.push(ex.sourceName)
           }
           return {
             ...ex,
-            resolvedExerciseId: m?.exerciseId,
-            resolvedName: m?.name,
-            confidence: m?.confidence,
+            matchKind: m.kind,
+            candidates: m.candidates,
+            resolvedExerciseId: undefined,
+            resolvedName: undefined,
           }
         }),
       }))
@@ -248,9 +261,11 @@ export default function ImportHistoryPage() {
     setStep('importing')
     try {
       const CHUNK = 25
-      let batchId: string | null = null
+      let batchId: string | null = activeBatchId  // resume if interrupted
       let totalImported = 0
       let totalSkipped  = 0
+      const allConflicts: string[] = []
+      const allPrErrors: string[] = []
       const allErrors: string[] = []
 
       // Only import workouts that have at least one resolved exercise
@@ -273,23 +288,45 @@ export default function ImportHistoryPage() {
           const e = await res.json().catch(() => ({})) as { error?: string }
           throw new Error(e.error ?? 'Import request failed.')
         }
-        const data = await res.json() as { batchId: string; imported: number; skipped: number; errors: string[] }
+        const data = await res.json() as {
+          batchId: string
+          imported: number
+          skipped: number
+          conflicts?: string[]
+          prErrors?: string[]
+          errors?: string[]
+        }
         batchId = data.batchId
+        // Persist batchId in state immediately so it survives unexpected interruptions
+        setActiveBatchId(batchId)
         totalImported += data.imported
         totalSkipped  += data.skipped
+        if (data.conflicts?.length) allConflicts.push(...data.conflicts)
+        if (data.prErrors?.length) allPrErrors.push(...data.prErrors)
         if (data.errors?.length) allErrors.push(...data.errors)
       }
 
-      // Mark batch complete
+      // Mark batch complete — check response.ok so failures surface to the user
       if (batchId) {
-        await fetch(`/api/training/import/batch/${batchId}`, {
+        const patchRes = await fetch(`/api/training/import/batch/${batchId}`, {
           method: 'PATCH',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ status: 'completed', totalWorkouts: importable.length }),
         })
+        if (!patchRes.ok) {
+          const e = await patchRes.json().catch(() => ({})) as { error?: string }
+          allErrors.push(`Could not finalize batch: ${e.error ?? 'unknown error'}`)
+        }
       }
 
-      setSummary({ batchId: batchId!, imported: totalImported, skipped: totalSkipped, errors: allErrors })
+      setSummary({
+        batchId: batchId!,
+        imported: totalImported,
+        skipped: totalSkipped,
+        conflicts: allConflicts,
+        prErrors: allPrErrors,
+        errors: allErrors,
+      })
       setStep('done')
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Import failed.')
@@ -301,7 +338,11 @@ export default function ImportHistoryPage() {
     if (!confirm('Roll back this import? All imported workouts will be deleted.')) return
     try {
       const res = await fetch(`/api/training/import/batch/${batchId}`, { method: 'DELETE' })
-      if (!res.ok) throw new Error('Rollback failed.')
+      if (!res.ok) {
+        const e = await res.json().catch(() => ({})) as { error?: string; errors?: string[] }
+        const detail = e.error ?? (e.errors?.length ? e.errors[0] : null) ?? 'Rollback failed.'
+        throw new Error(detail)
+      }
       reset()
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Rollback failed.')
@@ -464,22 +505,22 @@ export default function ImportHistoryPage() {
               const exercise = workouts.flatMap(w => w.exercises).find(ex => ex.sourceName === sourceName)
               const resolution = resolutions.get(sourceName)
               const isResolved = resolution !== undefined
-              const suggestedMatch = exercise?.resolvedExerciseId ? { exerciseId: exercise.resolvedExerciseId, name: exercise.resolvedName, confidence: exercise.confidence } : null
+              const candidates = exercise?.candidates ?? []
+              const isAmbiguous = exercise?.matchKind === 'ambiguous'
               const isCreatingThis = creatingFor === sourceName
+              const isPickingThis  = pickingFor === sourceName
 
               return (
                 <div key={sourceName} className={`rounded-2xl border px-4 py-4 transition-colors ${isResolved ? 'border-emerald-700/40 bg-emerald-950/10' : 'border-zinc-700 bg-zinc-900'}`}>
                   <div className="flex items-start justify-between gap-2 mb-3">
                     <div>
                       <p className="font-semibold text-sm text-white font-mono">{sourceName}</p>
-                      {suggestedMatch && (
-                        <p className="text-xs text-zinc-400 mt-0.5">
-                          Best match: <span className="text-zinc-200">{suggestedMatch.name}</span>
-                          {' '}
-                          <span className="text-amber-400">({Math.round((suggestedMatch.confidence ?? 0) * 100)}%)</span>
+                      {isAmbiguous && candidates.length > 0 && (
+                        <p className="text-xs text-amber-400 mt-0.5">
+                          {candidates.length} possible match{candidates.length !== 1 ? 'es' : ''} — choose one below
                         </p>
                       )}
-                      {!suggestedMatch && (
+                      {!isAmbiguous && candidates.length === 0 && (
                         <p className="text-xs text-zinc-500 mt-0.5">No match found in catalog</p>
                       )}
                     </div>
@@ -496,20 +537,35 @@ export default function ImportHistoryPage() {
                     )}
                   </div>
 
-                  {!isResolved && !isCreatingThis && (
-                    <div className="flex flex-wrap gap-2">
-                      {suggestedMatch && (
+                  {/* Ambiguous: show candidate list — user must explicitly choose */}
+                  {!isResolved && !isCreatingThis && !isPickingThis && isAmbiguous && (
+                    <div className="space-y-2 mb-3">
+                      {candidates.map(c => (
                         <button
+                          key={c.exerciseId}
                           onClick={() => setResolution(sourceName, {
                             action: 'confirmed',
-                            resolvedExerciseId: suggestedMatch.exerciseId,
-                            resolvedName: suggestedMatch.name ?? sourceName,
+                            resolvedExerciseId: c.exerciseId,
+                            resolvedName: c.name,
                           })}
-                          className="rounded-lg border border-emerald-700/60 bg-emerald-950/20 px-3 py-1.5 text-xs text-emerald-400 hover:bg-emerald-950/40 transition-colors font-medium"
+                          className="w-full text-left flex items-center justify-between rounded-lg border border-zinc-700 bg-zinc-800/50 px-3 py-2 text-sm hover:border-emerald-600/60 transition-colors"
                         >
-                          Confirm match
+                          <span className="text-zinc-100">{c.name}</span>
+                          <span className="text-xs text-zinc-500 shrink-0 ml-2">{Math.round(c.confidence * 100)}%</span>
                         </button>
-                      )}
+                      ))}
+                    </div>
+                  )}
+
+                  {!isResolved && !isCreatingThis && !isPickingThis && (
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        onClick={() => setPickingFor(sourceName)}
+                        className="flex items-center gap-1 rounded-lg border border-zinc-600 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-400 transition-colors"
+                      >
+                        <Search className="size-3" />
+                        Search catalog
+                      </button>
                       <button
                         onClick={() => { setCreatingFor(sourceName); setCreateName(sourceName); setCreateError(null) }}
                         className="flex items-center gap-1 rounded-lg border border-zinc-600 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-400 transition-colors"
@@ -566,6 +622,7 @@ export default function ImportHistoryPage() {
                       onClick={() => {
                         setResolutions(prev => { const m = new Map(prev); m.delete(sourceName); return m })
                         setCreatingFor(null)
+                        setPickingFor(null)
                       }}
                       className="text-xs text-zinc-500 hover:text-zinc-300 mt-2"
                     >
@@ -576,6 +633,24 @@ export default function ImportHistoryPage() {
               )
             })}
           </div>
+
+          {/* ExercisePicker modal for manual catalog search */}
+          {pickingFor !== null && (
+            <ExercisePicker
+              initialQuery={pickingFor}
+              title={`Match "${pickingFor}"`}
+              selectionMode="swap"
+              onSelect={(exercise: ExerciseMeta) => {
+                setResolution(pickingFor, {
+                  action: 'confirmed',
+                  resolvedExerciseId: exercise.id,
+                  resolvedName: exercise.name,
+                })
+                setPickingFor(null)
+              }}
+              onClose={() => setPickingFor(null)}
+            />
+          )}
 
           <Button
             onClick={applyResolutionsAndConfirm}
@@ -637,6 +712,22 @@ export default function ImportHistoryPage() {
               {summary.imported} workout{summary.imported !== 1 ? 's' : ''} imported
               {summary.skipped > 0 ? `, ${summary.skipped} skipped` : ''}
             </p>
+            {summary.conflicts.length > 0 && (
+              <div className="w-full mt-2 rounded-xl border border-amber-800/40 bg-amber-950/20 px-3 py-2 text-left space-y-1">
+                <p className="text-xs font-bold text-amber-400">
+                  {summary.conflicts.length} workout{summary.conflicts.length !== 1 ? 's' : ''} skipped — data changed since last import
+                </p>
+                <p className="text-xs text-zinc-400">These workouts already exist but their exercise data differs. Re-import after rolling back the original import to update them.</p>
+              </div>
+            )}
+            {summary.prErrors.length > 0 && (
+              <div className="w-full mt-2 rounded-xl border border-amber-800/40 bg-amber-950/20 px-3 py-2 text-left space-y-0.5">
+                <p className="text-xs font-bold text-amber-400">PR reconciliation warnings</p>
+                {summary.prErrors.slice(0, 3).map((e, i) => (
+                  <p key={i} className="text-xs text-amber-400/80">{e}</p>
+                ))}
+              </div>
+            )}
             {summary.errors.length > 0 && (
               <div className="w-full mt-2 rounded-xl border border-amber-800/40 bg-amber-950/20 px-3 py-2 text-left space-y-0.5">
                 {summary.errors.slice(0, 5).map((e, i) => (

@@ -121,6 +121,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
 
   const workoutMap = new Map<string, {
     startedAt: Date
+    rawSourceTimestamp: string  // exact CSV datetime string for stable fingerprinting
     name: string
     workoutNotes: string
     exercises: Map<string, ImportedExercise>
@@ -163,6 +164,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     if (!workoutMap.has(workoutKey)) {
       workoutMap.set(workoutKey, {
         startedAt,
+        rawSourceTimestamp: rawDatetime,
         name: workoutName,
         workoutNotes: workoutNotesRaw,
         exercises: new Map(),
@@ -233,18 +235,15 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
 
   const workouts: ImportedWorkout[] = []
   for (const [, wk] of workoutMap) {
-    const exerciseNames = wk.exerciseOrder
-    const exercises: ImportedExercise[] = exerciseNames.map(n => wk.exercises.get(n)!)
-    const dateStr = wk.startedAt.toISOString().slice(0, 10)
-    const setCount = exercises.reduce((n, e) => n + e.sets.length, 0)
-    const weights = exercises.flatMap(e => e.sets.map(s => s.weightKg))
-    const reps    = exercises.flatMap(e => e.sets.map(s => s.reps))
-    const sourceId    = workoutSourceId({ date: dateStr, name: wk.name, exerciseNames, setCount })
-    const contentHash = workoutContentHash({ date: dateStr, name: wk.name, exerciseNames, setCount, weights, reps })
+    const exercises: ImportedWorkout['exercises'] = wk.exerciseOrder.map(n => wk.exercises.get(n)!)
+
+    const sourceId    = workoutSourceId({ source: 'strong', rawSourceTimestamp: wk.rawSourceTimestamp, name: wk.name })
+    const contentHash = workoutContentHash({ rawSourceTimestamp: wk.rawSourceTimestamp, name: wk.name, exercises })
 
     workouts.push({
       sourceId,
       contentHash,
+      rawSourceTimestamp: wk.rawSourceTimestamp,
       title: wk.name,
       startedAt: wk.startedAt,
       endedAt: null,

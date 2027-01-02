@@ -2,9 +2,7 @@
  * Workout fingerprinting — identity and content hashes.
  *
  * Uses two independent FNV-1a 32-bit seeds to produce a 64-bit (16 hex char)
- * fingerprint. This is deterministic, collision-resistant enough for workout
- * dedup (P(any collision) ≈ 0 for typical import sizes), and works in both
- * browser and Node environments without any external dependencies.
+ * fingerprint. Deterministic, works in browser and Node without external deps.
  */
 
 /** Two-seed FNV-1a — produces a 16-char hex string (64 bits). */
@@ -21,34 +19,71 @@ function fnv64(input: string): string {
 
 /**
  * Structural identity fingerprint.
- * Changes when the workout's date, name, exercise list, or set count changes.
+ *
+ * Uses the raw source timestamp string (exactly as it appears in the CSV) so
+ * that two sessions on the same day (e.g. 08:00 and 12:00) produce distinct
+ * source IDs even when the parsed UTC Date would be the same after timezone
+ * normalisation.
+ *
  * Same sourceId = structurally the same session (may still have changed data).
  */
 export function workoutSourceId(params: {
-  date: string
+  source: string              // 'hevy' | 'strong' | 'fitnotes'
+  rawSourceTimestamp: string  // exact CSV timestamp string, not parsed
   name: string
-  exerciseNames: string[]
-  setCount: number
 }): string {
-  const key = `${params.date}|${params.name}|${params.exerciseNames.slice().sort().join(',')}|${params.setCount}`
+  const key = `${params.source}|${params.rawSourceTimestamp}|${params.name}`
   return fnv64(key)
+}
+
+interface SetForHash {
+  order: number
+  weightKg:     number | null
+  reps:         number | null
+  durationSecs: number | null
+  distanceM:    number | null
+  setType:      string
+  rpe:          number | null
+}
+
+interface ExerciseForHash {
+  sourceName: string
+  sets: SetForHash[]
 }
 
 /**
  * Data content fingerprint.
- * Changes when weights or reps change even if structure is unchanged.
- * Same sourceId + different contentHash = conflict requiring user review.
+ *
+ * Covers all meaningful performance fields (weight, reps, distance, duration,
+ * set type, RPE). Notes are intentionally excluded so that editorial corrections
+ * to notes do not create spurious conflicts.
+ *
+ * Same sourceId + different contentHash = data changed, requires user review.
  */
 export function workoutContentHash(params: {
-  date: string
+  rawSourceTimestamp: string
   name: string
-  exerciseNames: string[]
-  setCount: number
-  weights: (number | null)[]
-  reps: (number | null)[]
+  exercises: ExerciseForHash[]
 }): string {
-  const sortedWeights = params.weights.map(w => w ?? 'null').join(',')
-  const sortedReps    = params.reps.map(r => r ?? 'null').join(',')
-  const key = `${params.date}|${params.name}|${params.exerciseNames.slice().sort().join(',')}|${params.setCount}|${sortedWeights}|${sortedReps}`
-  return fnv64(key)
+  const canonical = {
+    timestamp: params.rawSourceTimestamp,
+    name: params.name,
+    exercises: [...params.exercises]
+      .sort((a, b) => a.sourceName.localeCompare(b.sourceName))
+      .map(ex => ({
+        name: ex.sourceName,
+        sets: [...ex.sets]
+          .sort((a, b) => a.order - b.order)
+          .map(s => ({
+            order:    s.order,
+            w:        s.weightKg,
+            r:        s.reps,
+            dur:      s.durationSecs,
+            dist:     s.distanceM,
+            type:     s.setType,
+            rpe:      s.rpe,
+          })),
+      })),
+  }
+  return fnv64(JSON.stringify(canonical))
 }

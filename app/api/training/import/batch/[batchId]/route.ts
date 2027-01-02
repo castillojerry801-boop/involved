@@ -25,8 +25,11 @@ import { deleteWorkoutWithReconciliation } from '@/lib/training/delete-workout'
 
 type Params = { params: Promise<{ batchId: string }> }
 
-// Terminal states — cannot transition out of these.
-const TERMINAL_STATUSES = new Set(['completed', 'failed', 'rolled_back'])
+// Statuses from which a batch can never be re-finalized via PATCH.
+const PATCH_TERMINAL_STATUSES = new Set(['completed', 'failed', 'rolled_back', 'rollback_partial', 'rolling_back'])
+
+// Statuses from which an owner-initiated DELETE rollback is accepted.
+const ROLLBACK_ALLOWED_STATUSES = ['processing', 'completed', 'failed']
 
 export async function DELETE(_req: NextRequest, { params }: Params) {
   const supabase = await createClient()
@@ -35,16 +38,36 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   const { batchId } = await params
 
+  // Verify ownership before attempting the claim.
   const batch = await prisma.importBatch.findFirst({
     where: { id: batchId, userId: user.id },
     select: { id: true, status: true },
   })
   if (!batch) return Response.json({ error: 'Batch not found.' }, { status: 404 })
+
   if (batch.status === 'rolled_back') {
     return Response.json({ error: 'Batch is already rolled back.' }, { status: 409 })
   }
-  if (batch.status === 'completed') {
-    return Response.json({ error: 'Finalized batches cannot be rolled back.' }, { status: 409 })
+  if (batch.status === 'rollback_partial') {
+    return Response.json({ error: 'Batch rollback is partial — some workouts remain. Contact support.' }, { status: 409 })
+  }
+  if (batch.status === 'rolling_back') {
+    return Response.json({ error: 'Rollback is already in progress.' }, { status: 409 })
+  }
+
+  // Atomically claim the batch by transitioning to rolling_back.
+  // updateMany with a status guard prevents concurrent rollback requests from
+  // both proceeding: only one will see count > 0.
+  const claimed = await prisma.importBatch.updateMany({
+    where: {
+      id: batchId,
+      userId: user.id,
+      status: { in: ROLLBACK_ALLOWED_STATUSES },
+    },
+    data: { status: 'rolling_back' },
+  })
+  if (claimed.count === 0) {
+    return Response.json({ error: 'Batch cannot be rolled back in its current state.' }, { status: 409 })
   }
 
   const workouts = await prisma.workout.findMany({
@@ -64,13 +87,13 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
     }
   }
 
-  // Only mark rolled_back if ALL workouts were deleted.
-  // If any remain, return 500 — the caller must retry or investigate.
+  // If any deletions failed, leave the batch in rollback_partial so the user
+  // knows manual cleanup is needed. Do not falsely mark as rolled_back.
   if (deleteErrors.length > 0) {
     const remaining = workouts.length - deleted
     await prisma.importBatch.update({
       where: { id: batchId },
-      data: { errors: deleteErrors },
+      data: { status: 'rollback_partial', errors: deleteErrors },
     })
     return Response.json(
       { batchId, deleted, remaining, errors: deleteErrors },
@@ -80,10 +103,7 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   await prisma.importBatch.update({
     where: { id: batchId },
-    data: {
-      status: 'rolled_back',
-      completedAt: new Date(),
-    },
+    data: { status: 'rolled_back', completedAt: new Date() },
   })
 
   return Response.json({ batchId, deleted, errors: [] })
@@ -128,8 +148,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   })
   if (!batch) return Response.json({ error: 'Batch not found.' }, { status: 404 })
 
-  // Reject attempts to resurrect or modify a finalized batch.
-  if (TERMINAL_STATUSES.has(batch.status)) {
+  // Reject attempts to re-finalize or modify a batch that is already terminal.
+  if (PATCH_TERMINAL_STATUSES.has(batch.status)) {
     return Response.json({ error: 'Batch is already finalized and cannot be modified.' }, { status: 409 })
   }
 

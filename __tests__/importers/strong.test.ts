@@ -78,4 +78,36 @@ describe('strong parser', () => {
     const { errors } = parse('', opts)
     expect(errors.length).toBeGreaterThan(0)
   })
+
+  // Blocker 2: sourceId must use raw CSV timestamp, not just YYYY-MM-DD
+  it('assigns distinct sourceIds to two workouts starting at different times on the same day', () => {
+    const sameDayCsv = [
+      'Date,Workout Name,Exercise Name,Set Order,Weight,Reps,RPE,Notes,Workout Notes,Distance,Seconds',
+      '2025-01-10 08:00:00,Morning Session,Bench Press (Barbell),1,100,8,,,,,',
+      '2025-01-10 12:00:00,Afternoon Session,Squat (Barbell),1,140,5,,,,,',
+    ].join('\n')
+    const { workouts, errors } = parse(sameDayCsv, opts)
+    expect(errors).toHaveLength(0)
+    expect(workouts).toHaveLength(2)
+    expect(workouts[0].sourceId).not.toBe(workouts[1].sourceId)
+  })
+
+  it('assigns the same sourceId on re-import of the same session (stable identity)', () => {
+    const csv = [
+      'Date,Workout Name,Exercise Name,Set Order,Weight,Reps,RPE,Notes,Workout Notes,Distance,Seconds',
+      '2025-01-10 08:00:00,Morning Session,Bench Press (Barbell),1,100,8,,,,,',
+    ].join('\n')
+    const { workouts: first } = parse(csv, opts)
+    const { workouts: second } = parse(csv, opts)
+    expect(first[0].sourceId).toBe(second[0].sourceId)
+  })
+
+  it('stores the exact CSV timestamp string in rawSourceTimestamp', () => {
+    const csv = [
+      'Date,Workout Name,Exercise Name,Set Order,Weight,Reps,RPE,Notes,Workout Notes,Distance,Seconds',
+      '2025-01-10 08:30:45,Push Day,Bench Press (Barbell),1,100,8,,,,,',
+    ].join('\n')
+    const { workouts } = parse(csv, opts)
+    expect(workouts[0].rawSourceTimestamp).toBe('2025-01-10 08:30:45')
+  })
 })

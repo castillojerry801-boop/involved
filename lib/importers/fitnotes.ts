@@ -195,15 +195,13 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
         ? `${catList.slice(0, 2).join(' & ')} Day`
         : `${dateStr} Workout`
 
-    const setCount    = wk.exercises.reduce((n, e) => n + e.sets.length, 0)
-    const weights     = wk.exercises.flatMap(e => e.sets.map(s => s.weightKg))
-    const reps        = wk.exercises.flatMap(e => e.sets.map(s => s.reps))
-    const sourceId    = workoutSourceId({ date: dateStr, name: '', exerciseNames, setCount })
-    const contentHash = workoutContentHash({ date: dateStr, name: '', exerciseNames, setCount, weights, reps })
+    const sourceId    = workoutSourceId({ source: 'fitnotes', rawSourceTimestamp: dateStr, name: '' })
+    const contentHash = workoutContentHash({ rawSourceTimestamp: dateStr, name: '', exercises: wk.exercises })
 
     workouts.push({
       sourceId,
       contentHash,
+      rawSourceTimestamp: dateStr,
       title,
       startedAt: wk.date,
       endedAt: null,

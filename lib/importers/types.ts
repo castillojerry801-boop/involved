@@ -22,7 +22,8 @@ export interface ImportedExercise {
 
 export interface ImportedWorkout {
   sourceId: string
-  contentHash: string   // changes when weights/reps change; same sourceId + different hash = conflict
+  contentHash: string        // changes when any performance field changes; same sourceId + different hash = conflict
+  rawSourceTimestamp: string // exact timestamp string from the CSV row (used for sourceId stability)
   title: string
   startedAt: Date
   endedAt: Date | null
