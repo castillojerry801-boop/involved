@@ -136,6 +136,17 @@ export function OAuthDeepLinkHandler() {
         return
       }
 
+      // Defensive guard: ensure a profile row exists. Production has an
+      // on_auth_user_created trigger that handles this automatically, so this call
+      // is usually a no-op. Fire-and-forget — do not block navigation on failure.
+      void fetch('/api/auth/init', { method: 'POST' }).then(res => {
+        if (!res.ok) {
+          res.text().then(body => console.error('[OAuth] auth/init failed', res.status, body)).catch(() => {})
+        }
+      }).catch(err => {
+        console.error('[OAuth] auth/init network error (non-fatal):', err)
+      })
+
       const next = params.get('next')
       const safeNext = next && next.startsWith('/') && !next.startsWith('//') ? next : '/today'
       console.log(`[OAuth] Navigating to: ${safeNext}`)

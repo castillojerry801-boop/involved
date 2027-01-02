@@ -62,7 +62,12 @@ export function SocialAuthButtons({ next }: SocialAuthButtonsProps) {
           return
         }
 
-        await Browser.open({ url: data.url, windowName: '_self' })
+        // presentationStyle:'fullscreen' forces a full-screen sheet on iPad.
+        // Without it, @capacitor/browser uses a popover on iPadOS which Stage
+        // Manager can dismiss before the OAuth redirect fires, dropping the
+        // authorization code and landing the user on /login?error=oauth_failed
+        // (Guideline 2.1(a) on iPad Air M3 / iPadOS 27, build 10 rejection).
+        await Browser.open({ url: data.url, presentationStyle: 'fullscreen' })
         // The deep link handler in OAuthDeepLinkHandler picks up the callback
       } else {
         // Web: standard OAuth redirect
