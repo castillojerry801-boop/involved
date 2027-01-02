@@ -20,6 +20,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve }      from 'node:path'
+import { MOVEMENT_FILTERS } from '@/lib/training/movement-filters'
 
 vi.mock('server-only', () => ({}))
 
@@ -146,13 +147,13 @@ describe('ExerciseBrowser ymoveMode constants (source check)', () => {
   })
 
   it('movement families include core YMove patterns', () => {
-    expect(browserSrc).toContain('fam_squat')
-    expect(browserSrc).toContain('fam_hip_hinge')
-    expect(browserSrc).toContain('fam_chest_press')
-    expect(browserSrc).toContain('fam_row')
-    expect(browserSrc).toContain('fam_pulldown_pullup')
-    expect(browserSrc).toContain('fam_core')
-    expect(browserSrc).toContain('fam_overhead_press')
+    expect(MOVEMENT_FILTERS.map(f => f.id)).toContain('fam_squat')
+    expect(MOVEMENT_FILTERS.map(f => f.id)).toContain('fam_hip_hinge')
+    expect(MOVEMENT_FILTERS.map(f => f.id)).toContain('fam_chest_press')
+    expect(MOVEMENT_FILTERS.map(f => f.id)).toContain('fam_row')
+    expect(MOVEMENT_FILTERS.map(f => f.id)).toContain('fam_pulldown_pullup')
+    expect(MOVEMENT_FILTERS.map(f => f.id)).toContain('fam_core')
+    expect(MOVEMENT_FILTERS.map(f => f.id)).toContain('fam_overhead_press')
   })
 
   it('equipment families include primary gym equipment', () => {

@@ -1,6 +1,6 @@
 import raw from '@/data/involved-athletic-exercises.json'
 import type { ExerciseMeta } from '@/lib/exercises'
-import { athleticProfile, normalizeAthleticName } from '@/lib/training/athletic-classification'
+import { athleticBrowseFamilies, athleticProfile, normalizeAthleticName } from '@/lib/training/athletic-classification'
 import { gymAllowsEquipment } from '@/lib/training/gym-equipment'
 
 type OriginalExercise = ExerciseMeta & { aliases: string[]; originalVisualPath?: string }
@@ -20,7 +20,7 @@ export function matchesAthleticName(ex: OriginalExercise, query: string): boolea
 export function searchAthleticExercises(opts: { q?: string; movement?: string; equipment?: string; gymEquipment?: readonly string[] | null }): OriginalExercise[] {
   return athleticExercises.filter(ex => {
     const profile = athleticProfile(ex.name)
-    if (opts.movement && !(profile?.family === opts.movement || (opts.movement === 'fam_sports_performance' && profile?.sports))) return false
+    if (opts.movement && (!profile || !athleticBrowseFamilies(profile).some(family => family === opts.movement))) return false
     if (opts.equipment && ex.equipment.toLowerCase() !== opts.equipment.toLowerCase()) return false
     if (opts.gymEquipment != null && !gymAllowsEquipment(ex.equipment, opts.gymEquipment)) return false
     return matchesAthleticName(ex, opts.q ?? '')

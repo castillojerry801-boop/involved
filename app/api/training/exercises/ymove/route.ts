@@ -113,9 +113,13 @@ export async function GET(req: NextRequest) {
   }
 
   const sp         = req.nextUrl.searchParams
-  const q          = (sp.get('q') ?? '').trim()
+  const rawQuery   = (sp.get('q') ?? '').trim()
+  const sportsQuery = /^sports?[-\s]+performance$/i.test(rawQuery)
+  const q          = sportsQuery ? '' : rawQuery
   const equipment  = (sp.get('equipment') ?? '').trim()
-  const movement   = (sp.get('movement') ?? '').trim()
+  const requestedMovement = (sp.get('movement') ?? '').trim()
+  // Treat the former filter label as a search keyword, intersecting it with any selected family.
+  const movement   = requestedMovement || (sportsQuery ? 'fam_sports_performance' : '')
   const eqFamily   = (sp.get('eqFamily') ?? '').trim()
   // Comma-separated EqFamily values for multi-family profile filtering
   const eqFamilies = (sp.get('eqFamilies') ?? '').split(',').map(s => s.trim()).filter(Boolean)
@@ -166,7 +170,7 @@ export async function GET(req: NextRequest) {
     const movMap = await getMovementFamilyMap()
     const matchingIds: string[] = []
     for (const [id, fam] of movMap) {
-      if (fam.includes(movement)) matchingIds.push(id)
+      if (fam.includes(movement) && (!sportsQuery || fam.includes('fam_sports_performance'))) matchingIds.push(id)
     }
     providerMatches = matchingIds.length > 0
     where.ymoveId = { in: matchingIds }
@@ -176,6 +180,7 @@ export async function GET(req: NextRequest) {
   // For relevant searches/filters include them ahead of provider rows; the unfiltered
   // default catalog keeps its existing order, with originals at the end.
   const originals = searchAthleticExercises({ q, movement: movement || undefined, equipment: equipment || undefined, gymEquipment })
+    .filter(ex => !sportsQuery || athleticProfile(ex.name)?.sports)
     .filter(ex => (!eqFamily || normalizeYmoveEquipment(ex.equipment) === eqFamily)
       && (!eqFamilies.length || eqFamilies.includes(normalizeYmoveEquipment(ex.equipment) ?? '')))
     .map(ex => ({
@@ -223,6 +228,7 @@ export async function GET(req: NextRequest) {
       // classifier, and also enforce correctness in environments where the WHERE
       // clause is not applied (e.g. mocked tests).
       if (movement && !(cls.movementFamilyIds ?? [cls.movementFamilyId]).includes(movement as never)) return null
+      if (sportsQuery && !athleticProfile(row.name, row.category)?.sports) return null
       if (eqFamily && cls.eqFamily !== eqFamily) return null
       if (eqFamilies.length > 0 && !eqFamilies.includes(cls.eqFamily ?? '')) return null
 

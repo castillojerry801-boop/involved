@@ -9,6 +9,8 @@ import {
 } from '@/lib/exercises/canonical'
 import { cn } from '@/lib/utils'
 import { ExerciseMedia } from './ExerciseMedia'
+import { ExercisePoster } from './ExercisePoster'
+import { getAthleticExercise } from '@/lib/exercises/athletic'
 import { MuscleBodyMap } from './MuscleBodyMap'
 
 interface Props {
@@ -34,14 +36,7 @@ function MuscleTag({ label }: { label: string }) {
 function OriginalVisualPlaceholder({ name, imagePath }: { name: string; imagePath?: string }) {
   if (imagePath) {
     return (
-      <div className="rounded-2xl overflow-hidden mb-4 bg-zinc-900">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={imagePath}
-          alt={name}
-          className="w-full object-cover"
-        />
-      </div>
+      <ExercisePoster src={imagePath} exerciseName={name} className="w-full mb-4 rounded-2xl bg-zinc-900" imgClassName="w-full h-auto" />
     )
   }
   return (
@@ -166,7 +161,7 @@ export function CanonicalExerciseDetail({ exercise, onBack, onSelectImpl }: Prop
       {isOriginalCard && (
         <>
           {/* Visual placeholder — shows reference image if available, text card otherwise */}
-          <OriginalVisualPlaceholder name={exercise.name} imagePath={exercise.originalVisualPath} />
+          <OriginalVisualPlaceholder name={exercise.name} imagePath={getAthleticExercise(exercise.id)?.originalVisualPath ?? exercise.originalVisualPath} />
 
           {/* Muscles */}
           {(muscleCard.primary.length > 0 || muscleCard.secondary.length > 0) && (

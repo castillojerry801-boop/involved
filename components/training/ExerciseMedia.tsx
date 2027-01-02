@@ -3,6 +3,8 @@
 import { useState, useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import { getGifUrl } from '@/lib/exercises'
+import { getAthleticExercise } from '@/lib/exercises/athletic'
+import { ExercisePoster } from './ExercisePoster'
 import { Play, X, VideoOff } from 'lucide-react'
 import { cn } from '@/lib/utils'
 
@@ -35,6 +37,8 @@ interface Props {
    * where the container size would make inline video unreadable.
    */
   videoModal?: boolean
+  /** Enable an original poster lightbox in detail/workout views only. */
+  expandPoster?: boolean
 }
 
 function VideoModal({ src, exerciseName, onClose }: {
@@ -91,7 +95,10 @@ export function ExerciseMedia({
   crop = 'square',
   showVideo = false,
   videoModal = false,
+  expandPoster = showVideo,
 }: Props) {
+  const original = getAthleticExercise(exerciseId)
+  const posterPath = original?.originalVisualPath
   const [media, setMedia] = useState<MediaResponse | null>(null)
   const [playing, setPlaying] = useState(false)
   const [videoSrc, setVideoSrc] = useState<string | null>(null)
@@ -99,6 +106,8 @@ export function ExerciseMedia({
   const [videoError, setVideoError] = useState(false)
 
   useEffect(() => {
+    // First-party posters are local static assets; no provider fetch needed.
+    if (original) return
     let cancelled = false
     fetch(`/api/training/exercises/${exerciseId}/media`)
       .then(r => r.ok ? r.json() : null)
@@ -107,7 +116,7 @@ export function ExerciseMedia({
       })
       .catch(() => {})
     return () => { cancelled = true }
-  }, [exerciseId])
+  }, [exerciseId, original])
 
   async function handlePlay(e?: React.MouseEvent) {
     // Prevent parent click handlers (e.g. collapse buttons in workout session) from
@@ -133,9 +142,13 @@ export function ExerciseMedia({
     }
   }
 
+  if (posterPath && expandPoster) {
+    return <ExercisePoster key={exerciseId} src={posterPath} exerciseName={exerciseName} className={className} imgClassName={imgClassName} />
+  }
+
   const gifSrc = getGifUrl(exerciseId)
   // Thumbnail served through the proxy (adds API key). Media UUID ≠ exercise UUID.
-  const thumbSrc = media?.thumbnailMediaId
+  const thumbSrc = !original && media?.thumbnailMediaId
     ? `/api/ymove/thumbnail/${media.thumbnailMediaId}?crop=${crop}`
     : null
 
@@ -164,7 +177,7 @@ export function ExerciseMedia({
     )
   }
 
-  const hasYmove = media?.source === 'ymove' && !!media.ymoveId
+  const hasYmove = !original && media?.source === 'ymove' && !!media.ymoveId
 
   return (
     <>

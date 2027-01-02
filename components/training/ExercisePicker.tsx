@@ -9,6 +9,7 @@ import type { ExerciseMeta } from '@/lib/exercises'
 import { normalizeExdbEquipment } from '@/lib/ymove/hierarchy-scorer'
 import { gymAllowsEquipment } from '@/lib/training/gym-equipment'
 import { ExerciseDetailModal } from './exercise-detail-modal'
+import { MOVEMENT_FILTERS, EXTRA_PICKER_MOVEMENT_FILTERS } from '@/lib/training/movement-filters'
 
 // ── ExerciseDB mode ───────────────────────────────────────────────────────────
 
@@ -28,30 +29,9 @@ const PRIMARY_EQUIPMENT = [
 // ── YMove mode ────────────────────────────────────────────────────────────────
 
 const MOVEMENT_FAMILIES: { id: string; label: string }[] = [
-  { id: 'all',                 label: 'All movements' },
-  { id: 'fam_squat',           label: 'Squat' },
-  { id: 'fam_lunge',           label: 'Lunge' },
-  { id: 'fam_hip_hinge',       label: 'Hip Hinge' },
-  { id: 'fam_chest_press',     label: 'Chest Press' },
-  { id: 'fam_chest',           label: 'Chest' },
-  { id: 'fam_overhead_press',  label: 'Overhead' },
-  { id: 'fam_row',             label: 'Row' },
-  { id: 'fam_pulldown_pullup', label: 'Pull-up' },
-  { id: 'fam_back',            label: 'Back' },
-  { id: 'fam_shoulders',       label: 'Shoulders' },
-  { id: 'fam_arms',            label: 'Arms' },
-  { id: 'fam_core',            label: 'Core' },
-  { id: 'fam_legs',            label: 'Legs' },
-  { id: 'fam_leg_accessories', label: 'Leg Accessories' },
-  { id: 'fam_cardio',          label: 'Cardio' },
-  { id: 'fam_running',         label: 'Running & Walking' },
-  { id: 'fam_agility',         label: 'Agility' },
-  { id: 'fam_sports_performance', label: 'Sports Performance' },
-  { id: 'fam_mobility',        label: 'Mobility' },
-  { id: 'fam_power',           label: 'Power' },
-  { id: 'fam_plyometrics',     label: 'Plyometrics' },
-  { id: 'fam_carries',         label: 'Carries' },
-  { id: 'fam_neck',            label: 'Neck' },
+  { id: 'all', label: 'All movements' },
+  ...MOVEMENT_FILTERS,
+  ...EXTRA_PICKER_MOVEMENT_FILTERS,
 ]
 
 const YMOVE_EQUIPMENT = [

@@ -8,6 +8,7 @@ import { ExerciseDetailModal } from './exercise-detail-modal'
 import { CanonicalExerciseDetail } from './canonical-exercise-detail'
 import { ExerciseMedia } from './ExerciseMedia'
 import { cn } from '@/lib/utils'
+import { MOVEMENT_FILTERS } from '@/lib/training/movement-filters'
 
 export type PreferenceState = 'favorite' | 'more_often' | 'normal' | 'less_often' | 'dont_recommend'
 
@@ -42,24 +43,7 @@ const BODY_PART_LABELS: Record<string, string> = {
 // Equipment values with > 5 exercises get individual pills; the rest go under "Other"
 const MIN_EQUIPMENT_COUNT = 5
 
-const YMOVE_MOVEMENT_FAMILIES = [
-  { id: 'fam_squat', label: 'Squat' },
-  { id: 'fam_hip_hinge', label: 'Hip Hinge' },
-  { id: 'fam_lunge', label: 'Lunge' },
-  { id: 'fam_chest_press', label: 'Chest Press' },
-  { id: 'fam_row', label: 'Row' },
-  { id: 'fam_overhead_press', label: 'Overhead Press' },
-  { id: 'fam_pulldown_pullup', label: 'Pull-up / Pulldown' },
-  { id: 'fam_core', label: 'Core' },
-  { id: 'fam_legs', label: 'Legs' },
-  { id: 'fam_cardio', label: 'Cardio' },
-  { id: 'fam_running', label: 'Running & Walking' },
-  { id: 'fam_plyometrics', label: 'Plyometrics' },
-  { id: 'fam_agility', label: 'Agility' },
-  { id: 'fam_sports_performance', label: 'Sports Performance' },
-  { id: 'fam_arms', label: 'Arms' },
-  { id: 'fam_shoulders', label: 'Shoulders' },
-]
+const YMOVE_MOVEMENT_FAMILIES = MOVEMENT_FILTERS
 
 const YMOVE_EQ_FAMILIES = [
   { id: 'barbell', label: 'Barbell' },

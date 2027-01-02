@@ -68,3 +68,28 @@ describe('distance values', () => {
     expect(validDistanceM(5000)).toBe(true)
   })
 })
+
+describe('merged agility browse filter', () => {
+  it.each(['A-Skip', 'B-Skip', 'Linear Sprint', 'Power Skip', 'Lateral Bound', 'Defensive Slides'])(
+    'includes %s in Agility without changing the primary training type',
+    name => {
+      const profile = athleticProfile(name)!
+      const row = classifyYmoveExercise({ name, category: null, equipment: 'bodyweight' })
+      expect(row.movementFamilyId).toBe(profile.family)
+      expect(row.movementFamilyIds).toContain('fam_agility')
+      expect(row.movementFamilyIds).toContain('fam_sports_performance')
+      expect(searchAthleticExercises({ movement: 'fam_agility', q: name }).map(ex => ex.name)).toContain(name)
+    },
+  )
+
+  it('retains plyometric membership and stable IDs without duplicate entries in Agility', () => {
+    const agility = searchAthleticExercises({ movement: 'fam_agility' })
+    const plyo = searchAthleticExercises({ movement: 'fam_plyometrics' })
+    expect(agility).toHaveLength(athleticExercises.length)
+    expect(new Set(agility.map(ex => ex.id)).size).toBe(agility.length)
+    for (const name of ['Power Skip', 'Lateral Bound']) {
+      expect(agility.find(ex => ex.name === name)?.id).toBe(plyo.find(ex => ex.name === name)?.id)
+    }
+    expect(classifyYmoveExercise({ name: 'Run', category: null, equipment: 'bodyweight' }).movementFamilyIds).not.toContain('fam_agility')
+  })
+})

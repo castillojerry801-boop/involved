@@ -1,4 +1,4 @@
-import { athleticProfile } from '@/lib/training/athletic-classification'
+import { athleticBrowseFamilies, athleticProfile } from '@/lib/training/athletic-classification'
 /**
  * Read-only classification helpers for YMove catalog entries.
  *
@@ -232,9 +232,9 @@ export function classifyYmoveExercise(row: CatalogRowForClassify): YmoveClassifi
 
   // Movement family
   const movementFamilyId = athletic?.family ?? movementFamilyFromClass(movementClass, movementSubclass, name)
-  const movementFamilyIds: MovementFamilyId[] = movementFamilyId ? [movementFamilyId] : []
-  if (athletic?.sports && !movementFamilyIds.includes('fam_sports_performance')) movementFamilyIds.push('fam_sports_performance')
-  if (athletic?.family === 'fam_running') movementFamilyIds.push('fam_cardio')
+  const movementFamilyIds: MovementFamilyId[] = athletic
+    ? athleticBrowseFamilies(athletic)
+    : movementFamilyId ? [movementFamilyId] : []
 
   // Variation tags
   const variations = detectVariations(name)

@@ -2,6 +2,7 @@
 
 import { X, Heart, Info } from 'lucide-react'
 import { type Exercise } from '@/lib/exercises'
+import { getAthleticExercise } from '@/lib/exercises/athletic'
 import { getInvolvedDisplayName } from '@/lib/exercises/canonical'
 import { type PreferenceState } from './exercise-browser'
 import { cn } from '@/lib/utils'
@@ -20,6 +21,7 @@ interface Props {
 
 export function ExerciseDetailModal({ exercise, preference = 'normal', onToggleFav, onClose, onAdd, addLabel = 'Add to Workout' }: Props) {
   const isFav = preference === 'favorite'
+  const hasPoster = !!getAthleticExercise(exercise.id)?.originalVisualPath
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center p-0 sm:p-4">
@@ -30,7 +32,7 @@ export function ExerciseDetailModal({ exercise, preference = 'normal', onToggleF
           <ExerciseMedia
             exerciseId={exercise.id}
             exerciseName={exercise.name}
-            className="h-52 w-auto"
+            className={hasPoster ? 'h-64 w-auto max-w-full sm:h-72' : 'h-52 w-auto'}
             crop="default"
             showVideo
           />
