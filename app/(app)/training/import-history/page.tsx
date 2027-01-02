@@ -1,9 +1,17 @@
+/**
+ * Workout history importer wizard.
+ *
+ * Steps: format → upload → preview → matching → review → confirm → importing → done | error
+ *
+ * Tested manually in Chrome (mobile viewport) and Safari desktop.
+ * Golden path: Hevy CSV with 3 workouts, all exercises resolved.
+ * Edge cases: unmatched exercises, custom exercise creation, rollback.
+ */
 'use client'
 
-import type { Metadata } from 'next'
 import { useState, useRef, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
-import { Upload, CheckCircle, AlertTriangle, X, ChevronRight, RotateCcw, Loader2 } from 'lucide-react'
+import { Upload, CheckCircle, AlertTriangle, X, ChevronRight, RotateCcw, Loader2, Plus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { ImportedWorkout } from '@/lib/importers/types'
 import { parse as parseHevy }     from '@/lib/importers/hevy'
@@ -12,14 +20,19 @@ import { parse as parseFitnotes } from '@/lib/importers/fitnotes'
 
 type Format = 'hevy' | 'strong' | 'fitnotes'
 type WeightUnit = 'kg' | 'lbs'
-type Step = 'format' | 'upload' | 'preview' | 'matching' | 'confirm' | 'importing' | 'done' | 'error'
+type Step = 'format' | 'upload' | 'preview' | 'matching' | 'review' | 'confirm' | 'importing' | 'done' | 'error'
 
-interface MatchedWorkout extends ImportedWorkout {
-  exercises: (ImportedWorkout['exercises'][number] & {
-    resolvedExerciseId?: string
-    resolvedName?: string
-    confidence?: number
-  })[]
+interface MatchedExercise {
+  sourceName: string
+  resolvedExerciseId?: string
+  resolvedName?: string
+  confidence?: number
+  trackingType?: string
+  sets: ImportedWorkout['exercises'][number]['sets']
+}
+
+interface MatchedWorkout extends Omit<ImportedWorkout, 'exercises'> {
+  exercises: MatchedExercise[]
 }
 
 interface BatchSummary {
@@ -27,6 +40,13 @@ interface BatchSummary {
   imported: number
   skipped: number
   errors: string[]
+}
+
+/** Per-exercise resolution chosen during the review step. */
+interface ExerciseResolution {
+  action: 'confirmed' | 'skipped' | 'created'
+  resolvedExerciseId?: string
+  resolvedName?: string
 }
 
 const FORMAT_LABELS: Record<Format, { name: string; hint: string }> = {
@@ -41,13 +61,19 @@ export default function ImportHistoryPage() {
   const [step, setStep]           = useState<Step>('format')
   const [format, setFormat]       = useState<Format | null>(null)
   const [weightUnit, setUnit]     = useState<WeightUnit>('kg')
-  const [csvText, setCsvText]     = useState<string | null>(null)
   const [fileName, setFileName]   = useState<string | null>(null)
   const [workouts, setWorkouts]   = useState<MatchedWorkout[]>([])
   const [warnings, setWarnings]   = useState<string[]>([])
   const [parseErrors, setParseErrors] = useState<string[]>([])
-  const [unmatched, setUnmatched] = useState<string[]>([])
-  const [lowConf, setLowConf]     = useState<string[]>([])
+
+  // exercise review state
+  const [reviewList, setReviewList]   = useState<string[]>([])  // source names needing review
+  const [resolutions, setResolutions] = useState<Map<string, ExerciseResolution>>(new Map())
+  const [creatingFor, setCreatingFor] = useState<string | null>(null)   // source name with open create form
+  const [createName, setCreateName]   = useState('')
+  const [createLoading, setCreateLoading] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
+
   const [summary, setSummary]     = useState<BatchSummary | null>(null)
   const [errorMsg, setErrorMsg]   = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -56,13 +82,15 @@ export default function ImportHistoryPage() {
     setStep('format')
     setFormat(null)
     setUnit('kg')
-    setCsvText(null)
     setFileName(null)
     setWorkouts([])
     setWarnings([])
     setParseErrors([])
-    setUnmatched([])
-    setLowConf([])
+    setReviewList([])
+    setResolutions(new Map())
+    setCreatingFor(null)
+    setCreateName('')
+    setCreateError(null)
     setSummary(null)
     setErrorMsg(null)
   }, [])
@@ -81,7 +109,6 @@ export default function ImportHistoryPage() {
     reader.onload = (evt) => {
       const text = evt.target?.result as string
       if (!text) { setParseErrors(['Could not read file.']); return }
-      setCsvText(text)
 
       const opts = { weightUnit, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }
       let result
@@ -116,17 +143,31 @@ export default function ImportHistoryPage() {
         body: JSON.stringify({ names }),
       })
       if (!res.ok) throw new Error('Exercise matching failed.')
-      const { matches } = await res.json() as { matches: Record<string, { exerciseId: string; name: string; confidence: number } | null> }
+      const { matches } = await res.json() as {
+        matches: Record<string, { exerciseId: string; name: string; confidence: number } | null>
+      }
 
-      const unmatchedSet: string[] = []
-      const lowConfSet: string[] = []
+      const needsReview: string[] = []
+      const initialResolutions = new Map<string, ExerciseResolution>()
 
       const resolved: MatchedWorkout[] = workouts.map(w => ({
         ...w,
         exercises: w.exercises.map(ex => {
           const m = matches[ex.sourceName]
-          if (!m) unmatchedSet.push(ex.sourceName)
-          else if (m.confidence < 0.85) lowConfSet.push(ex.sourceName)
+          if (!m) {
+            // Unmatched — needs review
+            if (!needsReview.includes(ex.sourceName)) needsReview.push(ex.sourceName)
+          } else if (m.confidence >= 0.85) {
+            // High confidence — auto-confirm
+            initialResolutions.set(ex.sourceName, {
+              action: 'confirmed',
+              resolvedExerciseId: m.exerciseId,
+              resolvedName: m.name,
+            })
+          } else {
+            // Low confidence — needs review
+            if (!needsReview.includes(ex.sourceName)) needsReview.push(ex.sourceName)
+          }
           return {
             ...ex,
             resolvedExerciseId: m?.exerciseId,
@@ -137,13 +178,70 @@ export default function ImportHistoryPage() {
       }))
 
       setWorkouts(resolved)
-      setUnmatched([...new Set(unmatchedSet)])
-      setLowConf([...new Set(lowConfSet)])
-      setStep('confirm')
+      setResolutions(initialResolutions)
+
+      if (needsReview.length > 0) {
+        setReviewList(needsReview)
+        setStep('review')
+      } else {
+        setStep('confirm')
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Matching failed.')
       setStep('error')
     }
+  }
+
+  function setResolution(sourceName: string, resolution: ExerciseResolution) {
+    setResolutions(prev => new Map(prev).set(sourceName, resolution))
+  }
+
+  async function handleCreateCustomExercise(sourceName: string) {
+    const name = createName.trim()
+    if (!name) return
+    setCreateLoading(true)
+    setCreateError(null)
+    try {
+      const res = await fetch('/api/custom-exercises', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name }),
+      })
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({})) as { error?: string }
+        throw new Error(err.error ?? 'Failed to create exercise.')
+      }
+      const { exercise } = await res.json() as { exercise: { id: string; name: string } }
+      setResolution(sourceName, { action: 'created', resolvedExerciseId: exercise.id, resolvedName: exercise.name })
+      setCreatingFor(null)
+      setCreateName('')
+    } catch (err) {
+      setCreateError(err instanceof Error ? err.message : 'Failed to create exercise.')
+    } finally {
+      setCreateLoading(false)
+    }
+  }
+
+  const allReviewResolved = reviewList.every(name => resolutions.has(name))
+
+  function applyResolutionsAndConfirm() {
+    // Merge review-step resolutions back into workouts
+    const updated: MatchedWorkout[] = workouts.map(w => ({
+      ...w,
+      exercises: w.exercises.map(ex => {
+        const res = resolutions.get(ex.sourceName)
+        if (res) {
+          return {
+            ...ex,
+            resolvedExerciseId: res.action !== 'skipped' ? res.resolvedExerciseId : undefined,
+            resolvedName: res.action !== 'skipped' ? res.resolvedName : undefined,
+          }
+        }
+        return ex
+      }),
+    }))
+    setWorkouts(updated)
+    setStep('confirm')
   }
 
   async function handleImport() {
@@ -245,9 +343,9 @@ export default function ImportHistoryPage() {
             <p className="text-xs text-zinc-400">{FORMAT_LABELS[format].hint}</p>
           </div>
 
-          {format === 'hevy' && (
+          {(format === 'hevy' || format === 'strong') && (
             <div>
-              <p className="text-xs text-zinc-400 mb-1">Weight unit in your Hevy export</p>
+              <p className="text-xs text-zinc-400 mb-1">Weight unit in your {FORMAT_LABELS[format].name} export</p>
               <div className="flex gap-2">
                 {(['kg', 'lbs'] as WeightUnit[]).map(u => (
                   <button
@@ -348,36 +446,152 @@ export default function ImportHistoryPage() {
         </div>
       )}
 
+      {/* Step: Review — resolve unmatched / low-confidence exercises */}
+      {step === 'review' && (
+        <div className="space-y-5">
+          <div className="rounded-xl border border-amber-800/40 bg-amber-950/20 px-4 py-3">
+            <p className="text-sm font-bold text-amber-400">
+              <AlertTriangle className="inline size-4 mr-1 relative -top-px" />
+              {reviewList.length} exercise{reviewList.length !== 1 ? 's' : ''} need review
+            </p>
+            <p className="text-xs text-zinc-400 mt-1">
+              Confirm each match, skip the exercise, or create a new custom exercise before continuing.
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {reviewList.map(sourceName => {
+              const exercise = workouts.flatMap(w => w.exercises).find(ex => ex.sourceName === sourceName)
+              const resolution = resolutions.get(sourceName)
+              const isResolved = resolution !== undefined
+              const suggestedMatch = exercise?.resolvedExerciseId ? { exerciseId: exercise.resolvedExerciseId, name: exercise.resolvedName, confidence: exercise.confidence } : null
+              const isCreatingThis = creatingFor === sourceName
+
+              return (
+                <div key={sourceName} className={`rounded-2xl border px-4 py-4 transition-colors ${isResolved ? 'border-emerald-700/40 bg-emerald-950/10' : 'border-zinc-700 bg-zinc-900'}`}>
+                  <div className="flex items-start justify-between gap-2 mb-3">
+                    <div>
+                      <p className="font-semibold text-sm text-white font-mono">{sourceName}</p>
+                      {suggestedMatch && (
+                        <p className="text-xs text-zinc-400 mt-0.5">
+                          Best match: <span className="text-zinc-200">{suggestedMatch.name}</span>
+                          {' '}
+                          <span className="text-amber-400">({Math.round((suggestedMatch.confidence ?? 0) * 100)}%)</span>
+                        </p>
+                      )}
+                      {!suggestedMatch && (
+                        <p className="text-xs text-zinc-500 mt-0.5">No match found in catalog</p>
+                      )}
+                    </div>
+                    {isResolved && (
+                      <span className={`text-xs px-2 py-0.5 rounded-full font-medium shrink-0 ${
+                        resolution!.action === 'skipped'
+                          ? 'bg-zinc-800 text-zinc-400'
+                          : 'bg-emerald-900/60 text-emerald-400'
+                      }`}>
+                        {resolution!.action === 'confirmed' ? `✓ ${resolution!.resolvedName}` :
+                         resolution!.action === 'created'   ? `✓ Created` :
+                         'Skipped'}
+                      </span>
+                    )}
+                  </div>
+
+                  {!isResolved && !isCreatingThis && (
+                    <div className="flex flex-wrap gap-2">
+                      {suggestedMatch && (
+                        <button
+                          onClick={() => setResolution(sourceName, {
+                            action: 'confirmed',
+                            resolvedExerciseId: suggestedMatch.exerciseId,
+                            resolvedName: suggestedMatch.name ?? sourceName,
+                          })}
+                          className="rounded-lg border border-emerald-700/60 bg-emerald-950/20 px-3 py-1.5 text-xs text-emerald-400 hover:bg-emerald-950/40 transition-colors font-medium"
+                        >
+                          Confirm match
+                        </button>
+                      )}
+                      <button
+                        onClick={() => { setCreatingFor(sourceName); setCreateName(sourceName); setCreateError(null) }}
+                        className="flex items-center gap-1 rounded-lg border border-zinc-600 px-3 py-1.5 text-xs text-zinc-300 hover:border-zinc-400 transition-colors"
+                      >
+                        <Plus className="size-3" />
+                        Create custom
+                      </button>
+                      <button
+                        onClick={() => setResolution(sourceName, { action: 'skipped' })}
+                        className="rounded-lg border border-zinc-700 px-3 py-1.5 text-xs text-zinc-500 hover:text-zinc-300 transition-colors"
+                      >
+                        Skip
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Inline custom exercise creation form */}
+                  {isCreatingThis && (
+                    <div className="space-y-2 mt-1">
+                      <input
+                        type="text"
+                        value={createName}
+                        onChange={e => setCreateName(e.target.value)}
+                        onKeyDown={e => { if (e.key === 'Enter') handleCreateCustomExercise(sourceName) }}
+                        placeholder="Custom exercise name"
+                        className="w-full rounded-lg border border-zinc-600 bg-zinc-800 px-3 py-2 text-sm text-white placeholder-zinc-500 focus:border-emerald-500 focus:outline-none"
+                        autoFocus
+                      />
+                      {createError && <p className="text-xs text-red-400">{createError}</p>}
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          onClick={() => handleCreateCustomExercise(sourceName)}
+                          disabled={createLoading || !createName.trim()}
+                          className="flex-1"
+                        >
+                          {createLoading ? <Loader2 className="size-3.5 animate-spin" /> : 'Create'}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => { setCreatingFor(null); setCreateName(''); setCreateError(null) }}
+                          disabled={createLoading}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Change button for resolved items */}
+                  {isResolved && (
+                    <button
+                      onClick={() => {
+                        setResolutions(prev => { const m = new Map(prev); m.delete(sourceName); return m })
+                        setCreatingFor(null)
+                      }}
+                      className="text-xs text-zinc-500 hover:text-zinc-300 mt-2"
+                    >
+                      Change
+                    </button>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+
+          <Button
+            onClick={applyResolutionsAndConfirm}
+            className="w-full"
+            disabled={!allReviewResolved}
+          >
+            {allReviewResolved ? 'Continue' : `Resolve ${reviewList.filter(n => !resolutions.has(n)).length} remaining`}
+            <ChevronRight className="size-4 ml-1" />
+          </Button>
+          <button onClick={reset} className="text-xs text-zinc-500 hover:text-zinc-300 w-full text-center">Start over</button>
+        </div>
+      )}
+
       {/* Step: Confirm */}
       {step === 'confirm' && (
         <div className="space-y-5">
-          {unmatched.length > 0 && (
-            <div className="rounded-xl border border-amber-800/40 bg-amber-950/20 px-4 py-3 space-y-1">
-              <p className="text-sm font-bold text-amber-400">
-                <AlertTriangle className="inline size-4 mr-1 relative -top-px" />
-                {unmatched.length} exercise{unmatched.length !== 1 ? 's' : ''} could not be matched
-              </p>
-              <p className="text-xs text-zinc-400">
-                Sets for unmatched exercises will be skipped. You can still import everything else.
-              </p>
-              <div className="mt-2 space-y-0.5">
-                {unmatched.slice(0, 8).map((n, i) => (
-                  <p key={i} className="text-xs text-amber-400/70 font-mono">{n}</p>
-                ))}
-                {unmatched.length > 8 && <p className="text-xs text-zinc-500">…and {unmatched.length - 8} more</p>}
-              </div>
-            </div>
-          )}
-
-          {lowConf.length > 0 && (
-            <div className="rounded-xl border border-zinc-700 bg-zinc-900 px-4 py-3 space-y-1">
-              <p className="text-sm font-bold text-zinc-300">
-                {lowConf.length} exercise{lowConf.length !== 1 ? 's' : ''} matched with low confidence
-              </p>
-              <p className="text-xs text-zinc-400">Review these after import.</p>
-            </div>
-          )}
-
           <div className="rounded-2xl border border-zinc-700 bg-zinc-900 px-4 py-4 space-y-1">
             <p className="font-bold text-white">Ready to import</p>
             <p className="text-sm text-zinc-400">
@@ -385,6 +599,11 @@ export default function ImportHistoryPage() {
               {' · '}
               {workouts.reduce((n, w) => n + w.exercises.filter(ex => ex.resolvedExerciseId).length, 0)} exercises matched
             </p>
+            {workouts.some(w => w.exercises.some(ex => !ex.resolvedExerciseId)) && (
+              <p className="text-xs text-zinc-500 mt-1">
+                Sets for skipped exercises will not be imported.
+              </p>
+            )}
             <p className="text-xs text-zinc-500 mt-2">
               Imported workouts are marked as completed and will appear in your workout history.
               Personal records are updated where applicable.

@@ -20,19 +20,19 @@ describe('strong parser', () => {
     }
   })
 
-  it('converts weight from lbs to kg regardless of options', () => {
-    // Strong always exports lbs
+  it('keeps weight as-is when weightUnit=kg (no conversion)', () => {
+    // When user declares their Strong export uses kg, the raw value is stored unchanged
     const { workouts } = parse(csvText, opts)
     const pushDay = workouts.find(w => w.title === 'Push Day')!
     const bench = pushDay.exercises.find(e => e.sourceName === 'Bench Press (Barbell)')!
-    // 220 lbs → ~99.79 kg
-    expect(bench.sets[0].weightKg).toBeCloseTo(99.79, 0)
+    expect(bench.sets[0].weightKg).toBe(220)
   })
 
-  it('converts weight even when weightUnit=lbs is supplied', () => {
+  it('converts weight from lbs to kg when weightUnit=lbs', () => {
     const { workouts } = parse(csvText, { weightUnit: 'lbs', timezone: 'UTC' })
     const pushDay = workouts.find(w => w.title === 'Push Day')!
     const bench = pushDay.exercises.find(e => e.sourceName === 'Bench Press (Barbell)')!
+    // 220 lbs → ~99.79 kg
     expect(bench.sets[0].weightKg).toBeCloseTo(99.79, 0)
   })
 

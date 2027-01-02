@@ -45,12 +45,14 @@ export interface ParseOptions {
 
 // Deterministic fingerprint for a workout session.
 // Used to prevent re-import of the same workout across separate uploads.
+// setCount distinguishes two workouts on the same date with identical exercise names.
 export function workoutSourceId(params: {
   date: string        // ISO date string YYYY-MM-DD
   name: string        // workout title or '' for FitNotes
   exerciseNames: string[]
+  setCount: number    // total number of sets across all exercises
 }): string {
-  const key = `${params.date}|${params.name}|${params.exerciseNames.slice().sort().join(',')}`
+  const key = `${params.date}|${params.name}|${params.exerciseNames.slice().sort().join(',')}|${params.setCount}`
   return createHash('sha256').update(key).digest('hex').slice(0, 16)
 }
 

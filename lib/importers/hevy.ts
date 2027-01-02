@@ -46,17 +46,22 @@ function parseHevyDate(raw: string): Date | null {
   if (!raw) return null
   const trimmed = raw.trim()
 
-  // Try "Jan 1 2025" / "Jan 01 2025"
-  const mmmDY = /^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})$/.exec(trimmed)
+  // "Jan 1 2025" / "Jan 01 2025" / "Jan 1 2025 09:30 AM" / "Jan 01 2025 14:05:00"
+  const mmmDY = /^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?))?/.exec(trimmed)
   if (mmmDY) {
-    const d = new Date(`${mmmDY[1]} ${mmmDY[2]}, ${mmmDY[3]}`)
+    const dateStr = `${mmmDY[1]} ${mmmDY[2]}, ${mmmDY[3]}`
+    const timeStr = mmmDY[4] ? ` ${mmmDY[4]}` : ''
+    const d = new Date(dateStr + timeStr)
     if (!isNaN(d.getTime())) return d
+    // If time parse failed, fall back to date-only
+    const d2 = new Date(dateStr)
+    if (!isNaN(d2.getTime())) return d2
   }
 
-  // Try ISO date YYYY-MM-DD or YYYY-MM-DD HH:MM:SS
-  const iso = /^(\d{4}-\d{2}-\d{2})/.exec(trimmed)
+  // ISO date: YYYY-MM-DD or YYYY-MM-DD HH:MM:SS
+  const iso = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/.exec(trimmed)
   if (iso) {
-    const d = new Date(iso[1] + 'T00:00:00')
+    const d = new Date(iso[1] + 'T' + (iso[2] ?? '00:00:00'))
     if (!isNaN(d.getTime())) return d
   }
 
@@ -80,6 +85,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
   try {
     const result = parseCsv(csvText, MAX_ROWS)
     rows = result.rows
+    warnings.push(...result.warnings)
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err))
     return { workouts: [], warnings, errors }
@@ -228,7 +234,8 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     const exercises: ImportedExercise[] = wk.exerciseOrder.map(name => wk.exercises.get(name)!)
 
     const dateStr = wk.date.toISOString().slice(0, 10)
-    const sourceId = workoutSourceId({ date: dateStr, name: wk.name, exerciseNames })
+    const setCount = exercises.reduce((n, e) => n + e.sets.length, 0)
+    const sourceId = workoutSourceId({ date: dateStr, name: wk.name, exerciseNames, setCount })
 
     workouts.push({
       sourceId,

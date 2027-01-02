@@ -5,7 +5,7 @@
  *   Date,Workout Name,Exercise Name,Set Order,Weight,Reps,RPE,Notes,Workout Notes,Distance,Seconds
  *
  * Notes:
- * - Weight is ALWAYS in lbs (Strong only exports lbs regardless of app setting).
+ * - Weight unit depends on the user's Strong app setting (not labelled in export) — caller must supply.
  * - Date format: "YYYY-MM-DD HH:MM:SS" (includes start time).
  * - No Set Type column — all sets treated as 'working'.
  * - Distance is in miles.
@@ -58,6 +58,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
   try {
     const result = parseCsv(csvText, MAX_ROWS)
     rows = result.rows
+    warnings.push(...result.warnings)
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err))
     return { workouts: [], warnings, errors }
@@ -74,10 +75,6 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     }
   }
   if (errors.length) return { workouts: [], warnings, errors }
-
-  // Strong always exports lbs — ignore options.weightUnit for weight
-  // (caller's setting only used for display; Strong is lbs-only)
-  void options
 
   const workoutMap = new Map<string, {
     startedAt: Date
@@ -141,7 +138,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     let weightKg: number | null = null
     const rawWeight = parseFloatField(weightRaw, 'Weight', warnings, rowNum)
     if (rawWeight !== undefined) {
-      const converted = lbsToKg(rawWeight)   // Strong is always lbs
+      const converted = options.weightUnit === 'lbs' ? lbsToKg(rawWeight) : rawWeight
       if (validWeight(converted)) {
         weightKg = converted
       } else {
@@ -194,7 +191,8 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     const exerciseNames = wk.exerciseOrder
     const exercises: ImportedExercise[] = exerciseNames.map(n => wk.exercises.get(n)!)
     const dateStr = wk.startedAt.toISOString().slice(0, 10)
-    const sourceId = workoutSourceId({ date: dateStr, name: wk.name, exerciseNames })
+    const setCount = exercises.reduce((n, e) => n + e.sets.length, 0)
+    const sourceId = workoutSourceId({ date: dateStr, name: wk.name, exerciseNames, setCount })
 
     workouts.push({
       sourceId,

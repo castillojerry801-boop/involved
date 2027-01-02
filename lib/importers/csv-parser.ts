@@ -1,7 +1,8 @@
 /**
  * RFC 4180-compliant CSV parser.
- * Handles: UTF-8 BOM, CRLF/LF, quoted fields with embedded commas and
- * escaped double-quotes ("" inside quoted field), empty fields.
+ * Handles: UTF-8 BOM, CRLF/LF, quoted fields with embedded commas,
+ * embedded newlines in quoted fields, escaped double-quotes (""),
+ * trailing empty fields, and empty lines.
  */
 
 export interface CsvRow {
@@ -11,6 +12,7 @@ export interface CsvRow {
 export interface CsvParseResult {
   rows: CsvRow[]
   rowCount: number   // total data rows parsed (excluding header)
+  warnings: string[]
 }
 
 export class CsvParseError extends Error {
@@ -20,94 +22,130 @@ export class CsvParseError extends Error {
   }
 }
 
-/** Split a raw CSV line into fields, respecting RFC 4180 quoting. */
-function splitLine(line: string): string[] {
-  const fields: string[] = []
-  let i = 0
-
-  while (i <= line.length) {
-    if (i === line.length) {
-      // Trailing comma on the line — add the implicit empty field
-      if (fields.length > 0 && line[line.length - 1] === ',') fields.push('')
-      break
-    }
-
-    if (line[i] === '"') {
-      // Quoted field
-      i++
-      let value = ''
-      while (i < line.length) {
-        if (line[i] === '"') {
-          if (line[i + 1] === '"') {
-            value += '"'
-            i += 2
-          } else {
-            i++
-            break
-          }
-        } else {
-          value += line[i]
-          i++
-        }
-      }
-      fields.push(value)
-      // Skip comma after closing quote
-      if (line[i] === ',') i++
-    } else {
-      // Unquoted field — read until comma or end
-      const start = i
-      while (i < line.length && line[i] !== ',') i++
-      fields.push(line.slice(start, i))
-      if (line[i] === ',') {
-        i++
-      } else {
-        break  // end of line — no trailing implicit empty field
-      }
-    }
-  }
-
-  return fields
-}
-
 /**
  * Parse CSV text into rows keyed by header names.
+ *
+ * Uses a character-level state machine to correctly handle quoted fields
+ * that contain embedded newlines (RFC 4180 §2.6).
+ *
  * @param maxRows  Throws CsvParseError if data row count exceeds this limit.
  */
 export function parseCsv(text: string, maxRows: number): CsvParseResult {
-  // Strip UTF-8 BOM
-  const clean = text.startsWith('﻿') ? text.slice(1) : text
+  const warnings: string[] = []
 
-  // Normalise line endings
-  const lines = clean.split('\r\n').join('\n').split('\n')
+  // Strip UTF-8 BOM (U+FEFF)
+  let clean = text.charCodeAt(0) === 0xFEFF ? text.slice(1) : text
 
-  if (lines.length === 0 || !lines[0].trim()) {
+  // Heuristic: detect possible non-UTF-8 encoding by looking for replacement chars
+  if (clean.slice(0, 2000).includes('�')) {
+    warnings.push(
+      'File may not be UTF-8 encoded. Please re-save your export as UTF-8 before importing.'
+    )
+  }
+
+  if (!clean.trim()) {
     throw new CsvParseError('CSV file is empty or has no header row.')
   }
 
-  const headers = splitLine(lines[0]).map(h => h.trim())
+  const headers: string[] = []
   const rows: CsvRow[] = []
   let rowCount = 0
 
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i]
-    if (!line.trim()) continue   // skip blank separator rows
+  // State machine
+  let field = ''
+  let currentFields: string[] = []
+  let recordIndex = 0   // 0 = header, 1+ = data rows
+  let inQuote = false
+  let i = 0
 
-    rowCount++
-    if (rowCount > maxRows) {
-      throw new CsvParseError(
-        `File exceeds the maximum of ${maxRows.toLocaleString()} data rows.`
-      )
-    }
-
-    const fields = splitLine(line)
-    const row: CsvRow = {}
-    for (let j = 0; j < headers.length; j++) {
-      row[headers[j]] = (fields[j] ?? '').trim()
-    }
-    rows.push(row)
+  function flush() {
+    currentFields.push(field)
+    field = ''
   }
 
-  return { rows, rowCount }
+  function endRecord() {
+    flush()
+
+    // Skip entirely blank records (blank separator lines between sections)
+    if (currentFields.every(f => !f.trim())) {
+      currentFields = []
+      return
+    }
+
+    if (recordIndex === 0) {
+      // Header row
+      for (const h of currentFields) headers.push(h.trim())
+    } else {
+      rowCount++
+      if (rowCount > maxRows) {
+        throw new CsvParseError(
+          `File exceeds the maximum of ${maxRows.toLocaleString()} data rows.`
+        )
+      }
+      const row: CsvRow = {}
+      for (let j = 0; j < headers.length; j++) {
+        row[headers[j]] = (currentFields[j] ?? '').trim()
+      }
+      rows.push(row)
+    }
+
+    recordIndex++
+    currentFields = []
+  }
+
+  while (i < clean.length) {
+    const ch = clean[i]
+
+    if (inQuote) {
+      if (ch === '"') {
+        if (clean[i + 1] === '"') {
+          // RFC 4180 escaped double-quote
+          field += '"'
+          i += 2
+        } else {
+          // End of quoted field
+          inQuote = false
+          i++
+        }
+      } else if (ch === '\r' && clean[i + 1] === '\n') {
+        // CRLF inside quoted field — treat as single newline
+        field += '\n'
+        i += 2
+      } else {
+        // All other chars (including bare \n, \r) preserved verbatim inside quotes
+        field += ch
+        i++
+      }
+    } else {
+      if (ch === '"') {
+        inQuote = true
+        i++
+      } else if (ch === ',') {
+        flush()
+        i++
+      } else if (ch === '\r' && clean[i + 1] === '\n') {
+        endRecord()
+        i += 2
+      } else if (ch === '\n' || ch === '\r') {
+        endRecord()
+        i++
+      } else {
+        field += ch
+        i++
+      }
+    }
+  }
+
+  // Flush last record for files that don't end with a newline
+  if (currentFields.length > 0 || field) {
+    endRecord()
+  }
+
+  if (headers.length === 0) {
+    throw new CsvParseError('CSV file is empty or has no header row.')
+  }
+
+  return { rows, rowCount, warnings }
 }
 
 /** Return undefined (and accumulate a warning) for an invalid float field. */

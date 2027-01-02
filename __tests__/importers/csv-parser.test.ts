@@ -47,6 +47,27 @@ describe('parseCsv', () => {
     const { rows } = parseCsv('a,b,c\n1,,3', 1000)
     expect(rows[0].b).toBe('')
   })
+
+  it('handles embedded newlines in quoted fields (RFC 4180 §2.6)', () => {
+    const csv = 'a,b\n"line one\nline two",2'
+    const { rows } = parseCsv(csv, 1000)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].a).toBe('line one\nline two')
+    expect(rows[0].b).toBe('2')
+  })
+
+  it('handles embedded CRLF in quoted fields', () => {
+    const csv = 'a,b\r\n"hello\r\nworld",end\r\n'
+    const { rows } = parseCsv(csv, 1000)
+    expect(rows).toHaveLength(1)
+    expect(rows[0].a).toBe('hello\nworld')
+  })
+
+  it('warns on replacement characters (encoding issue)', () => {
+    const { warnings } = parseCsv('a\n�', 1000)
+    expect(warnings.length).toBeGreaterThan(0)
+    expect(warnings[0]).toMatch(/utf-8/i)
+  })
 })
 
 describe('parseFloatField', () => {

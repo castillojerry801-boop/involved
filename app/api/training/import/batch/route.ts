@@ -22,6 +22,8 @@
  * - No HealthActivity or notification events created for imported workouts.
  * - Raw workout notes are not logged.
  * - Cross-account access is prevented by userId scoping on ImportBatch.
+ * - Exercise ownership validated: only public catalog or caller's own custom exercises.
+ * - Imported dates are validated against the current date (no future-dated workouts).
  */
 
 import 'server-only'
@@ -35,6 +37,14 @@ const MAX_WORKOUTS_PER_CHUNK = 25
 const VALID_FORMATS = new Set(['hevy', 'strong', 'fitnotes'])
 const VALID_TRACKING_TYPES = new Set(['strength', 'bodyweight', 'assisted', 'cardio', 'carry', 'isometric', 'intervals'])
 
+// Control-character stripping (keep printable ASCII and common Unicode; remove C0/C1 controls except tab/newline)
+const CONTROL_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g
+
+function sanitizeTitle(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw.trim()) return 'Imported Workout'
+  return raw.replace(CONTROL_CHARS_RE, '').trim().slice(0, 200) || 'Imported Workout'
+}
+
 function inferTrackingType(sets: { weightKg: number | null; reps: number | null; distanceM: number | null; durationSecs: number | null }[]): string {
   const hasWeight   = sets.some(s => s.weightKg != null && s.weightKg > 0)
   const hasDistance = sets.some(s => s.distanceM != null && s.distanceM > 0)
@@ -43,6 +53,56 @@ function inferTrackingType(sets: { weightKg: number | null; reps: number | null;
   if (hasDistance) return 'cardio'
   if (hasDuration && !hasWeight && !hasReps) return 'isometric'
   return 'strength'
+}
+
+/** Clamp a numeric set field to a valid range, returning null for out-of-range values. */
+function clampSetField(value: unknown, min: number, max: number): number | null {
+  if (value == null || value === '') return null
+  const n = Number(value)
+  if (!Number.isFinite(n)) return null
+  if (n < min || n > max) return null
+  return n
+}
+
+/**
+ * Validate that all resolved exercise IDs in a batch belong to:
+ *   (a) the public YMove catalog (userId IS NULL), or
+ *   (b) a custom exercise owned by the requesting user.
+ *
+ * Returns an error string if any exerciseId is invalid, otherwise null.
+ */
+async function validateExerciseOwnership(
+  exerciseIds: string[],
+  userId: string,
+): Promise<string | null> {
+  if (exerciseIds.length === 0) return null
+
+  // Fetch all referenced exercises in one query
+  const found = await prisma.ymoveExerciseCatalog.findMany({
+    where: { id: { in: exerciseIds } },
+    select: { id: true },
+  })
+  const catalogIds = new Set(found.map(e => e.id))
+
+  const remaining = exerciseIds.filter(id => !catalogIds.has(id))
+  if (remaining.length === 0) return null
+
+  // Check remaining against custom exercises
+  const custom = await prisma.customExercise.findMany({
+    where: { id: { in: remaining } },
+    select: { id: true, userId: true },
+  })
+  const customIdMap = new Map(custom.map(e => [e.id, e.userId]))
+
+  for (const id of remaining) {
+    if (!customIdMap.has(id)) {
+      return `Exercise ID "${id}" does not exist.`
+    }
+    if (customIdMap.get(id) !== userId) {
+      return `Exercise ID "${id}" does not belong to the current user.`
+    }
+  }
+  return null
 }
 
 export async function POST(req: NextRequest) {
@@ -73,6 +133,17 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: `Send at most ${MAX_WORKOUTS_PER_CHUNK} workouts per request.` }, { status: 400 })
   }
 
+  // Collect and validate all resolvedExerciseIds across the entire batch before writing anything.
+  // An unresolved exercise (no resolvedExerciseId) is fine — those exercises are skipped below.
+  const resolvedIds = (body.workouts as ImportedWorkout[])
+    .flatMap(w => (w.exercises ?? []).map(ex => ex.resolvedExerciseId))
+    .filter((id): id is string => typeof id === 'string' && id.length > 0)
+
+  const ownershipError = await validateExerciseOwnership([...new Set(resolvedIds)], user.id)
+  if (ownershipError) {
+    return Response.json({ error: ownershipError }, { status: 403 })
+  }
+
   // Find or create the ImportBatch
   let batchId = typeof body.batchId === 'string' ? body.batchId : null
   if (batchId) {
@@ -93,6 +164,7 @@ export async function POST(req: NextRequest) {
   }
 
   const workouts = body.workouts as ImportedWorkout[]
+  const now = new Date()
   let imported = 0
   let skipped  = 0
   const batchErrors: string[] = []
@@ -110,49 +182,69 @@ export async function POST(req: NextRequest) {
       continue
     }
 
-    try {
-      // Idempotent dedup: importSourceId partial unique index will reject duplicate inserts
-      const completedAt = w.startedAt ? new Date(w.startedAt) : new Date()
+    // Date validation: must be in the past, endedAt >= startedAt
+    const completedAt = w.startedAt ? new Date(w.startedAt) : null
+    if (!completedAt || isNaN(completedAt.getTime())) {
+      batchErrors.push(`Workout "${w.title ?? w.sourceId}": invalid startedAt — skipped.`)
+      skipped++
+      continue
+    }
+    if (completedAt > now) {
+      batchErrors.push(`Workout "${w.title ?? w.sourceId}": future-dated workout not allowed — skipped.`)
+      skipped++
+      continue
+    }
+    const endedAt = w.endedAt ? new Date(w.endedAt) : null
+    if (endedAt && (isNaN(endedAt.getTime()) || endedAt < completedAt)) {
+      batchErrors.push(`Workout "${w.title ?? w.sourceId}": endedAt must be >= startedAt — skipped.`)
+      skipped++
+      continue
+    }
 
+    const title = sanitizeTitle(w.title)
+
+    try {
       const created = await prisma.workout.create({
         data: {
-          userId:        user.id,
-          importBatchId: batchId,
-          importSourceId: w.sourceId,
-          title:         (w.title ?? 'Imported Workout').slice(0, 200),
-          notes:         w.notes ? w.notes.slice(0, 10000) : null,
-          scheduledDate: completedAt,
-          status:        'completed',
-          source:        'imported',
-          startedAt:     completedAt,
-          completedAt:   w.endedAt ? new Date(w.endedAt) : completedAt,
-          durationSeconds: w.durationSecs ?? null,
+          userId:          user.id,
+          importBatchId:   batchId,
+          importSourceId:  w.sourceId,
+          title,
+          notes:           w.notes ? w.notes.slice(0, 10000).replace(CONTROL_CHARS_RE, '') : null,
+          scheduledDate:   completedAt,
+          status:          'completed',
+          source:          'imported',
+          startedAt:       completedAt,
+          completedAt:     endedAt ?? completedAt,
+          durationSeconds: w.durationSecs != null ? Math.max(0, Math.round(w.durationSecs)) : null,
           exercises: {
-            create: w.exercises.map((ex, exIdx) => {
-              const trackingType = VALID_TRACKING_TYPES.has(ex.trackingType ?? '')
-                ? ex.trackingType!
-                : inferTrackingType(ex.sets)
+            create: w.exercises
+              .filter(ex => ex.resolvedExerciseId)   // skip unresolved exercises
+              .map((ex, exIdx) => {
+                const trackingType = VALID_TRACKING_TYPES.has(ex.trackingType ?? '')
+                  ? ex.trackingType!
+                  : inferTrackingType(ex.sets)
 
-              return {
-                exerciseId:  ex.resolvedExerciseId ?? 'unknown',
-                order:       exIdx,
-                trackingType: trackingType as 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals',
-                targetSets:  ex.sets.length,
-                sets: {
-                  create: ex.sets.map((s, sIdx) => ({
-                    setNumber:            s.order ?? sIdx + 1,
-                    setType:              (s.setType as 'warmup' | 'working' | 'drop' | 'failure') ?? 'working',
-                    actualReps:           s.reps,
-                    actualWeightKg:       s.weightKg,
-                    actualDurationSeconds: s.durationSecs,
-                    actualDistanceM:      s.distanceM,
-                    rpe:                  s.rpe != null ? Math.round(s.rpe) : null,
-                    completed:            true,
-                    completedAt:          completedAt,
-                  })),
-                },
-              }
-            }),
+                return {
+                  exerciseId:   ex.resolvedExerciseId!,
+                  order:        exIdx,
+                  trackingType: trackingType as 'strength' | 'bodyweight' | 'assisted' | 'cardio' | 'carry' | 'isometric' | 'intervals',
+                  targetSets:   ex.sets.length,
+                  sets: {
+                    create: ex.sets.map((s, sIdx) => ({
+                      setNumber:             s.order ?? sIdx + 1,
+                      setType:               (s.setType as 'warmup' | 'working' | 'drop' | 'failure') ?? 'working',
+                      actualReps:            clampSetField(s.reps, 0, 9999),
+                      actualWeightKg:        clampSetField(s.weightKg, 0, 1000),
+                      actualDurationSeconds: clampSetField(s.durationSecs, 0, 86400),
+                      actualDistanceM:       clampSetField(s.distanceM, 0, 1_000_000),
+                      rpe:                   clampSetField(s.rpe, 1, 10) != null ? Math.round(clampSetField(s.rpe, 1, 10)!) : null,
+                      completed:             true,
+                      completedAt:           completedAt,
+                    })),
+                  },
+                }
+              }),
           },
         },
         select: { id: true, completedAt: true },

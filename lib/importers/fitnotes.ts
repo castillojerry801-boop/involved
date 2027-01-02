@@ -10,6 +10,9 @@
  * - No session grouping — all rows for the same date form one workout.
  * - Set order is inferred from row sequence per exercise per date.
  * - No set type — all sets treated as 'working'.
+ * - The same exercise appearing non-consecutively on the same date is treated as
+ *   a separate exercise entry (user may have done two distinct blocks of the same
+ *   movement separated by other exercises).
  */
 
 import { parseCsv, parseFloatField, parseIntField } from './csv-parser'
@@ -31,6 +34,8 @@ import {
 
 const REQUIRED_HEADERS = ['Date', 'Exercise', 'Category', 'Weight (KG)', 'Reps'] as const
 
+const LARGE_SESSION_EXERCISE_THRESHOLD = 8
+
 function parseFitNotesDate(raw: string): Date | null {
   if (!raw) return null
   const m = /^(\d{4}-\d{2}-\d{2})/.exec(raw.trim())
@@ -48,6 +53,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
   try {
     const result = parseCsv(csvText, MAX_ROWS)
     rows = result.rows
+    warnings.push(...result.warnings)
   } catch (err) {
     errors.push(err instanceof Error ? err.message : String(err))
     return { workouts: [], warnings, errors }
@@ -65,12 +71,13 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
   }
   if (errors.length) return { workouts: [], warnings, errors }
 
-  // Group by date (all exercises on the same date = one workout)
+  // Group by date. Within each date, track exercises in order.
+  // Non-consecutive appearances of the same exercise name create separate entries.
   const workoutMap = new Map<string, {
     date: Date
     categories: Set<string>
-    exercises: Map<string, ImportedExercise>
-    exerciseOrder: string[]
+    exercises: ImportedExercise[]    // ordered; may contain duplicate sourceName entries
+    lastExerciseName: string | null  // for consecutive tracking
   }>()
 
   for (let i = 0; i < rows.length; i++) {
@@ -104,19 +111,24 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
       workoutMap.set(dateStr, {
         date,
         categories: new Set(),
-        exercises: new Map(),
-        exerciseOrder: [],
+        exercises: [],
+        lastExerciseName: null,
       })
     }
     const workout = workoutMap.get(dateStr)!
 
     if (category) workout.categories.add(category)
 
-    if (!workout.exercises.has(exerciseName)) {
-      workout.exercises.set(exerciseName, { sourceName: exerciseName, sets: [] })
-      workout.exerciseOrder.push(exerciseName)
+    // Consecutive grouping: if same exercise as last row, append to current entry.
+    // If different (or first), create a new entry.
+    let exercise: ImportedExercise
+    if (workout.lastExerciseName === exerciseName && workout.exercises.length > 0) {
+      exercise = workout.exercises[workout.exercises.length - 1]
+    } else {
+      exercise = { sourceName: exerciseName, sets: [] }
+      workout.exercises.push(exercise)
     }
-    const exercise = workout.exercises.get(exerciseName)!
+    workout.lastExerciseName = exerciseName
 
     let weightKg: number | null = null
     const rawWeight = parseFloatField(weightRaw, 'Weight (KG)', warnings, rowNum)
@@ -160,8 +172,14 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
 
   const workouts: ImportedWorkout[] = []
   for (const [dateStr, wk] of workoutMap) {
-    const exerciseNames = wk.exerciseOrder
-    const exercises: ImportedExercise[] = exerciseNames.map(n => wk.exercises.get(n)!)
+    const exerciseNames = wk.exercises.map(e => e.sourceName)
+
+    // Warn if suspiciously many exercises on one date (possible merged sessions)
+    if (wk.exercises.length > LARGE_SESSION_EXERCISE_THRESHOLD) {
+      warnings.push(
+        `${dateStr}: ${wk.exercises.length} exercises on one date. FitNotes cannot distinguish multiple sessions on the same day — they are merged into one workout. Review for accuracy.`
+      )
+    }
 
     // Derive workout title from categories
     const catList = [...wk.categories]
@@ -171,7 +189,8 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
         ? `${catList.slice(0, 2).join(' & ')} Day`
         : `${dateStr} Workout`
 
-    const sourceId = workoutSourceId({ date: dateStr, name: '', exerciseNames })
+    const setCount = wk.exercises.reduce((n, e) => n + e.sets.length, 0)
+    const sourceId = workoutSourceId({ date: dateStr, name: '', exerciseNames, setCount })
 
     workouts.push({
       sourceId,
@@ -180,7 +199,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
       endedAt: null,
       durationSecs: null,
       notes: null,
-      exercises,
+      exercises: wk.exercises,
     })
   }
 
