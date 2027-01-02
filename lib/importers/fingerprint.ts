@@ -76,10 +76,10 @@ export function workoutContentHash(params: {
           .sort((a, b) => a.order - b.order)
           .map(s => ({
             order:    s.order,
-            w:        s.weightKg,
+            w:        s.weightKg   != null ? Math.round(s.weightKg   * 100) / 100 : null,
             r:        s.reps,
             dur:      s.durationSecs,
-            dist:     s.distanceM,
+            dist:     s.distanceM  != null ? Math.round(s.distanceM  * 100) / 100 : null,
             type:     s.setType,
             rpe:      s.rpe,
           })),

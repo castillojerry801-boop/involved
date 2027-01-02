@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { workoutContentHash } from '../../lib/importers/fingerprint'
+import { workoutContentHash, workoutSourceId } from '../../lib/importers/fingerprint'
 
 vi.mock('server-only', () => ({}))
 
@@ -95,8 +95,16 @@ function makeDeleteRequest(batchId: string) {
   })
 }
 
+// Server recomputes sourceId from format|rawSourceTimestamp|name — use the correct value here
+// so the server-side mismatch check doesn't reject this valid workout.
+const VALID_WORKOUT_SOURCE_ID = workoutSourceId({
+  source: 'hevy',
+  rawSourceTimestamp: '2024-06-01 09:00:00',
+  name: 'Push Day',
+})
+
 const VALID_WORKOUT = {
-  sourceId: 'abc1234567890abc',
+  sourceId: VALID_WORKOUT_SOURCE_ID,
   contentHash: 'client-supplied-hash-ignored',  // server recomputes — this value is ignored
   rawSourceTimestamp: '2024-06-01 09:00:00',
   title: 'Push Day',
@@ -242,7 +250,9 @@ describe('POST /api/training/import/batch — exercise ownership', () => {
 describe('POST /api/training/import/batch — date validation', () => {
   it('skips future-dated workouts without failing the whole batch', async () => {
     makeAuth()
-    const futureWorkout = { ...VALID_WORKOUT, sourceId: 'future123456789a', startedAt: '2099-01-01T00:00:00Z' }
+    const futureRawTs = '2099-01-01 00:00:00'
+    const futureSourceId = workoutSourceId({ source: 'hevy', rawSourceTimestamp: futureRawTs, name: 'Push Day' })
+    const futureWorkout = { ...VALID_WORKOUT, rawSourceTimestamp: futureRawTs, sourceId: futureSourceId, startedAt: '2099-01-01T00:00:00Z' }
     const res = await POST(makeRequest({ format: 'hevy', workouts: [futureWorkout] }))
     expect(res.status).toBe(201)
     const data = await res.json() as { skipped: number; errors: string[] }
@@ -595,5 +605,206 @@ describe('POST /api/training/import/batch — server-side content hash (Blocker 
     const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
     const data = await res.json() as { conflicts: string[] }
     expect(data.conflicts).toContain(VALID_WORKOUT.sourceId)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fix 3: rollback_partial is retryable; rolling_back chunks rejected
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('DELETE /api/training/import/batch/[batchId] — rollback_partial retryable', () => {
+  const batchId = 'batch-1'
+  const paramsStub = { params: Promise.resolve({ batchId }) }
+
+  it('allows DELETE on a rollback_partial batch (retry), transitions to rolling_back', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'rollback_partial' })
+    mockDb.workout.findMany.mockResolvedValue([{ id: 'w-remaining' }])
+    mockDeleteWorkout.mockResolvedValue({ ok: true })
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(200)
+    // Must have claimed with status in: [..., 'rollback_partial']
+    expect(mockDb.importBatch.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: { in: expect.arrayContaining(['rollback_partial']) } }),
+        data: { status: 'rolling_back' },
+      })
+    )
+    expect(mockDb.importBatch.update.mock.calls[0][0]).toMatchObject({
+      data: { status: 'rolled_back' },
+    })
+  })
+
+  it('allows DELETE on a stuck rolling_back batch (interrupted recovery)', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'rolling_back' })
+    mockDb.workout.findMany.mockResolvedValue([])
+    const req = makeDeleteRequest(batchId) as unknown as NextRequest
+    const res = await DELETE(req, paramsStub)
+    expect(res.status).toBe(200)
+    expect(mockDb.importBatch.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ status: { in: expect.arrayContaining(['rolling_back']) } }),
+        data: { status: 'rolling_back' },
+      })
+    )
+  })
+})
+
+describe('POST /api/training/import/batch — chunk during rollback rejected', () => {
+  it('returns 409 when continuing a rolling_back batch', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: 'batch-1', status: 'rolling_back' })
+    const res = await POST(makeRequest({ format: 'hevy', batchId: 'batch-1', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(409)
+    expect(mockDb.workout.create).not.toHaveBeenCalled()
+  })
+
+  it('returns 409 when continuing a rollback_partial batch', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: 'batch-1', status: 'rollback_partial' })
+    const res = await POST(makeRequest({ format: 'hevy', batchId: 'batch-1', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(409)
+    expect(mockDb.workout.create).not.toHaveBeenCalled()
+  })
+})
+
+describe('PATCH /api/training/import/batch/[batchId] — finalization during rollback', () => {
+  const batchId = 'batch-1'
+  const paramsStub = { params: Promise.resolve({ batchId }) }
+
+  it('returns 409 when finalizing a rolling_back batch', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'rolling_back' })
+    const res = await PATCH(makePatchRequest({ status: 'completed' }, batchId), paramsStub)
+    expect(res.status).toBe(409)
+  })
+
+  it('returns 409 when finalizing a rollback_partial batch', async () => {
+    makeAuth()
+    mockDb.importBatch.findFirst.mockResolvedValue({ id: batchId, status: 'rollback_partial' })
+    const res = await PATCH(makePatchRequest({ status: 'completed' }, batchId), paramsStub)
+    expect(res.status).toBe(409)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fix 6: Server-side sourceId verification
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('POST /api/training/import/batch — server-side sourceId verification', () => {
+  it('skips workouts with a tampered sourceId (mismatch) and reports an error', async () => {
+    makeAuth()
+    const manipulated = { ...VALID_WORKOUT, sourceId: 'ffffffffffffffff' }
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [manipulated] }))
+    expect(res.status).toBe(201)
+    const data = await res.json() as { imported: number; skipped: number; errors: string[] }
+    expect(data.imported).toBe(0)
+    expect(data.skipped).toBe(1)
+    expect(data.errors[0]).toMatch(/mismatch/i)
+    // Must not have written to DB
+    expect(mockDb.workout.create).not.toHaveBeenCalled()
+  })
+
+  it('accepts workouts where client sourceId matches server-computed value', async () => {
+    makeAuth()
+    // VALID_WORKOUT.sourceId was computed with workoutSourceId({source:'hevy',...}) above
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(201)
+    const data = await res.json() as { imported: number }
+    expect(data.imported).toBe(1)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fix 6: P2002 race — compare content hashes
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('POST /api/training/import/batch — P2002 race handling', () => {
+  it('counts P2002 as skipped (not error) when hashes match — true duplicate race', async () => {
+    makeAuth()
+    // findFirst returns null → no pre-check conflict; create throws P2002; then findFirst called again
+    mockDb.workout.findFirst
+      .mockResolvedValueOnce(null)                                                    // pre-check: no existing
+      .mockResolvedValueOnce({ importContentHash: VALID_WORKOUT_SERVER_HASH })        // P2002 race lookup: same hash
+    mockDb.workout.create.mockRejectedValue({ code: 'P2002' })
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(201)
+    const data = await res.json() as { imported: number; skipped: number; conflicts: string[] }
+    expect(data.imported).toBe(0)
+    expect(data.skipped).toBe(1)
+    expect(data.conflicts).toHaveLength(0)
+  })
+
+  it('flags P2002 as conflict when hashes differ — concurrent import with changed data', async () => {
+    makeAuth()
+    mockDb.workout.findFirst
+      .mockResolvedValueOnce(null)                                                    // pre-check: no existing
+      .mockResolvedValueOnce({ importContentHash: 'differenthashXXXX' })              // P2002 race lookup: different hash
+    mockDb.workout.create.mockRejectedValue({ code: 'P2002' })
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [VALID_WORKOUT] }))
+    expect(res.status).toBe(201)
+    const data = await res.json() as { imported: number; skipped: number; conflicts: string[] }
+    expect(data.imported).toBe(0)
+    expect(data.skipped).toBe(1)
+    expect(data.conflicts).toHaveLength(1)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fix 2: Empty/null nested exercises rejected before batch create
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('POST /api/training/import/batch — nested null/empty exercise validation', () => {
+  it('returns 400 when an exercise in the exercises array is null', async () => {
+    makeAuth()
+    const badWorkout = { ...VALID_WORKOUT, exercises: [null] }
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [badWorkout] }))
+    expect(res.status).toBe(400)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 when exercises array is empty', async () => {
+    makeAuth()
+    const emptyExercises = { ...VALID_WORKOUT, exercises: [] }
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [emptyExercises] }))
+    expect(res.status).toBe(400)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 when a set has non-integer reps', async () => {
+    makeAuth()
+    const badReps = {
+      ...VALID_WORKOUT,
+      exercises: [{ ...VALID_WORKOUT.exercises[0], sets: [{ order: 1, weightKg: 100, reps: 8.5, durationSecs: null, distanceM: null, rpe: null, notes: null, setType: 'working' }] }],
+    }
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [badReps] }))
+    expect(res.status).toBe(400)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 when a set has a string weightKg (non-finite numeric field)', async () => {
+    makeAuth()
+    // Note: JSON.stringify(Infinity) → null (silently dropped), so we use a string
+    // value which also fails the isFinite check and correctly survives serialization.
+    const badWeight = {
+      ...VALID_WORKOUT,
+      exercises: [{ ...VALID_WORKOUT.exercises[0], sets: [{ order: 1, weightKg: 'not-a-number', reps: 8, durationSecs: null, distanceM: null, rpe: null, notes: null, setType: 'working' }] }],
+    }
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [badWeight] }))
+    expect(res.status).toBe(400)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
+  })
+
+  it('returns 400 when set order is non-sequential', async () => {
+    makeAuth()
+    const badOrder = {
+      ...VALID_WORKOUT,
+      exercises: [{ ...VALID_WORKOUT.exercises[0], sets: [{ order: 2, weightKg: 100, reps: 8, durationSecs: null, distanceM: null, rpe: null, notes: null, setType: 'working' }] }],
+    }
+    const res = await POST(makeRequest({ format: 'hevy', workouts: [badOrder] }))
+    expect(res.status).toBe(400)
+    expect(mockDb.importBatch.create).not.toHaveBeenCalled()
   })
 })

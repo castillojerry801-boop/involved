@@ -9,8 +9,8 @@
  */
 'use client'
 
-import { useState, useRef, useCallback } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, useRef, useCallback, useEffect } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 import { Upload, CheckCircle, AlertTriangle, X, ChevronRight, RotateCcw, Loader2, Plus, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { ImportedWorkout } from '@/lib/importers/types'
@@ -65,6 +65,7 @@ const FORMAT_LABELS: Record<Format, { name: string; hint: string }> = {
 
 export default function ImportHistoryPage() {
   const router = useRouter()
+  const searchParams = useSearchParams()
 
   const [step, setStep]           = useState<Step>('format')
   const [format, setFormat]       = useState<Format | null>(null)
@@ -90,6 +91,20 @@ export default function ImportHistoryPage() {
   const [pickingFor, setPickingFor] = useState<string | null>(null)
 
   const fileRef = useRef<HTMLInputElement>(null)
+
+  // On mount: if URL contains ?batchId=..., show recovery UI.
+  useEffect(() => {
+    const urlBatchId = searchParams.get('batchId')
+    if (!urlBatchId || activeBatchId) return
+    // Show error step with recovery message so user can undo or view history
+    setActiveBatchId(urlBatchId)
+    setErrorMsg(
+      'An import was in progress when this page was last left. ' +
+      'Your workouts may have been partially saved. Roll back to undo, or view training history.'
+    )
+    setStep('error')
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const reset = useCallback(() => {
     setStep('format')
@@ -190,13 +205,26 @@ export default function ImportHistoryPage() {
         }),
       }))
 
-      setWorkouts(resolved)
       setResolutions(initialResolutions)
 
       if (needsReview.length > 0) {
+        setWorkouts(resolved)
         setReviewList(needsReview)
         setStep('review')
       } else {
+        // All exercises auto-confirmed — apply initialResolutions directly to workouts
+        // before advancing to confirm so that resolvedExerciseId is populated.
+        const fullyResolved: MatchedWorkout[] = resolved.map(w => ({
+          ...w,
+          exercises: w.exercises.map(ex => {
+            const res = initialResolutions.get(ex.sourceName)
+            if (res && res.action !== 'skipped') {
+              return { ...ex, resolvedExerciseId: res.resolvedExerciseId, resolvedName: res.resolvedName }
+            }
+            return ex
+          }),
+        }))
+        setWorkouts(fullyResolved)
         setStep('confirm')
       }
     } catch (err) {
@@ -297,7 +325,8 @@ export default function ImportHistoryPage() {
           errors?: string[]
         }
         batchId = data.batchId
-        // Persist batchId in state immediately so it survives unexpected interruptions
+        // Persist batchId in URL and state so it survives page reload
+        if (i === 0) router.replace(`/training/import-history?batchId=${batchId}`)
         setActiveBatchId(batchId)
         totalImported += data.imported
         totalSkipped  += data.skipped
@@ -306,7 +335,8 @@ export default function ImportHistoryPage() {
         if (data.errors?.length) allErrors.push(...data.errors)
       }
 
-      // Mark batch complete — check response.ok so failures surface to the user
+      // Mark batch complete — check response.ok so failures surface to the user.
+      // If finalization fails, do NOT show "done" — show an explicit partial-success state.
       if (batchId) {
         const patchRes = await fetch(`/api/training/import/batch/${batchId}`, {
           method: 'PATCH',
@@ -315,7 +345,16 @@ export default function ImportHistoryPage() {
         })
         if (!patchRes.ok) {
           const e = await patchRes.json().catch(() => ({})) as { error?: string }
-          allErrors.push(`Could not finalize batch: ${e.error ?? 'unknown error'}`)
+          // Workouts were saved but batch could not be finalized.
+          // Show error step so user can retry — do not claim success.
+          const detail = e.error ?? 'unknown error'
+          setActiveBatchId(batchId)
+          setErrorMsg(
+            `Your workouts were imported (${totalImported} added), but the import could not be marked as complete (${detail}). ` +
+            `Reload this page to review or undo the import.`
+          )
+          setStep('error')
+          return
         }
       }
 
@@ -759,6 +798,18 @@ export default function ImportHistoryPage() {
             <p className="text-xl font-black text-white">Import failed</p>
             {errorMsg && <p className="text-sm text-red-400">{errorMsg}</p>}
           </div>
+          <Button onClick={() => router.push('/training')} className="w-full">
+            View Training History
+          </Button>
+          {activeBatchId && (
+            <button
+              onClick={() => handleRollback(activeBatchId)}
+              className="flex items-center gap-1.5 w-full justify-center text-xs text-zinc-500 hover:text-red-400 transition-colors"
+            >
+              <RotateCcw className="size-3.5" />
+              Undo — roll back this import
+            </button>
+          )}
           <Button onClick={reset} variant="secondary" className="w-full">
             Start over
           </Button>

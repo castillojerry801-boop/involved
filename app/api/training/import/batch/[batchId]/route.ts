@@ -29,7 +29,9 @@ type Params = { params: Promise<{ batchId: string }> }
 const PATCH_TERMINAL_STATUSES = new Set(['completed', 'failed', 'rolled_back', 'rollback_partial', 'rolling_back'])
 
 // Statuses from which an owner-initiated DELETE rollback is accepted.
-const ROLLBACK_ALLOWED_STATUSES = ['processing', 'completed', 'failed']
+// rollback_partial: retry a partial rollback (DELETE cleans up remaining workouts)
+// rolling_back: recover a stuck/interrupted rollback (re-claim and resume)
+const ROLLBACK_ALLOWED_STATUSES = ['processing', 'completed', 'failed', 'rollback_partial', 'rolling_back']
 
 export async function DELETE(_req: NextRequest, { params }: Params) {
   const supabase = await createClient()
@@ -47,12 +49,6 @@ export async function DELETE(_req: NextRequest, { params }: Params) {
 
   if (batch.status === 'rolled_back') {
     return Response.json({ error: 'Batch is already rolled back.' }, { status: 409 })
-  }
-  if (batch.status === 'rollback_partial') {
-    return Response.json({ error: 'Batch rollback is partial — some workouts remain. Contact support.' }, { status: 409 })
-  }
-  if (batch.status === 'rolling_back') {
-    return Response.json({ error: 'Rollback is already in progress.' }, { status: 409 })
   }
 
   // Atomically claim the batch by transitioning to rolling_back.

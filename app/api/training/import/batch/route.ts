@@ -34,14 +34,14 @@ import { reconcilePRsForImportedWorkout } from '@/lib/training/pr-reconciliation
 import type { ImportedWorkout } from '@/lib/importers/types'
 import { isYmvId, isCustomExerciseId } from '@/lib/exercises/identity'
 import { verifyYmvIds } from '@/lib/ymove/resolver'
-import { workoutContentHash } from '@/lib/importers/fingerprint'
+import { workoutContentHash, workoutSourceId } from '@/lib/importers/fingerprint'
 
 const MAX_WORKOUTS_PER_CHUNK = 25
 const VALID_FORMATS = new Set(['hevy', 'strong', 'fitnotes'])
 const VALID_TRACKING_TYPES = new Set(['strength', 'bodyweight', 'assisted', 'cardio', 'carry', 'isometric', 'intervals'])
 
-// Terminal states — a batch in any of these cannot accept more workouts.
-const FINALIZED_STATUSES = new Set(['completed', 'failed', 'rolled_back'])
+// Terminal or rollback states — a batch in any of these cannot accept more workouts.
+const FINALIZED_STATUSES = new Set(['completed', 'failed', 'rolled_back', 'rolling_back', 'rollback_partial'])
 
 // Control-character stripping (keep printable ASCII and common Unicode; remove C0/C1 controls except tab/newline)
 const CONTROL_CHARS_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g
@@ -68,6 +68,95 @@ function clampSetField(value: unknown, min: number, max: number): number | null 
   if (!Number.isFinite(n)) return null
   if (n < min || n > max) return null
   return n
+}
+
+const VALID_SET_TYPES = new Set(['warm_up', 'working', 'drop_set', 'failure', 'warmup', 'drop', 'normal'])
+
+/**
+ * Pure synchronous validation of the full nested batch payload.
+ * Returns an error message string if invalid, null if valid.
+ * Must run before ANY database writes.
+ */
+function validateBatchPayload(workouts: unknown[]): string | null {
+  for (let i = 0; i < workouts.length; i++) {
+    const w = workouts[i]
+    if (w === null || typeof w !== 'object' || Array.isArray(w)) {
+      return `workouts[${i}] must be a workout object, got ${w === null ? 'null' : Array.isArray(w) ? 'array' : typeof w}.`
+    }
+    const wo = w as Record<string, unknown>
+    if (typeof wo.sourceId !== 'string' || !wo.sourceId) {
+      return `workouts[${i}].sourceId is required.`
+    }
+    if (!Array.isArray(wo.exercises) || (wo.exercises as unknown[]).length === 0) {
+      return `workouts[${i}].exercises must be a non-empty array.`
+    }
+    const exercises = wo.exercises as unknown[]
+    // Count non-skipped exercises
+    const nonSkipped = exercises.filter(ex => {
+      if (ex === null || typeof ex !== 'object') return false
+      const e = ex as Record<string, unknown>
+      return e.skipReason !== 'user_skipped' && typeof e.resolvedExerciseId === 'string'
+    })
+    // An empty exercises array or all-skipped workout would create an empty workout record
+    if (nonSkipped.length === 0 && exercises.length > 0) {
+      // All exercises are either unresolved-non-skipped or skipped → check for unresolved
+      for (let ei = 0; ei < exercises.length; ei++) {
+        const ex = exercises[ei]
+        if (ex === null || typeof ex !== 'object') {
+          return `workouts[${i}].exercises[${ei}] must be an object.`
+        }
+        const e = ex as Record<string, unknown>
+        if (e.skipReason !== 'user_skipped' && typeof e.resolvedExerciseId !== 'string') {
+          return `workouts[${i}].exercises[${ei}] has no resolvedExerciseId and is not marked as skipped.`
+        }
+      }
+    }
+    for (let ei = 0; ei < exercises.length; ei++) {
+      const ex = exercises[ei]
+      if (ex === null || typeof ex !== 'object') {
+        return `workouts[${i}].exercises[${ei}] must be an object.`
+      }
+      const e = ex as Record<string, unknown>
+      if (e.skipReason === 'user_skipped') continue  // skipped exercises need no set validation
+      if (!Array.isArray(e.sets) || (e.sets as unknown[]).length === 0) {
+        return `workouts[${i}].exercises[${ei}] must have at least one set.`
+      }
+      const sets = e.sets as unknown[]
+      for (let si = 0; si < sets.length; si++) {
+        const s = sets[si]
+        if (s === null || typeof s !== 'object') {
+          return `workouts[${i}].exercises[${ei}].sets[${si}] must be an object.`
+        }
+        const set = s as Record<string, unknown>
+        // Sequential 1-based order
+        const expectedOrder = si + 1
+        if (set.order !== expectedOrder) {
+          return `workouts[${i}].exercises[${ei}].sets[${si}].order must be ${expectedOrder}, got ${set.order}.`
+        }
+        // Valid set type
+        if (typeof set.setType !== 'string' || !VALID_SET_TYPES.has(set.setType)) {
+          return `workouts[${i}].exercises[${ei}].sets[${si}].setType "${set.setType}" is not valid.`
+        }
+        // Integer or null reps
+        if (set.reps !== null && set.reps !== undefined && !Number.isInteger(set.reps)) {
+          return `workouts[${i}].exercises[${ei}].sets[${si}].reps must be an integer or null.`
+        }
+        // Integer or null duration
+        if (set.durationSecs !== null && set.durationSecs !== undefined && !Number.isInteger(set.durationSecs)) {
+          return `workouts[${i}].exercises[${ei}].sets[${si}].durationSecs must be an integer or null.`
+        }
+        // Finite numeric or null weight
+        if (set.weightKg !== null && set.weightKg !== undefined && !Number.isFinite(set.weightKg as number)) {
+          return `workouts[${i}].exercises[${ei}].sets[${si}].weightKg must be a finite number or null.`
+        }
+        // Finite numeric or null distance
+        if (set.distanceM !== null && set.distanceM !== undefined && !Number.isFinite(set.distanceM as number)) {
+          return `workouts[${i}].exercises[${ei}].sets[${si}].distanceM must be a finite number or null.`
+        }
+      }
+    }
+  }
+  return null
 }
 
 /**
@@ -147,22 +236,10 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: `Send at most ${MAX_WORKOUTS_PER_CHUNK} workouts per request.` }, { status: 400 })
   }
 
-  // Validate every item in the workouts array before creating the batch or performing any writes.
-  // Reject null/non-object items immediately — downstream code accesses .exercises unconditionally.
-  for (let i = 0; i < (body.workouts as unknown[]).length; i++) {
-    const item = (body.workouts as unknown[])[i]
-    if (item === null || typeof item !== 'object' || Array.isArray(item)) {
-      return Response.json(
-        { error: `workouts[${i}] must be a workout object, got ${item === null ? 'null' : typeof item}.` },
-        { status: 400 },
-      )
-    }
-    if (!Array.isArray((item as Record<string, unknown>).exercises)) {
-      return Response.json(
-        { error: `workouts[${i}]: exercises must be an array.` },
-        { status: 400 },
-      )
-    }
+  // Full nested payload validation before any DB writes.
+  const payloadError = validateBatchPayload(body.workouts as unknown[])
+  if (payloadError) {
+    return Response.json({ error: payloadError }, { status: 400 })
   }
 
   // Collect and validate all resolvedExerciseIds across the entire batch before writing anything.
@@ -235,8 +312,20 @@ export async function POST(req: NextRequest) {
       continue
     }
 
-    // Recompute content hash server-side to prevent clients from supplying a fake hash
-    // that would bypass conflict detection or falsely claim deduplication.
+    // Recompute sourceId server-side from the same inputs the client used.
+    // If the client's submitted sourceId doesn't match, it was manipulated — reject it.
+    const serverSourceId = workoutSourceId({
+      source: format,
+      rawSourceTimestamp: typeof w.rawSourceTimestamp === 'string' ? w.rawSourceTimestamp : '',
+      name: w.title ?? '',
+    })
+    if (w.sourceId !== serverSourceId) {
+      batchErrors.push(`Workout "${w.title ?? w.sourceId}": sourceId mismatch — skipped.`)
+      skipped++
+      continue
+    }
+
+    // Recompute content hash server-side (float fields normalized to 2dp).
     const serverContentHash = workoutContentHash({
       rawSourceTimestamp: typeof w.rawSourceTimestamp === 'string' ? w.rawSourceTimestamp : '',
       name: w.title ?? '',
@@ -247,7 +336,7 @@ export async function POST(req: NextRequest) {
     // Same sourceId + same contentHash → true duplicate, skip silently.
     // Same sourceId + different contentHash → data changed, flag as conflict for user review.
     const existing = await prisma.workout.findFirst({
-      where: { userId: user.id, importSourceId: w.sourceId },
+      where: { userId: user.id, importSourceId: serverSourceId },
       select: { id: true, importContentHash: true },
     })
     if (existing) {
@@ -265,7 +354,7 @@ export async function POST(req: NextRequest) {
         data: {
           userId:            user.id,
           importBatchId:     batchId,
-          importSourceId:    w.sourceId,
+          importSourceId:    serverSourceId,
           importContentHash: serverContentHash,
           title,
           notes:           w.notes ? w.notes.slice(0, 10000).replace(CONTROL_CHARS_RE, '') : null,
@@ -325,9 +414,17 @@ export async function POST(req: NextRequest) {
 
       imported++
     } catch (err: unknown) {
-      // P2002: unique constraint (import dedup) — should not reach here given the pre-check above,
-      // but guard defensively in case of a race between two concurrent imports of the same workout.
+      // P2002: unique constraint (import dedup) — race between two concurrent imports.
+      // Look up the existing workout's contentHash: same hash = true duplicate (skip);
+      // different hash = data changed (conflict requiring user review).
       if (err && typeof err === 'object' && 'code' in err && err.code === 'P2002') {
+        const raceExisting = await prisma.workout.findFirst({
+          where: { userId: user.id, importSourceId: serverSourceId },
+          select: { importContentHash: true },
+        })
+        if (raceExisting?.importContentHash && raceExisting.importContentHash !== serverContentHash) {
+          conflicts.push(serverSourceId)
+        }
         skipped++
       } else {
         batchErrors.push(`Workout "${w.title ?? w.sourceId}": import failed.`)
