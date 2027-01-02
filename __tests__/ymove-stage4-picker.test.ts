@@ -223,7 +223,8 @@ describe('GET /api/training/exercises/ymove — eqFamily filter', () => {
     mockFindMany.mockResolvedValue([barbellRow, dumbbellRow])
     const res  = await getYmove(ymoveReq())
     const body = await res.json() as { items: { name: string }[] }
-    expect(body.items).toHaveLength(2)
+    expect(body.items.filter(item => (item as { source?: string }).source === 'ymove')).toHaveLength(2)
+    expect(body.items.filter(item => (item as { source?: string }).source === 'involved').length).toBeGreaterThan(0)
   })
 
   it('returns empty items when eqFamily matches nothing', async () => {
@@ -264,5 +265,36 @@ describe('GET /api/training/exercises/ymove — duplicate exclusion', () => {
     await getYmove(ymoveReq())
     const callArg = mockFindMany.mock.calls[0][0] as { where: Record<string, unknown> }
     expect(callArg.where).toMatchObject({ NOT: { curationStatus: 'duplicate' } })
+  })
+})
+
+describe('Agility and sports performance browse', () => {
+  const OLD_ENV = process.env
+  beforeEach(() => {
+    process.env = { ...OLD_ENV, YMOVE_CATALOG_ENABLED: 'true' }
+    _resetMovementCacheForTest()
+    mockFindMany.mockClear()
+    mockCount.mockResolvedValue(1)
+  })
+  afterEach(() => { process.env = OLD_ENV; _resetMovementCacheForTest() })
+
+  it.each<Record<string, string>>([{ movement: 'fam_agility' }, { q: 'sports performance' }])(
+    'includes first-party skips and provider sprint for %j',
+    async params => {
+      const row = makeRow({ name: 'Sprint', equipment: 'bodyweight', category: 'Cardio' })
+      mockFindMany.mockResolvedValue([row])
+      const res = await getYmove(ymoveReq(params))
+      const { items } = await res.json() as { items: { id: string; name: string }[] }
+      expect(items.map(ex => ex.name)).toEqual(expect.arrayContaining(['A-Skip', 'B-Skip', 'Power Skip', 'Sprint']))
+      expect(new Set(items.map(ex => ex.id)).size).toBe(items.length)
+      expect(mockFindMany.mock.calls.at(-1)?.[0].where.ymoveId.in).toContain(row.ymoveId)
+    },
+  )
+
+  it('intersects the sports keyword with a selected nonathletic family', async () => {
+    mockFindMany.mockResolvedValue([makeRow()])
+    const res = await getYmove(ymoveReq({ q: 'sports performance', movement: 'fam_squat' }))
+    const { items } = await res.json() as { items: unknown[] }
+    expect(items).toHaveLength(0)
   })
 })

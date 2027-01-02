@@ -31,21 +31,14 @@ import {
   validDuration,
 } from './types'
 import { workoutSourceId, workoutContentHash } from './fingerprint'
+import { parseExportDate } from './export-date'
 
 const REQUIRED_HEADERS = ['Date', 'Exercise', 'Category', 'Weight (KG)', 'Reps'] as const
 
 const LARGE_SESSION_EXERCISE_THRESHOLD = 8
 
-function parseFitNotesDate(raw: string): Date | null {
-  if (!raw) return null
-  const m = /^(\d{4}-\d{2}-\d{2})/.exec(raw.trim())
-  if (!m) return null
-  const d = new Date(m[1] + 'T00:00:00')
-  return isNaN(d.getTime()) ? null : d
-}
-
 export function parse(csvText: string, options: ParseOptions): ParseResult {
-  void options  // FitNotes always exports kg
+  // FitNotes always exports kg; timezone is still needed for calendar dates.
   const warnings: string[] = []
   const errors: string[] = []
 
@@ -95,7 +88,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
 
     if (!rawDate && !exerciseName) continue
 
-    const date = parseFitNotesDate(rawDate)
+    const date = parseExportDate(rawDate, options.timezone)
     if (!date) {
       warnings.push(`Row ${rowNum}: unrecognized date "${rawDate}" — row skipped.`)
       continue

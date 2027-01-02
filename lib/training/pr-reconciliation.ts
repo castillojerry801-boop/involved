@@ -11,7 +11,7 @@
  */
 
 import 'server-only'
-import type { PrismaClient, PRMetric } from '@prisma/client'
+import type { PrismaClient, Prisma, PRMetric } from '@prisma/client'
 import { estimated1RM, isValid1RMEstimate } from '@/lib/training/one-rm'
 
 interface SetRow {
@@ -33,7 +33,7 @@ export async function reconcilePRsForImportedWorkout(
   workoutId: string,
   workoutCompletedAt: Date,
   userId: string,
-  db: PrismaClient,
+  db: PrismaClient | Prisma.TransactionClient,
 ): Promise<{ prCount: number }> {
   const exercises = await db.workoutExercise.findMany({
     where: { workoutId },
@@ -56,8 +56,12 @@ export async function reconcilePRsForImportedWorkout(
 
   let prCount = 0
 
+  // FitNotes may contain multiple blocks of the same exercise in one workout.
+  const grouped = new Map<string, (typeof exercises)[number]['sets']>()
   for (const exercise of exercises) {
-    const { exerciseId, sets } = exercise
+    grouped.set(exercise.exerciseId, [...(grouped.get(exercise.exerciseId) ?? []), ...exercise.sets])
+  }
+  for (const [exerciseId, sets] of grouped) {
     if (!sets.length) continue
 
     // Fetch existing all-time bests for this exercise once

@@ -790,6 +790,9 @@ model ImportBatch {
   importedCount  Int       @default(0) @map("imported_count")
   skippedCount   Int       @default(0) @map("skipped_count")
   errorCount     Int       @default(0) @map("error_count")
+  nextChunk      Int       @default(0) @map("next_chunk")
+  lastChunkHash  String?   @map("last_chunk_hash") @db.VarChar(64)
+  lastChunkResult Json?    @map("last_chunk_result")
   errors         Json?
   createdAt      DateTime  @default(now()) @map("created_at")
   completedAt    DateTime? @map("completed_at")

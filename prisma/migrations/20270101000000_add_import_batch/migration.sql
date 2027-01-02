@@ -16,6 +16,9 @@ CREATE TABLE IF NOT EXISTS "import_batches" (
   "imported_count" INTEGER      NOT NULL DEFAULT 0,
   "skipped_count"  INTEGER      NOT NULL DEFAULT 0,
   "error_count"    INTEGER      NOT NULL DEFAULT 0,
+  "next_chunk"     INTEGER      NOT NULL DEFAULT 0,
+  "last_chunk_hash" VARCHAR(64),
+  "last_chunk_result" JSONB,
   "errors"         JSONB,
   "created_at"     TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
   "completed_at"   TIMESTAMPTZ,
@@ -31,9 +34,12 @@ ALTER TABLE "import_batches" ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY "import_batches: users own data"
   ON "import_batches"
-  FOR ALL
-  USING (user_id = auth.uid())
-  WITH CHECK (user_id = auth.uid());
+  FOR SELECT
+  USING (user_id = auth.uid());
+
+-- Only the server role may mutate lifecycle/receipt state; client REST writes
+-- must not bypass the transaction protocol.
+REVOKE INSERT, UPDATE, DELETE ON "import_batches" FROM anon, authenticated;
 
 -- 3. Add import columns to workouts (additive only — nullable, no default change)
 ALTER TABLE "workouts" ADD COLUMN IF NOT EXISTS "import_batch_id" TEXT;

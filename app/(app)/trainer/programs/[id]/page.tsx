@@ -4,6 +4,9 @@ import { use, useEffect, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { ArrowLeft, Users, Trash2, ChevronDown, ChevronUp, Loader2 } from 'lucide-react'
+import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
+import { distanceLabel } from '@/lib/training/distance'
+import { defaultAthleticDistanceUnit } from '@/lib/training/athletic-classification'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
 import { Badge } from '@/components/ui/badge'
 import { WorkoutReuseButton } from '@/components/training/WorkoutReuseButton'
@@ -13,6 +16,8 @@ interface ProgramSet {
   targetRepsMin?: number
   targetRepsMax?: number
   targetWeightKg?: number
+  targetDistanceM?: number | string | null
+  targetDurationSeconds?: number | null
   restSeconds?:   number
 }
 
@@ -56,6 +61,7 @@ export default function TrainerProgramDetailPage({ params }: { params: Promise<{
   const { id }   = use(params)
   const router    = useRouter()
   const { unit, toDisplay } = useWeightUnit()
+  const { unit: preferredDistanceUnit } = useDistanceUnit()
   const [program, setProgram]       = useState<TrainerProgram | null>(null)
   const [clients, setClients]       = useState<Client[]>([])
   const [loading, setLoading]       = useState(true)
@@ -227,7 +233,7 @@ export default function TrainerProgramDetailPage({ params }: { params: Promise<{
                     </div>
                     <div className="space-y-1">
                       {ex.sets.map(s => (
-                        <div key={s.setNumber} className="flex gap-4 text-xs text-zinc-500">
+                        <div key={s.setNumber} className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-500">
                           <span className="text-zinc-400 w-5">#{s.setNumber}</span>
                           {(s.targetRepsMin || s.targetRepsMax) && (
                             <span>
@@ -235,7 +241,9 @@ export default function TrainerProgramDetailPage({ params }: { params: Promise<{
                             </span>
                           )}
                           {s.targetWeightKg != null && <span>{toDisplay(s.targetWeightKg)} {unit}</span>}
-                          {s.restSeconds && <span>{s.restSeconds}s rest</span>}
+                          {s.targetDurationSeconds != null && <span>{s.targetDurationSeconds}s</span>}
+                          {s.targetDistanceM != null && <span>{distanceLabel(s.targetDistanceM,defaultAthleticDistanceUnit(ex.exerciseName ?? undefined,ex.trackingType,preferredDistanceUnit))}</span>}
+                          {s.restSeconds != null && <span>{s.restSeconds}s rest</span>}
                         </div>
                       ))}
                     </div>

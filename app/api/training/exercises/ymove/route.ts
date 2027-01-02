@@ -6,6 +6,9 @@ import { formatYmvId } from '@/lib/exercises/identity'
 import { exerciseAliasQueries } from '@/lib/exercises/workout-aliases'
 import { classifyYmoveExercise } from '@/lib/ymove/classify'
 import { ymoveEquipmentForGym } from '@/lib/training/gym-equipment'
+import { searchAthleticExercises } from '@/lib/exercises/athletic'
+import { athleticProfile, athleticTrackingType, normalizeAthleticName } from '@/lib/training/athletic-classification'
+import { normalizeYmoveEquipment } from '@/lib/ymove/hierarchy-scorer'
 
 // Reverse of YMOVE_EQ_MAP in lib/ymove/hierarchy-scorer.ts.
 // Maps each EqFamily value back to the raw equipment strings that produce it.
@@ -42,14 +45,14 @@ const MAX_LIMIT = 100
 // Cache structure: ymoveId → movementFamilyId | null
 
 interface MovementCache {
-  map: Map<string, string | null>
+  map: Map<string, string[]>
   loadedAt: number
 }
 
 let movementCache: MovementCache | null = null
 const MOVEMENT_CACHE_TTL_MS = 5 * 60 * 1000 // 5 minutes
 
-async function getMovementFamilyMap(): Promise<Map<string, string | null>> {
+async function getMovementFamilyMap(): Promise<Map<string, string[]>> {
   if (movementCache && Date.now() - movementCache.loadedAt < MOVEMENT_CACHE_TTL_MS) {
     return movementCache.map
   }
@@ -57,10 +60,10 @@ async function getMovementFamilyMap(): Promise<Map<string, string | null>> {
     where: { NOT: { curationStatus: 'duplicate' } },
     select: { ymoveId: true, name: true, equipment: true, category: true },
   })
-  const map = new Map<string, string | null>()
+  const map = new Map<string, string[]>()
   for (const r of rows) {
     const cls = classifyYmoveExercise({ name: r.name, equipment: r.equipment, category: r.category })
-    map.set(r.ymoveId, cls.movementFamilyId)
+    map.set(r.ymoveId, cls.movementFamilyIds ?? (cls.movementFamilyId ? [cls.movementFamilyId] : []))
   }
   movementCache = { map, loadedAt: Date.now() }
   return map
@@ -110,9 +113,13 @@ export async function GET(req: NextRequest) {
   }
 
   const sp         = req.nextUrl.searchParams
-  const q          = (sp.get('q') ?? '').trim()
+  const rawQuery   = (sp.get('q') ?? '').trim()
+  const sportsQuery = /^sports?[-\s]+performance$/i.test(rawQuery)
+  const q          = sportsQuery ? '' : rawQuery
   const equipment  = (sp.get('equipment') ?? '').trim()
-  const movement   = (sp.get('movement') ?? '').trim()
+  const requestedMovement = (sp.get('movement') ?? '').trim()
+  // Treat the former filter label as a search keyword, intersecting it with any selected family.
+  const movement   = requestedMovement || (sportsQuery ? 'fam_sports_performance' : '')
   const eqFamily   = (sp.get('eqFamily') ?? '').trim()
   // Comma-separated EqFamily values for multi-family profile filtering
   const eqFamilies = (sp.get('eqFamilies') ?? '').split(',').map(s => s.trim()).filter(Boolean)
@@ -158,21 +165,41 @@ export async function GET(req: NextRequest) {
   // Movement filter: translate to ymoveId IN (matchingIds) so both count() and
   // findMany() operate on the correct filtered set. This gives accurate total/pages
   // and eliminates the over-fetch + client-dedup workaround.
+  let providerMatches = true
   if (movement) {
     const movMap = await getMovementFamilyMap()
     const matchingIds: string[] = []
     for (const [id, fam] of movMap) {
-      if (fam === movement) matchingIds.push(id)
+      if (fam.includes(movement) && (!sportsQuery || fam.includes('fam_sports_performance'))) matchingIds.push(id)
     }
-    if (matchingIds.length === 0) {
-      return NextResponse.json({ items: [], total: 0, page, limit, pages: 0 })
-    }
+    providerMatches = matchingIds.length > 0
     where.ymoveId = { in: matchingIds }
   }
 
-  const [total, rows] = await Promise.all([
-    prisma.ymoveExerciseCatalog.count({ where }),
-    prisma.ymoveExerciseCatalog.findMany({
+  // First-party athletic drills are global, stable IDs, not fake YMove records.
+  // For relevant searches/filters include them ahead of provider rows; the unfiltered
+  // default catalog keeps its existing order, with originals at the end.
+  const originals = searchAthleticExercises({ q, movement: movement || undefined, equipment: equipment || undefined, gymEquipment })
+    .filter(ex => !sportsQuery || athleticProfile(ex.name)?.sports)
+    .filter(ex => (!eqFamily || normalizeYmoveEquipment(ex.equipment) === eqFamily)
+      && (!eqFamilies.length || eqFamilies.includes(normalizeYmoveEquipment(ex.equipment) ?? '')))
+    .map(ex => ({
+      ...ex,
+      source: 'involved' as const,
+      movementFamilyId: athleticProfile(ex.name)?.family ?? null,
+      eqFamily: normalizeYmoveEquipment(ex.equipment),
+      hasVideo: false,
+      thumbnailMediaId: null,
+      variations: [],
+      classification: { movementClass: 'cardio_conditioning', movementSubclass: classifyYmoveExercise({ name: ex.name, equipment: ex.equipment, category: null }).movementSubclass, eqSource: 'raw', confidence: 'high' },
+    }))
+  const prefix = Boolean(q || movement || equipment || eqFamily || eqFamilies.length)
+  const originalPage = prefix ? originals.slice(offset, offset + limit) : []
+  const dbOffset = prefix ? Math.max(0, offset - originals.length) : offset
+  const dbLimit = limit - originalPage.length
+  const [providerTotal, rows] = await Promise.all([
+    providerMatches ? prisma.ymoveExerciseCatalog.count({ where }) : Promise.resolve(0),
+    !providerMatches || dbLimit === 0 ? Promise.resolve([]) : prisma.ymoveExerciseCatalog.findMany({
       where,
       select: {
         ymoveId:           true,
@@ -184,8 +211,8 @@ export async function GET(req: NextRequest) {
         hasVideo:          true,
       },
       orderBy: { name: 'asc' },
-      skip:    offset,
-      take:    limit,
+      skip:    dbOffset,
+      take:    dbLimit,
     }),
   ])
 
@@ -200,16 +227,18 @@ export async function GET(req: NextRequest) {
       // Safety nets: post-filters catch discrepancies between SQL mapping and the
       // classifier, and also enforce correctness in environments where the WHERE
       // clause is not applied (e.g. mocked tests).
-      if (movement && cls.movementFamilyId !== movement) return null
+      if (movement && !(cls.movementFamilyIds ?? [cls.movementFamilyId]).includes(movement as never)) return null
+      if (sportsQuery && !athleticProfile(row.name, row.category)?.sports) return null
       if (eqFamily && cls.eqFamily !== eqFamily) return null
       if (eqFamilies.length > 0 && !eqFamilies.includes(cls.eqFamily ?? '')) return null
 
       return {
         id:               formatYmvId(row.ymoveId),
         name:             row.name,
-        bodyPart:         muscleGroupToBodyPart(row.primaryMuscleGroup),
+        bodyPart:         athleticProfile(row.name, row.category)?.family === 'fam_running' ? 'cardio' : muscleGroupToBodyPart(row.primaryMuscleGroup),
         equipment:        row.equipment ?? 'unknown',
-        target:           row.primaryMuscleGroup ?? 'unknown',
+        target:           athleticProfile(row.name, row.category)?.family === 'fam_running' ? 'cardio' : row.primaryMuscleGroup ?? 'unknown',
+        trackingType:     athleticTrackingType(row.name, row.category, row.equipment),
         secondaryMuscles: [] as string[],
         instructions:     [] as string[],
         description:      '',
@@ -231,8 +260,13 @@ export async function GET(req: NextRequest) {
     })
     .filter(Boolean)
 
+  // Exact name matches outrank incidental substring matches on the current page.
+  const suffix = !prefix ? originals.slice(Math.max(0, offset - providerTotal), Math.max(0, offset - providerTotal) + Math.max(0, limit - Math.max(0, providerTotal - offset))) : []
+  const total = providerTotal + originals.length
+  const combined = [...originalPage, ...items, ...suffix]
+  if (q) combined.sort((a, b) => Number(normalizeAthleticName(b!.name) === normalizeAthleticName(q)) - Number(normalizeAthleticName(a!.name) === normalizeAthleticName(q)))
   return NextResponse.json({
-    items,
+    items: combined,
     total,
     page,
     limit,

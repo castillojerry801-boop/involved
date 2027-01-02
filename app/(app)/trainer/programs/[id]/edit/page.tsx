@@ -16,7 +16,13 @@ interface LoadedSet {
   setNumber:      number
   targetRepsMin?: number | null
   targetRepsMax?: number | null
-  targetWeightKg?: number | null
+  targetWeightKg?: number | string | null
+  targetDistanceM?: number | string | null
+  targetDurationSeconds?: number | null
+  setType?: import('@/components/trainer/ProgramBuilderForm').SetDraft['setType']
+  targetWeightPercent?: number | null
+  targetRir?: number | null
+  notes?: string | null
   restSeconds?:   number | null
 }
 
@@ -68,7 +74,13 @@ function programToDayDrafts(program: LoadedProgram): DayDraft[] {
         setNumber:      s.setNumber,
         targetRepsMin:  s.targetRepsMin ?? undefined,
         targetRepsMax:  s.targetRepsMax ?? undefined,
-        targetWeightKg: s.targetWeightKg ?? undefined,
+        targetWeightKg: s.targetWeightKg != null ? Number(s.targetWeightKg) : undefined,
+        targetDistanceM: s.targetDistanceM != null ? Number(s.targetDistanceM) : undefined,
+        targetDurationSeconds: s.targetDurationSeconds ?? undefined,
+        setType: s.setType,
+        targetWeightPercent: s.targetWeightPercent ?? undefined,
+        targetRir: s.targetRir ?? undefined,
+        notes: s.notes ?? undefined,
         restSeconds:    s.restSeconds ?? undefined,
       })),
     })),

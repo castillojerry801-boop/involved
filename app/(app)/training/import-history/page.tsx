@@ -3,14 +3,14 @@
  *
  * Steps: format → upload → preview → matching → review → confirm → importing → done | error
  *
- * Tested manually in Chrome (mobile viewport) and Safari desktop.
+ * Manual device verification required before release.
  * Golden path: Hevy CSV with 3 workouts, all exercises resolved.
  * Edge cases: unmatched exercises, custom exercise creation, rollback.
  */
 'use client'
 
 import { useState, useRef, useCallback, useEffect } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
+import { useRouter } from 'next/navigation'
 import { Upload, CheckCircle, AlertTriangle, X, ChevronRight, RotateCcw, Loader2, Plus, Search } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { ImportedWorkout } from '@/lib/importers/types'
@@ -19,6 +19,7 @@ import { parse as parseHevy }     from '@/lib/importers/hevy'
 import { parse as parseStrong }   from '@/lib/importers/strong'
 import { parse as parseFitnotes } from '@/lib/importers/fitnotes'
 import ExercisePicker from '@/components/training/ExercisePicker'
+import { applyResolutions, makeChunks, canFinalize, type RecoveryBatch, type ExerciseResolution } from '@/lib/importers/wizard-logic'
 
 type Format = 'hevy' | 'strong' | 'fitnotes'
 type WeightUnit = 'kg' | 'lbs'
@@ -50,13 +51,6 @@ interface BatchSummary {
   errors: string[]
 }
 
-/** Per-exercise resolution chosen during the review step. */
-interface ExerciseResolution {
-  action: 'confirmed' | 'skipped' | 'created'
-  resolvedExerciseId?: string
-  resolvedName?: string
-}
-
 const FORMAT_LABELS: Record<Format, { name: string; hint: string }> = {
   hevy:     { name: 'Hevy',     hint: 'Export from Hevy: Profile → Settings → Export Workout Data' },
   strong:   { name: 'Strong',   hint: 'Export from Strong: Settings → Export Workout Data' },
@@ -65,7 +59,6 @@ const FORMAT_LABELS: Record<Format, { name: string; hint: string }> = {
 
 export default function ImportHistoryPage() {
   const router = useRouter()
-  const searchParams = useSearchParams()
 
   const [step, setStep]           = useState<Step>('format')
   const [format, setFormat]       = useState<Format | null>(null)
@@ -91,22 +84,46 @@ export default function ImportHistoryPage() {
   const [pickingFor, setPickingFor] = useState<string | null>(null)
 
   const fileRef = useRef<HTMLInputElement>(null)
+  const busy = useRef(false)
+  const [recovering, setRecovering] = useState(false)
+  const [recovery, setRecovery] = useState<RecoveryBatch | null>(null)
+  const [recent, setRecent] = useState<RecoveryBatch[]>([])
+  const plan = useRef<{ batchId: string; chunks: MatchedWorkout[][]; index: number; result: BatchSummary; initialized: boolean } | null>(null)
 
-  // On mount: if URL contains ?batchId=..., show recovery UI.
-  useEffect(() => {
-    const urlBatchId = searchParams.get('batchId')
-    if (!urlBatchId || activeBatchId) return
-    // Show error step with recovery message so user can undo or view history
-    setActiveBatchId(urlBatchId)
-    setErrorMsg(
-      'An import was in progress when this page was last left. ' +
-      'Your workouts may have been partially saved. Roll back to undo, or view training history.'
-    )
+  async function recoverBatch(id: string) {
+    setActiveBatchId(id)
     setStep('error')
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    setRecovering(true)
+    setRecovery(null)
+    setErrorMsg(null)
+    try {
+      const response = await fetch(`/api/training/import/batch/${encodeURIComponent(id)}`, { cache: 'no-store' })
+      if (!response.ok) throw new Error(response.status === 404 ? 'No saved import was found for this ID.' : 'Unable to verify the saved import. Please retry.')
+      const { batch } = await response.json() as { batch: RecoveryBatch }
+      setRecovery(batch)
+    } catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Unable to verify import.') }
+    finally { setRecovering(false) }
+  }
+
+  function rememberBatch(id: string | null) {
+    const url = new URL(window.location.href)
+    if (id) url.searchParams.set('batchId', id)
+    else url.searchParams.delete('batchId')
+    window.history.replaceState(window.history.state, '', url)
+  }
+
+  useEffect(() => {
+    const id = new URL(window.location.href).searchParams.get('batchId')
+    if (id) void recoverBatch(id)
+    else void fetch('/api/training/import/batch', { cache: 'no-store' })
+      .then(async r => { if (r.ok) setRecent((await r.json()).batches) })
+      .catch(() => {})
   }, [])
 
   const reset = useCallback(() => {
+    rememberBatch(null)
+    plan.current = null
+    setRecovery(null)
     setStep('format')
     setFormat(null)
     setUnit('kg')
@@ -123,6 +140,7 @@ export default function ImportHistoryPage() {
     setSummary(null)
     setErrorMsg(null)
     setPickingFor(null)
+    void fetch('/api/training/import/batch', { cache: 'no-store' }).then(async r => { if (r.ok) setRecent((await r.json()).batches) }).catch(() => {})
   }, [])
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
@@ -134,11 +152,12 @@ export default function ImportHistoryPage() {
       return
     }
 
+    setParseErrors([])
     setFileName(file.name)
     const reader = new FileReader()
     reader.onload = (evt) => {
       const text = evt.target?.result as string
-      if (!text) { setParseErrors(['Could not read file.']); return }
+      if (!text || text.includes('\0')) { setParseErrors(['Could not read a valid CSV file.']); return }
 
       const opts = { weightUnit, timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }
       let result
@@ -155,6 +174,7 @@ export default function ImportHistoryPage() {
 
       const { workouts: parsed, warnings: w, errors: e } = result!
       if (e.length) { setParseErrors(e); return }
+      if (!parsed.length || parsed.length > 5000) { setParseErrors(['Import between 1 and 5,000 workouts per file.']); return }
       setWarnings(w.slice(0, 50))
       setWorkouts(parsed as MatchedWorkout[])
       setStep('preview')
@@ -167,14 +187,15 @@ export default function ImportHistoryPage() {
     setStep('matching')
     const names = [...new Set(workouts.flatMap(w => w.exercises.map(ex => ex.sourceName)))]
     try {
+      const matches: Record<string, { kind: MatchKind; candidates: MatchCandidate[] }> = Object.create(null)
+      for (let offset = 0; offset < names.length; offset += 500) {
       const res = await fetch('/api/training/import/resolve-exercises', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ names }),
+        body: JSON.stringify({ names: names.slice(offset, offset + 500) }),
       })
       if (!res.ok) throw new Error('Exercise matching failed.')
-      const { matches } = await res.json() as {
-        matches: Record<string, { kind: MatchKind; candidates: MatchCandidate[] }>
+      Object.assign(matches, (await res.json()).matches)
       }
 
       const needsReview: string[] = []
@@ -184,7 +205,7 @@ export default function ImportHistoryPage() {
         ...w,
         exercises: w.exercises.map(ex => {
           const m = matches[ex.sourceName] ?? { kind: 'none' as const, candidates: [] }
-          if (m.kind === 'exact' || m.kind === 'alias') {
+          if ((m.kind === 'exact' || m.kind === 'alias') && m.candidates.length === 1 && m.candidates[0].confidence >= 0.85) {
             // Unambiguous match — auto-confirm
             initialResolutions.set(ex.sourceName, {
               action: 'confirmed',
@@ -197,7 +218,7 @@ export default function ImportHistoryPage() {
           }
           return {
             ...ex,
-            matchKind: m.kind,
+            matchKind: m.candidates.length && needsReview.includes(ex.sourceName) ? 'ambiguous' : m.kind,
             candidates: m.candidates,
             resolvedExerciseId: undefined,
             resolvedName: undefined,
@@ -214,17 +235,7 @@ export default function ImportHistoryPage() {
       } else {
         // All exercises auto-confirmed — apply initialResolutions directly to workouts
         // before advancing to confirm so that resolvedExerciseId is populated.
-        const fullyResolved: MatchedWorkout[] = resolved.map(w => ({
-          ...w,
-          exercises: w.exercises.map(ex => {
-            const res = initialResolutions.get(ex.sourceName)
-            if (res && res.action !== 'skipped') {
-              return { ...ex, resolvedExerciseId: res.resolvedExerciseId, resolvedName: res.resolvedName }
-            }
-            return ex
-          }),
-        }))
-        setWorkouts(fullyResolved)
+        setWorkouts(applyResolutions(resolved, initialResolutions))
         setStep('confirm')
       }
     } catch (err) {
@@ -266,126 +277,102 @@ export default function ImportHistoryPage() {
   const allReviewResolved = reviewList.every(name => resolutions.has(name))
 
   function applyResolutionsAndConfirm() {
-    // Merge review-step resolutions back into workouts
-    const updated: MatchedWorkout[] = workouts.map(w => ({
-      ...w,
-      exercises: w.exercises.map(ex => {
-        const res = resolutions.get(ex.sourceName)
-        if (res) {
-          return {
-            ...ex,
-            resolvedExerciseId: res.action !== 'skipped' ? res.resolvedExerciseId : undefined,
-            resolvedName: res.action !== 'skipped' ? res.resolvedName : undefined,
-          }
-        }
-        return ex
-      }),
-    }))
-    setWorkouts(updated)
+    setWorkouts(applyResolutions(workouts, resolutions))
     setStep('confirm')
   }
 
   async function handleImport() {
+    if (busy.current || !format) return
+    busy.current = true
+    setErrorMsg(null)
+    setRecovery(null)
     setStep('importing')
     try {
-      const CHUNK = 25
-      let batchId: string | null = activeBatchId  // resume if interrupted
-      let totalImported = 0
-      let totalSkipped  = 0
-      const allConflicts: string[] = []
-      const allPrErrors: string[] = []
-      const allErrors: string[] = []
-
-      // Only import workouts that have at least one resolved exercise
-      const importable = workouts.filter(w => w.exercises.some(ex => ex.resolvedExerciseId))
-
-      for (let i = 0; i < importable.length; i += CHUNK) {
-        const chunk = importable.slice(i, i + CHUNK).map(w => ({
-          ...w,
-          exercises: w.exercises
-            .filter(ex => ex.resolvedExerciseId)
-            .map(ex => ({ ...ex })),
-        }))
-
-        const res = await fetch('/api/training/import/batch', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ format, batchId, workouts: chunk }),
-        })
-        if (!res.ok) {
-          const e = await res.json().catch(() => ({})) as { error?: string }
-          throw new Error(e.error ?? 'Import request failed.')
-        }
-        const data = await res.json() as {
-          batchId: string
-          imported: number
-          skipped: number
-          conflicts?: string[]
-          prErrors?: string[]
-          errors?: string[]
-        }
-        batchId = data.batchId
-        // Persist batchId in URL and state so it survives page reload
-        if (i === 0) router.replace(`/training/import-history?batchId=${batchId}`)
+      if (!plan.current) {
+        const chunks = makeChunks(workouts)
+        if (!chunks.length) throw new Error('No confirmed exercises to import.')
+        const batchId = crypto.randomUUID()
+        const result = { batchId, imported: 0, skipped: 0, conflicts: [], prErrors: [], errors: [] }
+        plan.current = { batchId, chunks, index: 0, result, initialized: false }
+        // Save identity synchronously before the first network request.
+        rememberBatch(batchId)
         setActiveBatchId(batchId)
-        totalImported += data.imported
-        totalSkipped  += data.skipped
-        if (data.conflicts?.length) allConflicts.push(...data.conflicts)
-        if (data.prErrors?.length) allPrErrors.push(...data.prErrors)
-        if (data.errors?.length) allErrors.push(...data.errors)
       }
-
-      // Mark batch complete — check response.ok so failures surface to the user.
-      // If finalization fails, do NOT show "done" — show an explicit partial-success state.
-      if (batchId) {
-        const patchRes = await fetch(`/api/training/import/batch/${batchId}`, {
-          method: 'PATCH',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ status: 'completed', totalWorkouts: importable.length }),
+      const p = plan.current
+      const totalWorkouts = p.chunks.reduce((n, chunk) => n + chunk.length, 0)
+      if (!p.initialized) {
+        const res = await fetch('/api/training/import/batch', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ format, batchId: p.batchId, initialize: true, totalWorkouts }),
         })
-        if (!patchRes.ok) {
-          const e = await patchRes.json().catch(() => ({})) as { error?: string }
-          // Workouts were saved but batch could not be finalized.
-          // Show error step so user can retry — do not claim success.
-          const detail = e.error ?? 'unknown error'
-          setActiveBatchId(batchId)
-          setErrorMsg(
-            `Your workouts were imported (${totalImported} added), but the import could not be marked as complete (${detail}). ` +
-            `Reload this page to review or undo the import.`
-          )
-          setStep('error')
-          return
-        }
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Unable to initialize import.')
+        p.initialized = true
       }
-
-      setSummary({
-        batchId: batchId!,
-        imported: totalImported,
-        skipped: totalSkipped,
-        conflicts: allConflicts,
-        prErrors: allPrErrors,
-        errors: allErrors,
+      while (p.index < p.chunks.length) {
+        const res = await fetch('/api/training/import/batch', {
+          method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ format, batchId: p.batchId, chunkIndex: p.index, workouts: p.chunks[p.index] }),
+        })
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Import request failed.')
+        const data = await res.json() as BatchSummary
+        p.result.imported += data.imported
+        p.result.skipped += data.skipped
+        p.result.conflicts.push(...data.conflicts)
+        p.result.prErrors.push(...data.prErrors)
+        p.result.errors.push(...data.errors)
+        p.index++
+      }
+      const patch = await fetch(`/api/training/import/batch/${p.batchId}`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status: 'completed' }),
       })
+      if (!patch.ok) throw new Error((await patch.json().catch(() => ({}))).error ?? 'Unable to finalize import.')
+      setSummary({ ...p.result })
+      plan.current = null
       setStep('done')
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Import failed.')
+      const detail = err instanceof Error ? err.message : 'Import interrupted.'
+      if (plan.current) await recoverBatch(plan.current.batchId)
+      setErrorMsg(detail)
       setStep('error')
-    }
+    } finally { busy.current = false }
+  }
+
+  async function handleFinalize(id: string) {
+    if (busy.current) return
+    busy.current = true
+    setRecovering(true)
+    try {
+      const res = await fetch(`/api/training/import/batch/${id}`, {
+        method: 'PATCH', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ status: 'completed' }),
+      })
+      if (!res.ok) throw new Error('Unable to finalize. Retry after checking the import.')
+      await recoverBatch(id)
+    } catch (err) { setErrorMsg(err instanceof Error ? err.message : 'Unable to finalize.') }
+    finally { busy.current = false; setRecovering(false) }
   }
 
   async function handleRollback(batchId: string) {
-    if (!confirm('Roll back this import? All imported workouts will be deleted.')) return
+    if (busy.current || !confirm('Undo this import? Only workouts created in this batch will be deleted.')) return
+    busy.current = true
+    setRecovering(true)
+    setErrorMsg(null)
     try {
-      const res = await fetch(`/api/training/import/batch/${batchId}`, { method: 'DELETE' })
-      if (!res.ok) {
-        const e = await res.json().catch(() => ({})) as { error?: string; errors?: string[] }
-        const detail = e.error ?? (e.errors?.length ? e.errors[0] : null) ?? 'Rollback failed.'
-        throw new Error(detail)
-      }
+      let remaining: number
+      do {
+        const res = await fetch(`/api/training/import/batch/${batchId}`, { method: 'DELETE' })
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'Undo interrupted.')
+        const data = await res.json()
+        if (!Number.isInteger(data.remaining) || data.remaining < 0) throw new Error('Cannot confirm undo status.')
+        remaining = data.remaining
+      } while (remaining > 0)
       reset()
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Rollback failed.')
-    }
+      const detail = err instanceof Error ? err.message : 'Undo interrupted.'
+      await recoverBatch(batchId)
+      setErrorMsg(detail)
+    } finally { busy.current = false; setRecovering(false) }
   }
 
   return (
@@ -399,6 +386,14 @@ export default function ImportHistoryPage() {
       {step === 'format' && (
         <div className="space-y-3">
           <p className="text-sm text-zinc-400 mb-4">Choose the app you are importing from.</p>
+          {recent.length > 0 && <div className="space-y-2 pb-3">
+            <p className="text-sm font-bold text-zinc-300">Recent imports</p>
+            {recent.filter(b => b.status !== 'rolled_back').slice(0, 10).map(b =>
+              <button key={b.id} className="block w-full rounded-xl border border-zinc-700 px-3 py-2 text-left text-sm text-zinc-200"
+                onClick={() => { rememberBatch(b.id); void recoverBatch(b.id) }}>
+                {b.source} · {b.importedCount} imported · {b.status.replaceAll('_', ' ')}
+              </button>)}
+          </div>}
           {(Object.keys(FORMAT_LABELS) as Format[]).map(f => (
             <button
               key={f}
@@ -781,6 +776,7 @@ export default function ImportHistoryPage() {
           </Button>
 
           <button
+            disabled={recovering}
             onClick={() => handleRollback(summary.batchId)}
             className="flex items-center gap-1.5 w-full justify-center text-xs text-zinc-500 hover:text-red-400 transition-colors"
           >
@@ -795,24 +791,24 @@ export default function ImportHistoryPage() {
         <div className="space-y-5">
           <div className="rounded-2xl border border-red-800/50 bg-red-950/20 px-6 py-8 flex flex-col items-center gap-3 text-center">
             <X className="size-10 text-red-400" />
-            <p className="text-xl font-black text-white">Import failed</p>
+            <p className="text-xl font-black text-white">{recovery?.status === 'completed' ? 'Import complete' : 'Review import'}</p>
+            {recovering && <p className="text-sm text-zinc-300">Checking saved import…</p>}
+            {recovery && <p className="text-sm text-zinc-300">
+              {recovery.status.replaceAll('_', ' ')} · {recovery.importedCount} imported · {recovery.skippedCount} skipped · {recovery.totalWorkouts} requested
+              {recovery.errorCount ? ` · ${recovery.errorCount} conflicts` : ''}
+            </p>}
             {errorMsg && <p className="text-sm text-red-400">{errorMsg}</p>}
           </div>
-          <Button onClick={() => router.push('/training')} className="w-full">
-            View Training History
-          </Button>
-          {activeBatchId && (
-            <button
-              onClick={() => handleRollback(activeBatchId)}
-              className="flex items-center gap-1.5 w-full justify-center text-xs text-zinc-500 hover:text-red-400 transition-colors"
-            >
-              <RotateCcw className="size-3.5" />
-              Undo — roll back this import
-            </button>
-          )}
-          <Button onClick={reset} variant="secondary" className="w-full">
-            Start over
-          </Button>
+          <Button onClick={() => router.push('/training')} className="w-full">View Training History</Button>
+          {activeBatchId && !recovering && <>
+            <Button variant="secondary" onClick={() => recoverBatch(activeBatchId)} className="w-full">Refresh saved status</Button>
+            {recovery && canFinalize(recovery) && <Button onClick={() => handleFinalize(activeBatchId)} className="w-full">Finish import</Button>}
+            {plan.current && (!recovery || recovery.status === 'processing') && <Button onClick={handleImport} className="w-full">Retry import</Button>}
+            {recovery && recovery.status !== 'rolled_back' && <Button variant="secondary" onClick={() => handleRollback(activeBatchId)} className="w-full">Undo this import</Button>}
+            {recovery?.status === 'processing' && !canFinalize(recovery) && !plan.current && <p className="text-sm text-zinc-400">To restart an incomplete import after leaving this page, undo this batch and select the CSV again. Your file is not stored in the browser.</p>}
+          </>}
+          <Button disabled={recovering} onClick={reset} variant="secondary" className="w-full">Start over</Button>
+
         </div>
       )}
     </div>

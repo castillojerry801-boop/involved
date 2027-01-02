@@ -31,6 +31,7 @@ import {
   validRpe,
 } from './types'
 import { workoutSourceId, workoutContentHash } from './fingerprint'
+import { parseExportDate } from './export-date'
 
 const REQUIRED_HEADERS = [
   'Workout Date',
@@ -42,71 +43,12 @@ const REQUIRED_HEADERS = [
   'Set Type',
 ] as const
 
-/**
- * Interpret a local datetime as being in the given IANA timezone.
- * Shared logic with Strong adapter. DST boundary caveat applies.
- */
-function parseInTimezone(localDatetime: string, timezone: string): Date {
-  const iso = localDatetime.replace(' ', 'T').replace(/\s*[APap][Mm]$/, '')
-  const refUtc = new Date(iso + 'Z')
-  if (isNaN(refUtc.getTime())) return new Date(NaN)
-  try {
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-      hour12: false,
-    })
-    const formatted = formatter.format(refUtc)
-    const tzLocalAsUtc = new Date(formatted.replace(', ', 'T') + 'Z')
-    if (isNaN(tzLocalAsUtc.getTime())) return new Date(NaN)
-    return new Date(refUtc.getTime() + (refUtc.getTime() - tzLocalAsUtc.getTime()))
-  } catch {
-    return refUtc
-  }
-}
-
-function parseHevyDate(raw: string, timezone?: string): Date | null {
-  if (!raw) return null
-  const trimmed = raw.trim()
-
-  // "Jan 1 2025" / "Jan 01 2025" / "Jan 1 2025 09:30 AM" / "Jan 01 2025 14:05:00"
-  const mmmDY = /^([A-Za-z]{3})\s+(\d{1,2})\s+(\d{4})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?(?:\s*[APap][Mm])?))?/.exec(trimmed)
-  if (mmmDY) {
-    const dateStr = `${mmmDY[1]} ${mmmDY[2]}, ${mmmDY[3]}`
-    if (mmmDY[4] && timezone) {
-      // Has time — parse as local time in the given timezone
-      // Normalize AM/PM to 24h for parseInTimezone
-      const timeRaw = mmmDY[4].trim()
-      const d24 = new Date(dateStr + ' ' + timeRaw)
-      if (!isNaN(d24.getTime())) {
-        const localStr = `${mmmDY[3]}-${String(d24.getMonth() + 1).padStart(2, '0')}-${String(d24.getDate()).padStart(2, '0')} ${String(d24.getHours()).padStart(2, '0')}:${String(d24.getMinutes()).padStart(2, '0')}:${String(d24.getSeconds()).padStart(2, '0')}`
-        const result = parseInTimezone(localStr, timezone)
-        if (!isNaN(result.getTime())) return result
-      }
-    }
-    // Date-only or timezone not provided — use date only (no time zone ambiguity)
-    const d = new Date(dateStr)
-    if (!isNaN(d.getTime())) return d
-  }
-
-  // ISO date: YYYY-MM-DD or YYYY-MM-DD HH:MM:SS
-  const iso = /^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}(?::\d{2})?))?/.exec(trimmed)
-  if (iso) {
-    if (iso[2] && timezone) {
-      const result = parseInTimezone(`${iso[1]} ${iso[2]}`, timezone)
-      if (!isNaN(result.getTime())) return result
-    }
-    const d = new Date(iso[1] + 'T' + (iso[2] ?? '00:00:00') + 'Z')
-    if (!isNaN(d.getTime())) return d
-  }
-
-  return null
-}
-
 function parseSetType(raw: string): ImportedSetType {
   switch (raw.trim().toLowerCase()) {
+    case 'warmup':
     case 'warm up':    return 'warmup'
+    case 'dropset':
+    case 'drop':
     case 'drop set':   return 'drop'
     case 'failure':    return 'failure'
     default:           return 'working'
@@ -117,7 +59,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
   const warnings: string[] = []
   const errors: string[] = []
 
-  let rows
+  let rows: Record<string, string>[]
   try {
     const result = parseCsv(csvText, MAX_ROWS)
     rows = result.rows
@@ -127,6 +69,17 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     return { workouts: [], warnings, errors }
   }
 
+  // Also recognize the snake_case export with explicit metric units.
+  const modern = !!rows[0] && ['title', 'start_time', 'exercise_title', 'set_index', 'set_type', 'weight_kg', 'reps'].every(k => k in rows[0])
+  if (modern) {
+    rows = rows.map(r => ({
+      'Workout Date': r.start_time, 'Workout Name': r.title, 'Exercise Name': r.exercise_title,
+      'Set Order': r.set_index, Weight: r.weight_kg, Reps: r.reps, 'Set Type': r.set_type,
+      Distance: r.distance_km ?? '', Duration: r.duration_seconds ?? '', Notes: r.exercise_notes ?? '',
+      'Workout Notes': r.description ?? '', RPE: r.rpe ?? '', End: r.end_time ?? '',
+    }))
+    warnings.push('This export labels weights in kilograms and distance in kilometers; those units were used.')
+  }
   // Header validation
   const firstRow = rows[0]
   if (!firstRow) {
@@ -143,6 +96,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
   // Group rows into workouts (by raw source timestamp + workout name)
   const workoutMap = new Map<string, {
     date: Date
+    end: Date | null
     rawSourceTimestamp: string  // exact CSV string for stable fingerprinting
     name: string
     notes: string
@@ -170,7 +124,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     // Skip blank rows
     if (!rawDate && !exerciseName && !workoutName.trim()) continue
 
-    const date = parseHevyDate(rawDate, options.timezone)
+    const date = parseExportDate(rawDate, options.timezone)
     if (!date) {
       warnings.push(`Row ${rowNum}: unrecognized date "${rawDate}" — row skipped.`)
       continue
@@ -189,6 +143,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     if (!workoutMap.has(workoutKey)) {
       workoutMap.set(workoutKey, {
         date,
+        end: row.End ? parseExportDate(row.End, options.timezone) : null,
         rawSourceTimestamp: rawTs,
         name: workoutName,
         notes: workoutNotesRaw,
@@ -212,7 +167,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
     let weightKg: number | null = null
     const rawWeight = parseFloatField(weightRaw, 'Weight', warnings, rowNum)
     if (rawWeight !== undefined) {
-      const converted = options.weightUnit === 'lbs' ? lbsToKg(rawWeight) : rawWeight
+      const converted = !modern && options.weightUnit === 'lbs' ? lbsToKg(rawWeight) : rawWeight
       if (validWeight(converted)) {
         weightKg = converted
       } else {
@@ -282,8 +237,8 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
       rawSourceTimestamp: wk.rawSourceTimestamp,
       title: wk.name,
       startedAt: wk.date,
-      endedAt: null,
-      durationSecs: null,
+      endedAt: wk.end && wk.end >= wk.date ? wk.end : null,
+      durationSecs: wk.end && wk.end >= wk.date ? Math.min(86400, Math.round((wk.end.getTime() - wk.date.getTime()) / 1000)) : null,
       notes: wk.notes || null,
       exercises,
     })

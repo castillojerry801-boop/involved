@@ -1,3 +1,4 @@
+import { athleticBrowseFamilies, athleticProfile } from '@/lib/training/athletic-classification'
 /**
  * Read-only classification helpers for YMove catalog entries.
  *
@@ -44,6 +45,9 @@ export type MovementFamilyId =
   | 'fam_power'
   | 'fam_neck'
   | 'fam_plyometrics'
+  | 'fam_agility'
+  | 'fam_running'
+  | 'fam_sports_performance'
   | 'fam_carries'
 
 // ── Variation tags ────────────────────────────────────────────────────────────
@@ -63,6 +67,7 @@ export interface YmoveClassification {
   movementClass:    MovementClass
   movementSubclass: MovementSubclass
   movementFamilyId: MovementFamilyId | null  // null = could not determine
+  movementFamilyIds?: MovementFamilyId[] // additional browse memberships
   eqFamily:         EqFamily | null           // null = unknown/unrecognised equipment
   eqSource:         'catalog' | 'name_inferred' | 'unknown'
   variations:       VariationTag[]
@@ -221,11 +226,15 @@ export function classifyYmoveExercise(row: CatalogRowForClassify): YmoveClassifi
     : 'unknown'
 
   // Movement classification
-  const movementClass    = movementClassFromYmove(category, name)
-  const movementSubclass = detectMovementSubclass(null, name)
+  const athletic = athleticProfile(name, category)
+  const movementClass = athletic ? 'cardio_conditioning' : movementClassFromYmove(category, name)
+  const movementSubclass = athletic?.family === 'fam_running' ? 'continuous_aerobic' : athletic?.family === 'fam_agility' ? 'agility' : detectMovementSubclass(null, name)
 
   // Movement family
-  const movementFamilyId = movementFamilyFromClass(movementClass, movementSubclass, name)
+  const movementFamilyId = athletic?.family ?? movementFamilyFromClass(movementClass, movementSubclass, name)
+  const movementFamilyIds: MovementFamilyId[] = athletic
+    ? athleticBrowseFamilies(athletic)
+    : movementFamilyId ? [movementFamilyId] : []
 
   // Variation tags
   const variations = detectVariations(name)
@@ -233,5 +242,5 @@ export function classifyYmoveExercise(row: CatalogRowForClassify): YmoveClassifi
   // Confidence
   const confidence = scoreConfidence(movementClass, eqSource, movementFamilyId)
 
-  return { movementClass, movementSubclass, movementFamilyId, eqFamily, eqSource, variations, confidence }
+  return { movementClass, movementSubclass, movementFamilyId, ...(athletic ? { movementFamilyIds } : {}), eqFamily, eqSource, variations, confidence }
 }

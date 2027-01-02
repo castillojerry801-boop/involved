@@ -30,6 +30,7 @@ import {
   validRpe,
 } from './types'
 import { workoutSourceId, workoutContentHash } from './fingerprint'
+import { parseExportDate } from './export-date'
 
 const REQUIRED_HEADERS = [
   'Date',
@@ -47,52 +48,6 @@ const REQUIRED_HEADERS = [
  * DST boundary limitation: for ambiguous or non-existent wall-clock times
  * (e.g. clocks spring forward), the result may be off by the DST offset.
  */
-function parseInTimezone(localDatetime: string, timezone: string): Date {
-  const iso = localDatetime.replace(' ', 'T')
-  // Treat the local time string as UTC first (wrong timezone, same wall clock)
-  const refUtc = new Date(iso + 'Z')
-  if (isNaN(refUtc.getTime())) return new Date(NaN)
-
-  try {
-    // Find what the target timezone displays for this UTC instant
-    const formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone: timezone,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit',
-      hour12: false,
-    })
-    // en-CA format: "YYYY-MM-DD, HH:MM:SS"
-    const formatted = formatter.format(refUtc)
-    const tzLocalAsUtc = new Date(formatted.replace(', ', 'T') + 'Z')
-    if (isNaN(tzLocalAsUtc.getTime())) return new Date(NaN)
-
-    // offsetMs = how far the target timezone is ahead of UTC at this instant
-    const offsetMs = refUtc.getTime() - tzLocalAsUtc.getTime()
-    // Add the offset to shift from "local-treated-as-UTC" to true UTC
-    return new Date(refUtc.getTime() + offsetMs)
-  } catch {
-    // Invalid timezone string — fall back to treating as UTC
-    return refUtc
-  }
-}
-
-function parseStrongDate(raw: string, timezone: string): Date | null {
-  if (!raw) return null
-  const trimmed = raw.trim()
-  // "YYYY-MM-DD HH:MM:SS"
-  const m = /^(\d{4}-\d{2}-\d{2})(?:\s+(\d{2}:\d{2}:\d{2}))?/.exec(trimmed)
-  if (!m) return null
-  const localStr = m[1] + ' ' + (m[2] ?? '00:00:00')
-  const d = parseInTimezone(localStr, timezone)
-  return isNaN(d.getTime()) ? null : d
-}
-
-/** Extract the raw datetime string exactly as it appears in the CSV (for grouping). */
-function extractRawDatetime(raw: string): string {
-  const m = /^(\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}:\d{2})?)/.exec(raw.trim())
-  return m ? m[1] : raw.trim()
-}
-
 export function parse(csvText: string, options: ParseOptions): ParseResult {
   const warnings: string[] = []
   const errors: string[] = []
@@ -146,7 +101,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
 
     if (!rawDate && !exerciseName) continue
 
-    const startedAt = parseStrongDate(rawDate, options.timezone)
+    const startedAt = parseExportDate(rawDate, options.timezone)
     if (!startedAt) {
       warnings.push(`Row ${rowNum}: unrecognized date "${rawDate}" — row skipped.`)
       continue
@@ -158,7 +113,7 @@ export function parse(csvText: string, options: ParseOptions): ParseResult {
 
     // Group by the exact source datetime string + workout name so two sessions at
     // 08:00 and 12:00 on the same day are treated as distinct workouts.
-    const rawDatetime = extractRawDatetime(rawDate)
+    const rawDatetime = rawDate.trim()
     const workoutKey = `${rawDatetime}|${workoutName}`
 
     if (!workoutMap.has(workoutKey)) {

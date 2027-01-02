@@ -437,3 +437,33 @@ describe('POST /api/workouts/[id]/sets — regression (new-set PR detection unch
     expect(body.newPR).toBe(true)
   })
 })
+
+describe('distance-only set completion', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockWoFindFirst.mockResolvedValue({ id: WORKOUT_ID })
+    mockWeFindFirst.mockResolvedValue({ id: WE_ID, exerciseId: YMV_ID })
+    mockWsFindFirst.mockResolvedValue(makeExistingSet())
+    mockWsUpdate.mockResolvedValue(makeUpdatedSet({ actualDistanceM: 500 }))
+    mockWsCreate.mockResolvedValue(makeUpdatedSet({ actualDistanceM: 500 }))
+  })
+  it('PATCH persists distance-only completion without creating a strength PR', async () => {
+    const res = await PATCH(patchReq(WORKOUT_ID, SET_ID, { actualDistanceM: 500, completed: true }), patchParams(WORKOUT_ID, SET_ID))
+    expect(res.status).toBe(200)
+    expect(mockWsUpdate).toHaveBeenCalledWith(expect.objectContaining({data: expect.objectContaining({actualDistanceM: 500, completed: true})}))
+    expect(mockPrCreate).not.toHaveBeenCalled()
+  })
+  it('POST persists distance-only completion', async () => {
+    const res = await POST(postReq(WORKOUT_ID, { workoutExerciseId: WE_ID, setNumber: 1, actualDistanceM: 500, completed: true }), postParams(WORKOUT_ID))
+    expect(res.status).toBe(201)
+    expect(mockWsCreate).toHaveBeenCalledWith(expect.objectContaining({data: expect.objectContaining({actualDistanceM: 500, completed: true})}))
+  })
+  it.each([-1, 0, 1000001, '500'])('rejects invalid distance %s on both routes', async value => {
+    const patch = await PATCH(patchReq(WORKOUT_ID, SET_ID, {actualDistanceM: value}), patchParams(WORKOUT_ID, SET_ID))
+    const post = await POST(postReq(WORKOUT_ID, {workoutExerciseId: WE_ID, setNumber: 1, actualDistanceM: value}), postParams(WORKOUT_ID))
+    expect(patch.status).toBe(400)
+    expect(post.status).toBe(400)
+    expect(mockWsUpdate).not.toHaveBeenCalled()
+    expect(mockWsCreate).not.toHaveBeenCalled()
+  })
+})

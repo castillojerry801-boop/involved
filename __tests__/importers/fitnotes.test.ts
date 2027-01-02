@@ -1,3 +1,4 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { readFileSync } from 'fs'
 import { join } from 'path'
 import { parse } from '../../lib/importers/fitnotes'
@@ -22,7 +23,7 @@ describe('fitnotes parser', () => {
 
   it('derives workout title from category', () => {
     const { workouts } = parse(csvText, opts)
-    const jan1 = workouts.find(w => w.startedAt.getMonth() === 0 && w.startedAt.getDate() === 1)!
+    const jan1 = workouts.find(w => w.startedAt.getUTCMonth() === 0 && w.startedAt.getUTCDate() === 1)!
     // Categories on Jan 1: Chest, Shoulders → "Chest & Shoulders Day"
     expect(jan1.title).toMatch(/day/i)
   })
@@ -40,21 +41,21 @@ describe('fitnotes parser', () => {
 
   it('weight is always treated as kg', () => {
     const { workouts } = parse(csvText, opts)
-    const jan1 = workouts.find(w => w.startedAt.getDate() === 1)!
+    const jan1 = workouts.find(w => w.startedAt.getUTCDate() === 1)!
     const bench = jan1.exercises.find(e => e.sourceName === 'Bench Press')!
     expect(bench.sets[0].weightKg).toBe(100)
   })
 
   it('weight treated as kg even when weightUnit=lbs option passed', () => {
     const { workouts } = parse(csvText, { weightUnit: 'lbs', timezone: 'UTC' })
-    const jan1 = workouts.find(w => w.startedAt.getDate() === 1)!
+    const jan1 = workouts.find(w => w.startedAt.getUTCDate() === 1)!
     const bench = jan1.exercises.find(e => e.sourceName === 'Bench Press')!
     expect(bench.sets[0].weightKg).toBe(100)
   })
 
   it('converts distance from km to meters', () => {
     const { workouts } = parse(csvText, opts)
-    const jan5 = workouts.find(w => w.startedAt.getDate() === 5)!
+    const jan5 = workouts.find(w => w.startedAt.getUTCDate() === 5)!
     const running = jan5.exercises.find(e => e.sourceName === 'Running')!
     expect(running.sets[0].distanceM).toBe(5000)
   })
@@ -88,7 +89,7 @@ describe('fitnotes parser', () => {
 
   it('stores set notes from Comment column', () => {
     const { workouts } = parse(csvText, opts)
-    const jan3 = workouts.find(w => w.startedAt.getDate() === 3)!
+    const jan3 = workouts.find(w => w.startedAt.getUTCDate() === 3)!
     const row = jan3.exercises.find(e => e.sourceName === 'Barbell Row')!
     expect(row.sets[0].notes).toBe('Good session')
     expect(row.sets[1].notes).toBeNull()

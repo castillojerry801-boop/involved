@@ -44,11 +44,12 @@ export async function POST(req: NextRequest) {
     return Response.json({ error: `Too many names (max ${MAX_NAMES}).` }, { status: 400 })
   }
 
-  const names = rawNames.filter(n => typeof n === 'string' && n.trim()).map(n => (n as string).trim())
+  if (rawNames.some(n => typeof n !== 'string' || !n.trim() || n.length > 200)) return Response.json({ error: 'Invalid exercise name.' }, { status: 400 })
+  const names = rawNames as string[]
 
   const matchMap = await matchExerciseNames(names, user.id, prisma)
 
-  const matches: Record<string, ExerciseMatchResult> = {}
+  const matches: Record<string, ExerciseMatchResult> = Object.create(null)
   for (const [sourceName, result] of matchMap) {
     matches[sourceName] = result
   }

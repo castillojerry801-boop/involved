@@ -4,10 +4,12 @@ import { useState, useEffect, useRef, useCallback, useMemo } from 'react'
 import Image from 'next/image'
 import { Search, X, Plus, Loader2, Dumbbell, ChevronLeft, ChevronRight, ArrowLeftRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { getAthleticExercise } from '@/lib/exercises/athletic'
 import type { ExerciseMeta } from '@/lib/exercises'
 import { normalizeExdbEquipment } from '@/lib/ymove/hierarchy-scorer'
 import { gymAllowsEquipment } from '@/lib/training/gym-equipment'
 import { ExerciseDetailModal } from './exercise-detail-modal'
+import { MOVEMENT_FILTERS, EXTRA_PICKER_MOVEMENT_FILTERS } from '@/lib/training/movement-filters'
 
 // ── ExerciseDB mode ───────────────────────────────────────────────────────────
 
@@ -27,27 +29,9 @@ const PRIMARY_EQUIPMENT = [
 // ── YMove mode ────────────────────────────────────────────────────────────────
 
 const MOVEMENT_FAMILIES: { id: string; label: string }[] = [
-  { id: 'all',                 label: 'All movements' },
-  { id: 'fam_squat',           label: 'Squat' },
-  { id: 'fam_lunge',           label: 'Lunge' },
-  { id: 'fam_hip_hinge',       label: 'Hip Hinge' },
-  { id: 'fam_chest_press',     label: 'Chest Press' },
-  { id: 'fam_chest',           label: 'Chest' },
-  { id: 'fam_overhead_press',  label: 'Overhead' },
-  { id: 'fam_row',             label: 'Row' },
-  { id: 'fam_pulldown_pullup', label: 'Pull-up' },
-  { id: 'fam_back',            label: 'Back' },
-  { id: 'fam_shoulders',       label: 'Shoulders' },
-  { id: 'fam_arms',            label: 'Arms' },
-  { id: 'fam_core',            label: 'Core' },
-  { id: 'fam_legs',            label: 'Legs' },
-  { id: 'fam_leg_accessories', label: 'Leg Accessories' },
-  { id: 'fam_cardio',          label: 'Cardio' },
-  { id: 'fam_mobility',        label: 'Mobility' },
-  { id: 'fam_power',           label: 'Power' },
-  { id: 'fam_plyometrics',     label: 'Plyometrics' },
-  { id: 'fam_carries',         label: 'Carries' },
-  { id: 'fam_neck',            label: 'Neck' },
+  { id: 'all', label: 'All movements' },
+  ...MOVEMENT_FILTERS,
+  ...EXTRA_PICKER_MOVEMENT_FILTERS,
 ]
 
 const YMOVE_EQUIPMENT = [
@@ -62,6 +46,10 @@ const YMOVE_EQUIPMENT = [
   { id: 'smith',      label: 'Smith' },
   { id: 'weighted',   label: 'Weighted' },
   { id: 'trap_bar',   label: 'Trap Bar' },
+  { id: 'agility ladder', label: 'Agility Ladder' },
+  { id: 'cones', label: 'Cones' },
+  { id: 'box', label: 'Box' },
+  { id: 'treadmill', label: 'Treadmill' },
 ]
 
 // Re-export normalizeExdbEquipment under the picker's public name so callers
@@ -137,8 +125,8 @@ function ScrollableFilters<T extends string | null>({ label, options, selected, 
 }
 
 interface YmoveItem extends ExerciseMeta {
-  source: 'ymove'
-  ymoveId: string
+  source: 'ymove' | 'involved'
+  ymoveId?: string
   thumbnailMediaId: string | null
   hasVideo: boolean
   movementFamilyId: string | null
@@ -152,6 +140,8 @@ interface Props {
   initialQuery?: string
   title?: string
   selectionMode?: 'add' | 'swap'
+  /** Shared trainer programs must not reference private exercises owned only by the trainer. */
+  includeCustom?: boolean
   /**
    * Raw ExerciseDB equipment strings from the user's active equipment profile
    * (e.g. ['barbell', 'dumbbell', 'cable']).  When provided the picker starts in
@@ -173,6 +163,7 @@ export default function ExercisePicker({
   title = 'Add exercise',
   selectionMode = 'add',
   activeEquipmentStrings,
+  includeCustom = true,
 }: Props) {
   const isSwap = selectionMode === 'swap'
   const [ymoveMode, setYmoveMode] = useState<boolean | null>(null)
@@ -274,18 +265,18 @@ export default function ExercisePicker({
     try {
       const params = new URLSearchParams({ q: query, limit: String(YMOVE_PAGE_SIZE), page: String(pg) })
       if (mov !== 'all') params.set('movement', mov)
-      if (eq) params.set('eqFamily', eq)
+      if (eq) params.set(['agility ladder', 'cones', 'box', 'treadmill'].includes(eq) ? 'equipment' : 'eqFamily', eq)
       if (profileActive && activeEquipmentStrings) params.set('gymEquipment', activeEquipmentStrings.join(','))
 
       if (isFirstPage) {
         // On first page: fetch catalog + custom exercises in parallel
         const [ymoveRes, customRes] = await Promise.all([
           fetch(`/api/training/exercises/ymove?${params}`, { signal }),
-          fetch(`/api/training/exercises?includeCustom=true&q=${encodeURIComponent(query)}&limit=20`, { signal }),
+          includeCustom ? fetch(`/api/training/exercises?includeCustom=true&q=${encodeURIComponent(query)}&limit=20`, { signal }) : Promise.resolve(null),
         ])
 
         const ymoveData = await ymoveRes.json() as { items: YmoveItem[]; total: number; pages: number }
-        const customData = await customRes.json() as { exercises: ExerciseMeta[] }
+        const customData = customRes ? await customRes.json() as { exercises: ExerciseMeta[] } : { exercises: [] }
         if (signal.aborted) return
 
         const ymoveItems = ymoveData.items ?? []
@@ -313,7 +304,7 @@ export default function ExercisePicker({
         setLoadingMore(false)
       }
     }
-  }, [activeEquipmentStrings])
+  }, [activeEquipmentStrings, includeCustom])
 
   const searchExdb = useCallback(async (query: string, bp: string, eq: string | null) => {
     searchRef.current?.abort()
@@ -322,13 +313,14 @@ export default function ExercisePicker({
     const { signal } = request
     setLoading(true)
     try {
-      const params = new URLSearchParams({ q: query, includeCustom: 'true', limit: '60' })
+      const params = new URLSearchParams({ q: query, includeCustom: String(includeCustom), limit: '60' })
       if (bp !== 'all') params.set('bodyPart', bp)
       if (eq) params.set('equipment', eq)
       const res = await fetch(`/api/training/exercises?${params}`, { signal })
       const data = await res.json() as { exercises: ExerciseMeta[] }
       if (signal.aborted) return
       setExercises((data.exercises ?? []).filter(e => {
+        if (!includeCustom && e.isCustom) return false
         if (!eq || !e.isCustom) return true
         const equipmentId = e.equipment.toLowerCase()
         const family = normalizeExdbEquipment(eq)
@@ -339,7 +331,7 @@ export default function ExercisePicker({
     } finally {
       if (!signal.aborted) setLoading(false)
     }
-  }, [])
+  }, [includeCustom])
 
   // Kick off initial search once the mode is known
   useEffect(() => {
@@ -494,6 +486,7 @@ export default function ExercisePicker({
             <ul className="divide-y divide-zinc-50 dark:divide-zinc-900">
               {exercises.map(ex => {
                 const already = selectedIds?.has(ex.id)
+                const originalVisual = getAthleticExercise(ex.id)?.originalVisualPath
                 const ymvItem = ymoveMode && 'thumbnailMediaId' in ex ? ex as YmoveItem : null
                 return (
                   <li key={ex.id}>
@@ -508,7 +501,7 @@ export default function ExercisePicker({
                         aria-label={`Preview ${ex.name}`}
                       >
                         {/* Thumbnail — YMove exercises only */}
-                        {ymvItem ? (
+                        {originalVisual ? <Image src={originalVisual} alt="" width={40} height={40} unoptimized loading="lazy" className="size-10 rounded-lg object-cover shrink-0" /> : ymvItem ? (
                           ymvItem.thumbnailMediaId ? (
                             <Image
                               src={`/api/ymove/thumbnail/${ymvItem.thumbnailMediaId}?crop=square`}
@@ -590,7 +583,7 @@ export default function ExercisePicker({
       </div>
 
       {/* Custom exercise shortcut */}
-      <div className="shrink-0 border-t border-zinc-100 dark:border-zinc-800 px-4 py-3">
+      {includeCustom && <div className="shrink-0 border-t border-zinc-100 dark:border-zinc-800 px-4 py-3">
         <a
           href="/training/exercises/custom"
           target="_blank"
@@ -599,7 +592,7 @@ export default function ExercisePicker({
         >
           Can&apos;t find it? Create a custom exercise →
         </a>
-      </div>
+      </div>}
 
       {/* Exercise preview — opens on row tap; add button inside commits to workout */}
       {previewExercise && (

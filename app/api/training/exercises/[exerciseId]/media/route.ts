@@ -1,3 +1,4 @@
+import { getAthleticExercise } from '@/lib/exercises/athletic'
 import 'server-only'
 import { NextRequest, NextResponse } from 'next/server'
 import { getExerciseById, getGifUrl } from '@/lib/exercises'
@@ -99,6 +100,7 @@ export async function GET(
   }
 
   const fallbackGifUrl = getGifUrl(exerciseId)
+  if (getAthleticExercise(exerciseId)) return NextResponse.json({ source: 'involved', fallbackGifUrl })
 
   // Only show ymove media when a verified mapping exists.
   const ymoveId = await getYmoveExerciseId(exerciseId)

@@ -1,0 +1,399 @@
+[
+  {
+    "id": "inv_agility_a_skip",
+    "name": "A-Skip",
+    "equipment": "bodyweight",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Stand tall and begin moving forward.",
+      "Drive one knee up while the opposite arm swings forward.",
+      "Skip forward with a light rhythmic bounce.",
+      "Alternate sides and keep the movement smooth."
+    ],
+    "description": "A skipping drill that teaches posture, rhythm, and knee-drive mechanics.",
+    "aliases": [
+      "a skip",
+      "a steps"
+    ],
+    "originalVisualPath": "/originals/inv_agility_a_skip.png"
+  },
+  {
+    "id": "inv_agility_b_skip",
+    "name": "B-Skip",
+    "equipment": "bodyweight",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Begin with an A-skip knee drive.",
+      "Extend the lower leg slightly forward.",
+      "Sweep the foot down and back under the body.",
+      "Alternate sides with a smooth skipping rhythm."
+    ],
+    "description": "A running-mechanics drill that adds lower-leg extension and paw-back action to the A-skip pattern.",
+    "aliases": [
+      "b skip",
+      "b steps"
+    ],
+    "originalVisualPath": "/originals/inv_agility_b_skip.webp"
+  },
+  {
+    "id": "inv_agility_power_skip",
+    "name": "Power Skip",
+    "equipment": "bodyweight",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Start with a light forward jog.",
+      "Drive one knee and the opposite arm upward.",
+      "Push forcefully off the ground into a high skip.",
+      "Land softly and alternate sides."
+    ],
+    "description": "An explosive skipping drill that develops vertical force, knee drive, and coordination.",
+    "aliases": [],
+    "originalVisualPath": "/originals/inv_agility_power_skip.webp"
+  },
+  {
+    "id": "inv_agility_backpedal",
+    "name": "Backpedal",
+    "equipment": "bodyweight",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Start in an athletic stance.",
+      "Push backward with short quick steps.",
+      "Keep the chest tall and hips slightly lowered.",
+      "Stay light on the feet and look forward."
+    ],
+    "description": "A backward-running drill that develops coordination, deceleration skill, and athletic movement.",
+    "aliases": [
+      "back pedal",
+      "backward running"
+    ],
+    "originalVisualPath": "/originals/inv_agility_backpedal.png"
+  },
+  {
+    "id": "inv_agility_forward_backward_shuttle",
+    "name": "Forward-Backward Shuttle",
+    "equipment": "cones",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Set two markers several yards apart.",
+      "Sprint or accelerate forward to the far marker.",
+      "Decelerate under control.",
+      "Backpedal to the start and repeat."
+    ],
+    "description": "A short shuttle that alternates acceleration and controlled backward movement.",
+    "aliases": [
+      "forward backward shuttle",
+      "shuttle drill"
+    ],
+    "originalVisualPath": "/originals/inv_agility_forward_backward_shuttle.png"
+  },
+  {
+    "id": "inv_agility_5_10_5_shuttle",
+    "name": "5-10-5 Shuttle",
+    "equipment": "cones",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Set three cones five yards apart.",
+      "Start at the middle cone.",
+      "Sprint five yards to one side and touch the line.",
+      "Sprint ten yards across, touch the far line, then sprint five yards back through the middle."
+    ],
+    "description": "A three-cone change-of-direction drill that trains acceleration, braking, and lateral cutting.",
+    "aliases": [
+      "5 10 5",
+      "five ten five",
+      "five to five shuffle",
+      "5-5 shuffle",
+      "5 to 5 shuffle",
+      "pro agility",
+      "pro agility shuttle",
+      "5-10-5 shuffle"
+    ],
+    "originalVisualPath": "/originals/inv_agility_5_10_5_shuttle.png"
+  },
+  {
+    "id": "inv_agility_t_drill",
+    "name": "T-Drill",
+    "equipment": "cones",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Set four cones in a T shape.",
+      "Sprint forward to the center cone.",
+      "Shuffle laterally to each outside cone and back to center.",
+      "Backpedal through the starting cone."
+    ],
+    "description": "A cone drill combining forward sprinting, lateral shuffling, and backpedaling.",
+    "aliases": [
+      "t test",
+      "agility t test",
+      "t-drill"
+    ],
+    "originalVisualPath": "/originals/inv_agility_t_drill.png"
+  },
+  {
+    "id": "inv_agility_cone_weave",
+    "name": "Cone Weave",
+    "equipment": "cones",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Set several cones in a straight or staggered line.",
+      "Approach the first cone under control.",
+      "Cut around each cone with short steps.",
+      "Accelerate out after the last cone."
+    ],
+    "description": "A weaving drill that develops body control and efficient change of direction.",
+    "aliases": [
+      "cone drill",
+      "cone zigzag"
+    ],
+    "originalVisualPath": "/originals/inv_agility_cone_weave.webp"
+  },
+  {
+    "id": "inv_agility_ladder_one_in",
+    "name": "Ladder One-In",
+    "equipment": "agility ladder",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Face the ladder.",
+      "Step one foot into each successive square, alternating feet.",
+      "Keep steps controlled and reset at the end."
+    ],
+    "description": "A simple ladder drill that builds quick feet, coordination, and rhythm.",
+    "aliases": [
+      "one in",
+      "one foot in each square",
+      "ladder 1 in"
+    ],
+    "originalVisualPath": "/originals/inv_agility_ladder_one_in.png"
+  },
+  {
+    "id": "inv_agility_ladder_two_in",
+    "name": "Ladder Two-In",
+    "equipment": "agility ladder",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Face the ladder.",
+      "Step both feet into the first square one after the other.",
+      "Repeat the two-foot pattern in each square.",
+      "Maintain quick, controlled rhythm to the end."
+    ],
+    "description": "A forward ladder drill using two quick foot contacts in every square.",
+    "aliases": [
+      "two in",
+      "2 in 2 in",
+      "two feet in each square",
+      "ladder 2 in"
+    ],
+    "originalVisualPath": "/originals/inv_agility_ladder_two_in.webp"
+  },
+  {
+    "id": "inv_agility_ladder_icky_shuffle",
+    "name": "Ladder Icky Shuffle",
+    "equipment": "agility ladder",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Start beside the ladder.",
+      "Step the inside foot into a square.",
+      "Bring the outside foot into the same square, then step the first foot outside the opposite side.",
+      "Repeat the pattern down the ladder."
+    ],
+    "description": "A three-step lateral-forward ladder pattern that challenges rhythm and coordination.",
+    "aliases": [
+      "icky shuffle",
+      "ickey shuffle",
+      "icky"
+    ],
+    "originalVisualPath": "/originals/inv_agility_ladder_icky_shuffle.png"
+  },
+  {
+    "id": "inv_agility_lateral_ladder",
+    "name": "Lateral Ladder Shuffle",
+    "equipment": "agility ladder",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Stand sideways to the ladder.",
+      "Step the lead foot into the first square.",
+      "Bring the trail foot into the same square.",
+      "Continue laterally through each box without crossing your feet."
+    ],
+    "description": "A sideways ladder drill that trains lateral foot speed and coordination.",
+    "aliases": [
+      "lateral ladder",
+      "sideways ladder",
+      "lateral two in"
+    ],
+    "originalVisualPath": "/originals/inv_agility_lateral_ladder.png"
+  },
+  {
+    "id": "inv_agility_linear_sprint",
+    "name": "Linear Sprint",
+    "equipment": "bodyweight",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Choose a clear straight lane and mark your distance.",
+      "Accelerate progressively.",
+      "Leave room to decelerate safely."
+    ],
+    "description": "A straight-line acceleration or sprint over a measured distance.",
+    "aliases": [
+      "outdoor sprint",
+      "sprint"
+    ],
+    "originalVisualPath": "/originals/inv_agility_linear_sprint.png"
+  },
+  {
+    "id": "inv_agility_lateral_bound",
+    "name": "Lateral Bound",
+    "equipment": "bodyweight",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "instructions": [
+      "Push sideways from one leg.",
+      "Land on the opposite leg with control.",
+      "Reset before the next bound."
+    ],
+    "description": "A side-to-side single-leg jump emphasizing controlled landings.",
+    "aliases": [
+      "lateral bounds",
+      "skater bounds"
+    ],
+    "originalVisualPath": "/originals/inv_agility_lateral_bound.png"
+  },
+  {
+    "id": "inv_agility_ladder_in_out",
+    "name": "Ladder In-and-Out",
+    "equipment": "agility ladder",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "aliases": [
+      "in and outs",
+      "2 in 2 out",
+      "two in two out",
+      "in and out ladder",
+      "ladder in and outs"
+    ],
+    "description": "A forward footwork pattern alternating inside and outside contacts.",
+    "instructions": [
+      "Face the ladder.",
+      "Step both feet into the first square, then step both feet outside the rails.",
+      "Repeat in the next square with controlled contacts."
+    ],
+    "originalVisualPath": "/originals/inv_agility_ladder_in_out.webp"
+  },
+  {
+    "id": "inv_agility_ladder_crossover",
+    "name": "Ladder Crossover Steps",
+    "equipment": "agility ladder",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "calves",
+      "glutes"
+    ],
+    "aliases": [
+      "crossover ladder",
+      "cross over ladder"
+    ],
+    "description": "A sideways ladder footwork pattern using crossing steps.",
+    "instructions": [
+      "Stand sideways beside the ladder.",
+      "Cross the trailing foot into the next square.",
+      "Follow with the lead foot and continue down the ladder."
+    ],
+    "originalVisualPath": "/originals/inv_agility_ladder_crossover.webp"
+  },
+  {
+    "id": "inv_agility_defensive_slide",
+    "name": "Defensive Slides",
+    "equipment": "bodyweight",
+    "bodyPart": "upper legs",
+    "target": "quads",
+    "secondaryMuscles": [
+      "glutes",
+      "calves"
+    ],
+    "aliases": [
+      "basketball defensive slide",
+      "defensive shuffle"
+    ],
+    "description": "Lateral footwork practiced in an athletic defensive stance.",
+    "instructions": [
+      "Stand with feet comfortably apart and knees bent.",
+      "Push off the trailing foot and slide laterally without crossing the feet.",
+      "Reverse direction after reaching the marker."
+    ],
+    "originalVisualPath": "/originals/inv_agility_defensive_slide.webp"
+  }
+]

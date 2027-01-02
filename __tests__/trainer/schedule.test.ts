@@ -452,3 +452,18 @@ describe('POST /api/trainer/clients/[clientId]/workouts — title override', () 
     )
   })
 })
+
+describe('trainer athletic workout scheduling', () => {
+  it('copies each round distance and time into the assigned workout',async () => {
+    mockGetUser.mockResolvedValue({data:{user:{id:TRAINER_ID}}})
+    mockAssertTrainerClientAccess.mockResolvedValue(undefined)
+    const sets=[{setNumber:1,setType:'warmup',targetDistanceM:18.29,targetDurationSeconds:10,restSeconds:0},{setNumber:2,setType:'working',targetDistanceM:36.58,targetDurationSeconds:20,restSeconds:30}]
+    mockFindFirstDay.mockResolvedValue({...DAY_FIXTURE,exercises:[{exerciseId:'shuttle',trackingType:'intervals',sets}]})
+    mockCreateWorkout.mockResolvedValue({id:'new',title:'Speed'})
+    const res=await trainerWorkoutPOST(trainerWorkoutPostRequest(CLIENT_ID,{trainerProgramId:'prog',dayId:'day'}) as never,{params:Promise.resolve({clientId:CLIENT_ID})})
+    expect(res.status).toBe(201)
+    const data=mockCreateWorkout.mock.calls[0][0].data
+    expect(data.assignedById).toBe(TRAINER_ID)
+    expect(data.exercises.create[0].sets.create).toMatchObject(sets)
+  })
+})

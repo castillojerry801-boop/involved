@@ -1,4 +1,5 @@
 import 'server-only'
+import { validDistanceM } from '@/lib/training/distance'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
@@ -83,6 +84,10 @@ export async function POST(req: NextRequest) {
   if (!body.name?.trim()) return Response.json({ error: 'Name is required' }, { status: 400 })
   if (!validProgramWeeks(body.durationWeeks, (body.days ?? []).flatMap(day => day.exercises ?? []))) {
     return Response.json({ error: 'Invalid weekly targets' }, { status: 400 })
+  }
+
+  if ((body.days ?? []).flatMap(day => day.exercises ?? []).some(ex => (ex.sets ?? []).some(s => s.targetDistanceM != null && !validDistanceM(s.targetDistanceM)))) {
+    return Response.json({ error: 'Invalid target distance' }, { status: 400 })
   }
 
   // Validate all exercise IDs up front — syntax + ExerciseDB catalog

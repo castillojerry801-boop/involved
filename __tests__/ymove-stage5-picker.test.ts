@@ -1,3 +1,4 @@
+import { athleticExercises } from '@/lib/exercises/athletic'
 /**
  * Stage 5 — Picker improvements
  *
@@ -235,7 +236,8 @@ describe('GET /api/training/exercises/ymove — ?eqFamilies= multi-family filter
     ])
     const res  = await getYmove(ymoveReq({ eqFamilies: '' }))
     const body = await res.json() as { items: unknown[] }
-    expect(body.items).toHaveLength(2)
+    expect(body.items.filter(item => (item as { source?: string }).source === 'ymove')).toHaveLength(2)
+    expect(body.items.filter(item => (item as { source?: string }).source === 'involved').length).toBeGreaterThan(0)
   })
 })
 
@@ -266,8 +268,9 @@ describe('GET /api/training/exercises/ymove — pagination', () => {
     mockCount.mockResolvedValue(45)
     mockFindMany.mockResolvedValue([])
     const res  = await getYmove(ymoveReq({ limit: '20', page: '1' }))
-    const body = await res.json() as { pages: number }
-    expect(body.pages).toBe(Math.ceil(45 / 20))
+    const body = await res.json() as { pages: number; total: number }
+    expect(body.total).toBe(45 + athleticExercises.length)
+    expect(body.pages).toBe(Math.ceil(body.total / 20))
   })
 
   it('page 1 queries with offset=0', async () => {

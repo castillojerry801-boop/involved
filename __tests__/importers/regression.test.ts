@@ -1,3 +1,4 @@
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 /**
  * Regression tests for cross-cutting importer invariants.
  * These exercise all three adapters against the same logical properties.

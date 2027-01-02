@@ -13,9 +13,9 @@
  */
 
 import 'server-only'
+import { athleticExercises } from '@/lib/exercises/athletic'
 import type { PrismaClient } from '@prisma/client'
-import { formatYmvId, parseYmvId } from '@/lib/exercises/identity'
-import { customToMeta } from '@/lib/training/custom-exercises'
+import { formatYmvId } from '@/lib/exercises/identity'
 
 export interface MatchCandidate {
   exerciseId: string
@@ -43,7 +43,6 @@ export type ExerciseMatchMap = Map<string, ExerciseMatchResult>
 function normalize(name: string): string {
   return name
     .toLowerCase()
-    .replace(/\([^)]*\)/g, '')     // strip "(qualifier)"
     .replace(/[^a-z0-9 ]/g, ' ')  // symbols → space
     .replace(/\s+/g, ' ')
     .trim()
@@ -95,12 +94,17 @@ async function buildCatalog(userId: string, db: PrismaClient): Promise<CatalogEn
     entries.push({ id: row.id, name: row.name, normalized: norm, expanded: expandAliases(norm) })
   }
 
+  for (const row of athleticExercises) {
+    const norm = normalize(row.name)
+    entries.push({ id: row.id, name: row.name, normalized: norm, expanded: expandAliases(norm) })
+  }
   return entries
 }
 
 function findBest(query: string, catalog: CatalogEntry[]): ExerciseMatchResult {
   const normQuery   = normalize(query)
   const expandQuery = expandAliases(normQuery)
+  if (!normQuery) return { kind: 'none', candidates: [] }
 
   // Pass 1: exact normalized match — collect ALL exact matches
   const exactMatches = catalog.filter(
@@ -118,8 +122,9 @@ function findBest(query: string, catalog: CatalogEntry[]): ExerciseMatchResult {
   }
 
   // Pass 2: alias-expanded match — collect ALL alias matches
+  const tokens = (name: string) => name.split(' ').sort().join(' ')
   const aliasMatches = catalog.filter(
-    e => e.expanded === expandQuery || e.normalized === expandQuery
+    e => e.expanded === expandQuery || e.normalized === expandQuery || tokens(e.expanded) === tokens(expandQuery)
   )
   if (aliasMatches.length === 1) {
     return { kind: 'alias', candidates: [{ exerciseId: aliasMatches[0].id, name: aliasMatches[0].name, confidence: 0.85 }] }
@@ -132,14 +137,14 @@ function findBest(query: string, catalog: CatalogEntry[]): ExerciseMatchResult {
   }
 
   // Pass 3: substring containment — collect ALL matches (not just the longest)
-  const minLen = Math.min(normQuery.length, 5)
+  const minLen = 3
   const substringMatches: CatalogEntry[] = []
 
   if (normQuery.length >= minLen) {
     for (const entry of catalog) {
       if (
-        entry.normalized.includes(normQuery) || normQuery.includes(entry.normalized) ||
-        entry.expanded.includes(expandQuery) || expandQuery.includes(entry.expanded)
+        entry.normalized.length >= minLen && (entry.normalized.includes(normQuery) || normQuery.includes(entry.normalized) ||
+        entry.expanded.includes(expandQuery) || expandQuery.includes(entry.expanded))
       ) {
         substringMatches.push(entry)
       }
@@ -147,7 +152,7 @@ function findBest(query: string, catalog: CatalogEntry[]): ExerciseMatchResult {
   }
 
   if (substringMatches.length === 1) {
-    return { kind: 'alias', candidates: [{ exerciseId: substringMatches[0].id, name: substringMatches[0].name, confidence: 0.6 }] }
+    return { kind: 'ambiguous', candidates: [{ exerciseId: substringMatches[0].id, name: substringMatches[0].name, confidence: 0.6 }] }
   }
   if (substringMatches.length > 1) {
     return {

@@ -4,8 +4,7 @@ import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
 import { groupId } from '@/lib/training/groups'
 import {
-  resolveExercisePrescriptionForWeek,
-  buildResolvedSetSpecs,
+  buildProgramWorkoutSetSpecs,
   type PersistedWeekProgression,
 } from '@/lib/training/prescription'
 
@@ -37,7 +36,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     const day = await prisma.programDay.findFirst({
       where: { id: dayId, program: { id: programId, userId: user.id } },
       include: {
-        program: { select: { name: true, durationWeeks: true } },
+        program: { select: { name: true, durationWeeks: true, trainerCreatedById: true } },
         exercises: {
           orderBy: { sortOrder: 'asc' },
           include: { sets: { orderBy: { setNumber: 'asc' } } },
@@ -58,17 +57,20 @@ export async function POST(req: NextRequest, { params }: Params) {
         programDayId: dayId,
         title: maxWeek > 1 ? `${day.name} — Week ${week}` : day.name,
         status: 'in_progress',
-        source: 'manual',
+        source: day.program.trainerCreatedById ? 'trainer_assigned' : 'manual',
+        assignedById: day.program.trainerCreatedById ?? null,
         scheduledDate: now,
         startedAt: now,
         exercises: {
           create: day.exercises.map((ex, idx) => {
-            const resolved = resolveExercisePrescriptionForWeek(
+            const specs = buildProgramWorkoutSetSpecs(
               {
                 restSeconds: ex.restSeconds,
                 startingLoad: ex.startingLoad,
                 weekProgressions: (ex.weekProgressions as PersistedWeekProgression[] | null) ?? null,
                 sets: ex.sets.map(s => ({
+                  setNumber: s.setNumber,
+                  setType: s.setType,
                   targetRepsMin: s.targetRepsMin,
                   targetRepsMax: s.targetRepsMax,
                   targetRir: s.targetRir,
@@ -80,7 +82,6 @@ export async function POST(req: NextRequest, { params }: Params) {
               },
               week,
             )
-            const specs = buildResolvedSetSpecs(resolved)
             return {
               exerciseId: ex.exerciseId,
               order: idx,
