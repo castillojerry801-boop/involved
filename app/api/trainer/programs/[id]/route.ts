@@ -1,4 +1,5 @@
 import 'server-only'
+import { validTrainerProgramTargets } from '@/lib/trainer/athletic-prescription'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
@@ -109,6 +110,8 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     if (!body.name?.trim() && body.name !== undefined) {
       return Response.json({ error: 'name cannot be empty' }, { status: 400 })
     }
+
+    if (!validTrainerProgramTargets(body.days)) return Response.json({ error: 'Invalid distance or duration targets' }, { status: 400 })
 
     await prisma.$transaction(async tx => {
       // deleteMany cascades → TrainerProgramExercise → TrainerProgramSet

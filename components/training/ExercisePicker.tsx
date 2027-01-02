@@ -160,6 +160,8 @@ interface Props {
   initialQuery?: string
   title?: string
   selectionMode?: 'add' | 'swap'
+  /** Shared trainer programs must not reference private exercises owned only by the trainer. */
+  includeCustom?: boolean
   /**
    * Raw ExerciseDB equipment strings from the user's active equipment profile
    * (e.g. ['barbell', 'dumbbell', 'cable']).  When provided the picker starts in
@@ -181,6 +183,7 @@ export default function ExercisePicker({
   title = 'Add exercise',
   selectionMode = 'add',
   activeEquipmentStrings,
+  includeCustom = true,
 }: Props) {
   const isSwap = selectionMode === 'swap'
   const [ymoveMode, setYmoveMode] = useState<boolean | null>(null)
@@ -289,11 +292,11 @@ export default function ExercisePicker({
         // On first page: fetch catalog + custom exercises in parallel
         const [ymoveRes, customRes] = await Promise.all([
           fetch(`/api/training/exercises/ymove?${params}`, { signal }),
-          fetch(`/api/training/exercises?includeCustom=true&q=${encodeURIComponent(query)}&limit=20`, { signal }),
+          includeCustom ? fetch(`/api/training/exercises?includeCustom=true&q=${encodeURIComponent(query)}&limit=20`, { signal }) : Promise.resolve(null),
         ])
 
         const ymoveData = await ymoveRes.json() as { items: YmoveItem[]; total: number; pages: number }
-        const customData = await customRes.json() as { exercises: ExerciseMeta[] }
+        const customData = customRes ? await customRes.json() as { exercises: ExerciseMeta[] } : { exercises: [] }
         if (signal.aborted) return
 
         const ymoveItems = ymoveData.items ?? []
@@ -321,7 +324,7 @@ export default function ExercisePicker({
         setLoadingMore(false)
       }
     }
-  }, [activeEquipmentStrings])
+  }, [activeEquipmentStrings, includeCustom])
 
   const searchExdb = useCallback(async (query: string, bp: string, eq: string | null) => {
     searchRef.current?.abort()
@@ -330,13 +333,14 @@ export default function ExercisePicker({
     const { signal } = request
     setLoading(true)
     try {
-      const params = new URLSearchParams({ q: query, includeCustom: 'true', limit: '60' })
+      const params = new URLSearchParams({ q: query, includeCustom: String(includeCustom), limit: '60' })
       if (bp !== 'all') params.set('bodyPart', bp)
       if (eq) params.set('equipment', eq)
       const res = await fetch(`/api/training/exercises?${params}`, { signal })
       const data = await res.json() as { exercises: ExerciseMeta[] }
       if (signal.aborted) return
       setExercises((data.exercises ?? []).filter(e => {
+        if (!includeCustom && e.isCustom) return false
         if (!eq || !e.isCustom) return true
         const equipmentId = e.equipment.toLowerCase()
         const family = normalizeExdbEquipment(eq)
@@ -347,7 +351,7 @@ export default function ExercisePicker({
     } finally {
       if (!signal.aborted) setLoading(false)
     }
-  }, [])
+  }, [includeCustom])
 
   // Kick off initial search once the mode is known
   useEffect(() => {
@@ -599,7 +603,7 @@ export default function ExercisePicker({
       </div>
 
       {/* Custom exercise shortcut */}
-      <div className="shrink-0 border-t border-zinc-100 dark:border-zinc-800 px-4 py-3">
+      {includeCustom && <div className="shrink-0 border-t border-zinc-100 dark:border-zinc-800 px-4 py-3">
         <a
           href="/training/exercises/custom"
           target="_blank"
@@ -608,7 +612,7 @@ export default function ExercisePicker({
         >
           Can&apos;t find it? Create a custom exercise →
         </a>
-      </div>
+      </div>}
 
       {/* Exercise preview — opens on row tap; add button inside commits to workout */}
       {previewExercise && (

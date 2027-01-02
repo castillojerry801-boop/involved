@@ -291,3 +291,19 @@ describe('assign to client after creation', () => {
     expect(mockAssignProgram).toHaveBeenCalledWith(TRAINER_ID, CLIENT_ID, 'new-prog-id')
   })
 })
+
+describe('athletic program create validation', () => {
+  it('passes distinct timed/distance sets through unchanged', async () => {
+    mockTrainer()
+    const sets = [{setNumber:1,targetDistanceM:18.29,targetDurationSeconds:10},{setNumber:2,targetDistanceM:36.58,targetDurationSeconds:20}]
+    const res=await POST(makeRequest(makeProgramBody([{exerciseId:'shuttle',trackingType:'intervals',sortOrder:0,sets}])) as never)
+    expect(res.status).toBe(201)
+    expect(mockCreateTrainerProgram.mock.calls[0][1].days[0].exercises[0].sets).toEqual(sets)
+  })
+  it.each([{targetDistanceM:-5},{targetDurationSeconds:10.5}])('rejects invalid target before creating program',async invalid => {
+    mockTrainer()
+    const res=await POST(makeRequest(makeProgramBody([{exerciseId:'shuttle',trackingType:'intervals',sortOrder:0,sets:[{setNumber:1,...invalid}]}])) as never)
+    expect(res.status).toBe(400)
+    expect(mockCreateTrainerProgram).not.toHaveBeenCalled()
+  })
+})

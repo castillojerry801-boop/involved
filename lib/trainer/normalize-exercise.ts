@@ -1,4 +1,5 @@
 import { getExerciseById } from '@/lib/exercises'
+import { replacementTrackingType } from '@/lib/training/exercise-alternatives'
 
 const VALID_TRACKING_TYPES = new Set([
   'strength', 'bodyweight', 'assisted', 'cardio', 'carry', 'isometric', 'intervals',
@@ -17,8 +18,8 @@ export function resolveTrackingType(raw: string | undefined, exerciseId: string)
 
   const meta = getExerciseById(exerciseId)
   if (meta) {
-    if (meta.bodyPart?.toLowerCase() === 'cardio') return 'cardio'
-    if (meta.equipment?.toLowerCase().includes('body weight')) return 'bodyweight'
+    const inferred = replacementTrackingType({name: meta.name ?? '', bodyPart: meta.bodyPart ?? '', equipment: meta.equipment ?? ''})
+    if (inferred !== 'strength') return inferred
   }
 
   if (raw && LEGACY_TRACKING_MAP[raw]) return LEGACY_TRACKING_MAP[raw]

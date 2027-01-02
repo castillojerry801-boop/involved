@@ -4,6 +4,11 @@ import { use, useEffect, useState, useCallback } from 'react'
 import Link from 'next/link'
 import { ArrowLeft, ChevronDown, ChevronUp, Pencil, Check, X, Plus, Minus, Loader2 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { DistanceInput, DistanceUnitSelect } from '@/components/training/DistanceInput'
+import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
+import { defaultAthleticDistanceUnit } from '@/lib/training/athletic-classification'
+import { distanceLabel, type AthleticDistanceUnit } from '@/lib/training/distance'
+import { trainerTrackingFields, validTrainerSetTargets } from '@/lib/trainer/athletic-prescription'
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -17,6 +22,7 @@ interface ProgramSet {
   targetDurationSeconds:  number | null
   targetDistanceM:        string | null
   targetRir:              number | null
+  targetWeightPercent?: number | null
   restSeconds:            number | null
   notes:                  string | null
 }
@@ -55,6 +61,11 @@ interface EditableSet {
   repsMax:      string
   weightKg:     string
   durationSecs: string
+  distanceM: number | null
+  setType: string
+  targetRir: number | null
+  targetWeightPercent?: number | null
+  notes: string | null
   restSecs:     string
 }
 
@@ -65,6 +76,11 @@ function setToEditable(s: ProgramSet): EditableSet {
     repsMax:      s.targetRepsMax != null    ? String(s.targetRepsMax)       : '',
     weightKg:     s.targetWeightKg != null   ? String(s.targetWeightKg)      : '',
     durationSecs: s.targetDurationSeconds != null ? String(s.targetDurationSeconds) : '',
+    distanceM: s.targetDistanceM != null ? Number(s.targetDistanceM) : null,
+    setType: s.setType,
+    targetRir: s.targetRir,
+    targetWeightPercent: s.targetWeightPercent,
+    notes: s.notes,
     restSecs:     s.restSeconds != null      ? String(s.restSeconds)         : '',
   }
 }
@@ -75,12 +91,17 @@ function editableToSetInput(e: EditableSet) {
     targetRepsMin:          e.repsMin      !== '' ? parseInt(e.repsMin)      : null,
     targetRepsMax:          e.repsMax      !== '' ? parseInt(e.repsMax)      : null,
     targetWeightKg:         e.weightKg     !== '' ? parseFloat(e.weightKg)   : null,
-    targetDurationSeconds:  e.durationSecs !== '' ? parseInt(e.durationSecs) : null,
+    targetDurationSeconds:  e.durationSecs !== '' ? Number(e.durationSecs) : null,
+    targetDistanceM: e.distanceM,
+    setType: e.setType,
+    targetRir: e.targetRir,
+    targetWeightPercent: e.targetWeightPercent,
+    notes: e.notes,
     restSeconds:            e.restSecs     !== '' ? parseInt(e.restSecs)     : null,
   }
 }
 
-function formatSetPreview(s: ProgramSet): string {
+function formatSetPreview(s: ProgramSet, unit: AthleticDistanceUnit): string {
   const parts: string[] = []
   if (s.targetRepsMin != null || s.targetRepsMax != null) {
     const lo = s.targetRepsMin ?? s.targetRepsMax
@@ -88,7 +109,7 @@ function formatSetPreview(s: ProgramSet): string {
     parts.push(lo === hi ? `${lo} reps` : `${lo}–${hi} reps`)
   }
   if (s.targetDurationSeconds != null) parts.push(`${s.targetDurationSeconds}s`)
-  if (s.targetDistanceM != null)       parts.push(`${s.targetDistanceM}m`)
+  if (s.targetDistanceM != null)       parts.push(distanceLabel(s.targetDistanceM, unit))
   if (s.targetWeightKg != null)        parts.push(`${s.targetWeightKg} kg`)
   if (s.restSeconds != null)           parts.push(`${s.restSeconds}s rest`)
   return parts.join(' · ') || '—'
@@ -110,11 +131,17 @@ function ExerciseCard({
   const [saveError, setSaveError] = useState<string | null>(null)
 
   const displayName = ex.exerciseName || `Exercise #${ex.exerciseId}`
+  const { unit: preferredDistanceUnit } = useDistanceUnit()
+  const [distanceOverride,setDistanceOverride] = useState<AthleticDistanceUnit | null>(null)
+  const {showReps,showWeight,showDuration,showDistance,showRounds} = trainerTrackingFields(displayName, ex.trackingType, ex.sets.some(s => s.targetDistanceM != null) || sets.some(s => s.distanceM != null))
+  const distanceUnit = distanceOverride ?? defaultAthleticDistanceUnit(displayName,ex.trackingType,preferredDistanceUnit)
+  const inputClass = "w-full min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1.5 text-xs text-zinc-900 dark:text-white focus:outline-none"
+
 
   function addSet() {
     setSets(prev => [
       ...prev,
-      { setNumber: prev.length + 1, repsMin: '', repsMax: '', weightKg: '', durationSecs: '', restSecs: '' },
+      { ...(prev.at(-1) ?? {repsMin:'',repsMax:'',weightKg:'',durationSecs:'',distanceM:null,setType:'working',targetRir:null,notes:null,restSecs:''}), setNumber: prev.length + 1 },
     ])
   }
 
@@ -122,7 +149,7 @@ function ExerciseCard({
     setSets(prev => prev.length > 1 ? prev.slice(0, -1) : prev)
   }
 
-  function updateField(i: number, field: keyof EditableSet, value: string) {
+  function updateField<K extends keyof EditableSet>(i: number, field: K, value: EditableSet[K]) {
     setSets(prev => prev.map((s, idx) => idx === i ? { ...s, [field]: value } : s))
   }
 
@@ -130,15 +157,26 @@ function ExerciseCard({
     setSaving(true)
     setSaveError(null)
     const payload = sets.map((s, i) => ({ ...editableToSetInput(s), setNumber: i + 1 }))
-    const r = await fetch(
-      `/api/trainer/clients/${clientId}/programs/${programId}/exercises/${ex.id}/sets`,
-      { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sets: payload }) }
-    )
-    const d = await r.json() as { exercise?: ProgramExercise; error?: string }
-    if (!r.ok) { setSaveError(d.error ?? 'Save failed.'); setSaving(false); return }
-    setSaving(false)
-    setEditing(false)
-    if (d.exercise) onSaved(d.exercise)
+    if (!validTrainerSetTargets(payload)) {
+      setSaveError('Enter valid distances and durations, or clear the fields.')
+      setSaving(false)
+      return
+    }
+    try {
+      const r = await fetch(
+        `/api/trainer/clients/${clientId}/programs/${programId}/exercises/${ex.id}/sets`,
+        { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sets: payload }) }
+      )
+      const d = await r.json() as { exercise?: ProgramExercise; error?: string }
+      if (!r.ok || !d.exercise) { setSaveError(d.error ?? 'Save failed.'); return }
+      setSets(d.exercise.sets.map(setToEditable))
+      setEditing(false)
+      onSaved({...d.exercise, exerciseName:ex.exerciseName})
+    } catch {
+      setSaveError('Could not save sets. Please try again.')
+    } finally {
+      setSaving(false)
+    }
   }
 
   function handleCancel() {
@@ -158,7 +196,7 @@ function ExerciseCard({
         </div>
         {!editing ? (
           <button
-            onClick={() => setEditing(true)}
+            onClick={() => { setSets(ex.sets.map(setToEditable)); setEditing(true) }}
             className="ml-3 shrink-0 flex items-center gap-1 rounded-lg border border-zinc-200 dark:border-zinc-700 px-2.5 py-1 text-xs font-medium text-zinc-500 hover:text-emerald-600 hover:border-emerald-300 dark:hover:border-emerald-700 transition-colors"
           >
             <Pencil className="size-3" /> Edit sets
@@ -190,53 +228,30 @@ function ExerciseCard({
           {ex.sets.map(s => (
             <div key={s.id} className="flex gap-3 text-xs text-zinc-500">
               <span className="text-zinc-400 w-5 shrink-0">#{s.setNumber}</span>
-              <span>{formatSetPreview(s)}</span>
+              <span>{formatSetPreview(s, distanceUnit)}</span>
             </div>
           ))}
         </div>
       ) : (
         /* Edit mode */
         <div className="space-y-2 mt-1">
+          {showDistance && <div className="flex items-center gap-2 text-xs text-zinc-500">Distance unit <DistanceUnitSelect unit={distanceUnit} onChange={setDistanceOverride}/></div>}
           {sets.map((s, i) => (
-            <div key={i} className="grid grid-cols-[1.5rem_1fr_1fr_1fr_1fr_1fr] gap-1.5 items-center">
-              <span className="text-xs text-zinc-400 text-center">#{i + 1}</span>
-              <input
-                type="number" placeholder="Min reps" value={s.repsMin}
-                onChange={e => updateField(i, 'repsMin', e.target.value)}
-                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-400"
-              />
-              <input
-                type="number" placeholder="Max reps" value={s.repsMax}
-                onChange={e => updateField(i, 'repsMax', e.target.value)}
-                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-400"
-              />
-              <input
-                type="number" placeholder="kg" value={s.weightKg}
-                onChange={e => updateField(i, 'weightKg', e.target.value)}
-                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-400"
-              />
-              <input
-                type="number" placeholder="sec" value={s.durationSecs}
-                onChange={e => updateField(i, 'durationSecs', e.target.value)}
-                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-400"
-              />
-              <input
-                type="number" placeholder="rest" value={s.restSecs}
-                onChange={e => updateField(i, 'restSecs', e.target.value)}
-                className="rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-1 text-xs text-zinc-900 dark:text-white focus:outline-none focus:border-emerald-400"
-              />
+            <div key={i} className="rounded-lg border border-zinc-200 dark:border-zinc-700 p-2 space-y-2">
+              <p className="text-xs font-semibold text-zinc-500">{showRounds ? 'Round' : 'Set'} {i + 1}</p>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {showReps && <>
+                  <label className="text-xs text-zinc-500">Min reps<input type="number" min={1} value={s.repsMin} onChange={e => updateField(i,'repsMin',e.target.value)} className={inputClass}/></label>
+                  <label className="text-xs text-zinc-500">Max reps<input type="number" min={1} value={s.repsMax} onChange={e => updateField(i,'repsMax',e.target.value)} className={inputClass}/></label>
+                </>}
+                {showWeight && <label className="text-xs text-zinc-500">Weight (kg)<input type="number" min={0} value={s.weightKg} onChange={e => updateField(i,'weightKg',e.target.value)} className={inputClass}/></label>}
+                {showDuration && <label className="text-xs text-zinc-500">Time (sec)<input type="number" min={0} step={1} value={s.durationSecs} onChange={e => updateField(i,'durationSecs',e.target.value)} className={inputClass}/></label>}
+                {showDistance && <label className="text-xs text-zinc-500">Distance ({distanceUnit})<DistanceInput label={`Set ${i+1} distance`} valueM={s.distanceM} unit={distanceUnit}
+                  onChange={m => updateField(i,'distanceM',m)} className={inputClass}/></label>}
+                <label className="text-xs text-zinc-500">Rest (sec)<input type="number" min={0} value={s.restSecs} onChange={e => updateField(i,'restSecs',e.target.value)} className={inputClass}/></label>
+              </div>
             </div>
           ))}
-
-          {/* Input labels */}
-          <div className="grid grid-cols-[1.5rem_1fr_1fr_1fr_1fr_1fr] gap-1.5 text-[10px] text-zinc-400 px-0">
-            <span />
-            <span className="text-center">Min rep</span>
-            <span className="text-center">Max rep</span>
-            <span className="text-center">Weight</span>
-            <span className="text-center">Duration</span>
-            <span className="text-center">Rest</span>
-          </div>
 
           {/* Add / remove set */}
           <div className="flex gap-2 pt-1">

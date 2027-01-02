@@ -1,4 +1,5 @@
 import 'server-only'
+import { validTrainerSetTargets } from '@/lib/trainer/athletic-prescription'
 import { NextRequest } from 'next/server'
 import { createClient } from '@/lib/supabase/server'
 import { prisma } from '@/lib/prisma'
@@ -13,6 +14,7 @@ interface SetInput {
   targetRepsMin?:         number | null
   targetRepsMax?:         number | null
   targetWeightKg?:        number | null
+  targetWeightPercent?: number | null
   targetDurationSeconds?: number | null
   targetDistanceM?:       number | null
   targetRir?:             number | null
@@ -73,6 +75,8 @@ export async function PUT(req: NextRequest, { params }: Params) {
     return Response.json({ error: 'sets must be a non-empty array' }, { status: 400 })
   }
 
+  if (!validTrainerSetTargets(sets)) return Response.json({ error: 'Invalid distance or duration targets' }, { status: 400 })
+
   // Replace sets atomically — delete existing, create new.
   // WorkoutSet has no FK to ProgramSet so logged results are unaffected.
   const updated = await prisma.$transaction(async tx => {
@@ -85,6 +89,7 @@ export async function PUT(req: NextRequest, { params }: Params) {
         targetRepsMin:         s.targetRepsMin ?? null,
         targetRepsMax:         s.targetRepsMax ?? null,
         targetWeightKg:        s.targetWeightKg != null ? String(s.targetWeightKg) : null,
+        targetWeightPercent: s.targetWeightPercent ?? null,
         targetDurationSeconds: s.targetDurationSeconds ?? null,
         targetDistanceM:       s.targetDistanceM != null ? String(s.targetDistanceM) : null,
         targetRir:             s.targetRir ?? null,

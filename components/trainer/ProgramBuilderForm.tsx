@@ -1,13 +1,19 @@
 'use client'
 
-import { useState, useRef, useEffect, type MutableRefObject } from 'react'
+import { useState, useRef, type MutableRefObject } from 'react'
 import { commitDraftCount, resizeSets } from '@/lib/training/numeric-input-draft'
-import Image from 'next/image'
 import Link from 'next/link'
 import { useWeightUnit } from '@/lib/hooks/use-weight-unit'
-import { Plus, Trash2, Search, GripVertical, ChevronDown, ChevronUp, Loader2, Check, ChevronsRight } from 'lucide-react'
+import { Plus, Trash2, GripVertical, ChevronDown, ChevronUp, Loader2, Check, ChevronsRight } from 'lucide-react'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { cn } from '@/lib/utils'
+import SharedExercisePicker from '@/components/training/ExercisePicker'
+import { DistanceInput, DistanceUnitSelect } from '@/components/training/DistanceInput'
+import { useDistanceUnit } from '@/lib/hooks/use-distance-unit'
+import { defaultAthleticDistanceUnit } from '@/lib/training/athletic-classification'
+import { distanceLabel, type AthleticDistanceUnit } from '@/lib/training/distance'
+import { replacementTrackingType } from '@/lib/training/exercise-alternatives'
+import { trainerDefaultSets, trainerTrackingFields, validTrainerProgramTargets } from '@/lib/trainer/athletic-prescription'
 
 // ─── Shared types ─────────────────────────────────────────────────────────────
 
@@ -18,6 +24,8 @@ export interface ExerciseResult {
   equipment: string
   target:    string
   thumbnailMediaId?: string | null
+  trackingType?: string
+  ymoveCategory?: string | null
 }
 
 export interface SetDraft {
@@ -25,6 +33,12 @@ export interface SetDraft {
   targetRepsMin?: number
   targetRepsMax?: number
   targetWeightKg?: number
+  targetDurationSeconds?: number
+  targetDistanceM?: number
+  setType?: 'working' | 'warmup' | 'amrap' | 'drop' | 'failure'
+  targetWeightPercent?: number
+  targetRir?: number
+  notes?: string
   restSeconds?:   number
 }
 
@@ -62,13 +76,7 @@ export interface SaveProgramBody {
       trackingType: string
       restSeconds?: number
       notes?:       string
-      sets:         Array<{
-        setNumber:      number
-        targetRepsMin?: number
-        targetRepsMax?: number
-        targetWeightKg?: number
-        restSeconds?:   number
-      }>
+      sets:         SetDraft[]
     }>
   }>
 }
@@ -112,20 +120,15 @@ export function buildSets(
 }
 
 function inferTrackingType(ex: ExerciseResult): string {
-  if (ex.bodyPart?.toLowerCase() === 'cardio') return 'cardio'
-  if (ex.equipment?.toLowerCase().includes('body weight')) return 'bodyweight'
-  return 'strength'
+  return replacementTrackingType(ex)
 }
 
 export function defaultExercise(result: ExerciseResult, sortOrder: number): ExerciseDraft {
+  const trackingType = inferTrackingType(result)
+  const sets = trainerDefaultSets(result.name, trackingType)
   return {
-    id:           uid(),
-    exerciseId:   result.id,
-    exerciseName: result.name,
-    sortOrder,
-    trackingType: inferTrackingType(result),
-    sets:         buildSets(3, 8, 12, undefined, 90, false, undefined),
-    expanded:     true,
+    id: uid(), exerciseId: result.id, exerciseName: result.name, sortOrder,
+    trackingType, sets, restSeconds: sets[0]?.restSeconds, expanded: true,
   }
 }
 
@@ -159,6 +162,15 @@ function ExerciseCard({
   const [progressive, setProgressive] = useState(false)
   const [endWeightKg, setEndWeightKg] = useState<number | undefined>()
   const [advanced, setAdvanced]       = useState(false)
+  const { unit: preferredDistanceUnit } = useDistanceUnit()
+  const [distanceOverride, setDistanceOverride] = useState<AthleticDistanceUnit | null>(null)
+  const { showReps, showWeight, showDuration, showDistance, showRounds } = trainerTrackingFields(
+    ex.exerciseName, ex.trackingType, ex.sets.some(s => s.targetDistanceM != null),
+  )
+  const distanceUnit = distanceOverride ?? defaultAthleticDistanceUnit(ex.exerciseName, ex.trackingType, preferredDistanceUnit)
+  const fieldsClass = 'grid gap-2 grid-cols-2 sm:grid-cols-4'
+  const inputClass = 'w-full min-w-0 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-2 text-sm text-zinc-900 dark:text-white text-center focus:outline-none focus:border-zinc-400'
+
 
   function push(patch: {
     n?: number; rMin?: number; rMax?: number
@@ -173,20 +185,23 @@ function ExerciseCard({
     const prog = patch.prog !== undefined ? patch.prog : progressive
     const eKg  = 'eKg' in patch ? patch.eKg : endWeightKg
 
-    // Count-only change: preserve existing individual set prescriptions.
-    const countOnly = 'n' in patch && !('rMin' in patch) && !('rMax' in patch) &&
-      !('wKg' in patch) && patch.rest === undefined && patch.prog === undefined && !('eKg' in patch)
-    if (countOnly) {
-      onChange({ sets: resizeSets(ex.sets, n, () => ({
-        targetRepsMin: repsMin, targetRepsMax: repsMax,
-        targetWeightKg: weightKg, restSeconds: restSec,
-      })) })
-      return
-    }
-    onChange({ sets: buildSets(n, rMin, rMax, wKg, rest, prog, eKg) })
+    let sets = resizeSets(ex.sets, n, () => ({
+      ...trainerDefaultSets(ex.exerciseName, ex.trackingType)[0],
+    }))
+    const changeWeight = 'wKg' in patch || 'prog' in patch || 'eKg' in patch
+    const weights = changeWeight ? buildSets(n, rMin, rMax, wKg, rest, prog, eKg) : null
+    sets = sets.map((set, i) => ({
+      ...set,
+      ...('rMin' in patch && showReps ? {targetRepsMin: rMin} : {}),
+      ...('rMax' in patch && showReps ? {targetRepsMax: rMax} : {}),
+      ...(changeWeight && showWeight ? {targetWeightKg: weights?.[i]?.targetWeightKg} : {}),
+      ...('rest' in patch ? {restSeconds: rest} : {}),
+    }))
+    onChange({ sets, ...('rest' in patch ? {restSeconds: rest} : {}) })
   }
 
   function removeSetAt(i: number) {
+    if (ex.sets.length <= 1) return
     const sets = ex.sets.filter((_, idx) => idx !== i).map((s, idx) => ({ ...s, setNumber: idx + 1 }))
     onChange({ sets })
     setNumSets(sets.length)
@@ -212,9 +227,9 @@ function ExerciseCard({
 
       {ex.expanded && (
         <div className="p-3 space-y-3">
-          <div className="grid grid-cols-4 gap-2">
+          <div className={fieldsClass}>
             <div>
-              <label className="text-[10px] font-semibold text-zinc-400 uppercase block mb-1">Sets</label>
+              <label className="text-[10px] font-semibold text-zinc-400 uppercase block mb-1">{showRounds ? "Rounds" : "Sets"}</label>
               <input
                 type="number"
                 min={1}
@@ -242,6 +257,7 @@ function ExerciseCard({
                 className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-2 text-sm text-zinc-900 dark:text-white text-center focus:outline-none focus:border-zinc-400"
               />
             </div>
+            {showReps && (
             <div>
               <label className="text-[10px] font-semibold text-zinc-400 uppercase block mb-1">Reps</label>
               <div className="flex items-center gap-1">
@@ -300,6 +316,8 @@ function ExerciseCard({
                 />
               </div>
             </div>
+            )}
+            {showWeight && (
             <div>
               <label className="text-[10px] font-semibold text-zinc-400 uppercase block mb-1">Wt ({unit})</label>
               <input
@@ -314,22 +332,35 @@ function ExerciseCard({
                 className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-2 text-sm text-zinc-900 dark:text-white text-center focus:outline-none focus:border-zinc-400"
               />
             </div>
+            )}
             <div>
               <label className="text-[10px] font-semibold text-zinc-400 uppercase block mb-1">Rest (s)</label>
               <input
                 type="number"
                 value={restSec}
                 onChange={e => {
-                  const v = Number(e.target.value) || 60
+                  const v = e.target.value === "" ? 0 : Number(e.target.value)
+                  if (!Number.isInteger(v) || v < 0) return
                   setRestSec(v)
                   push({ rest: v })
                 }}
                 className="w-full rounded-lg border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 px-2 py-2 text-sm text-zinc-900 dark:text-white text-center focus:outline-none focus:border-zinc-400"
               />
             </div>
+            {showDuration && <label className="text-xs text-zinc-500">
+              <span className="block mb-1 text-[10px] font-semibold uppercase">Time (sec)</span>
+              <input aria-label="Duration per round in seconds" type="number" min={0} step={1} inputMode="numeric"
+                value={ex.sets.every(s => s.targetDurationSeconds === ex.sets[0]?.targetDurationSeconds) ? ex.sets[0]?.targetDurationSeconds ?? '' : ''} placeholder={ex.sets.some(s => s.targetDurationSeconds !== ex.sets[0]?.targetDurationSeconds) ? "Mixed" : "—"} className={inputClass}
+                onChange={e => onChange({sets: ex.sets.map(s => ({...s,targetDurationSeconds:e.target.value === '' ? undefined : Number(e.target.value)}))})}/>
+            </label>}
+            {showDistance && <div className="text-xs text-zinc-500">
+              <div className="flex items-center gap-1 mb-1"><span className="text-[10px] font-semibold uppercase">Distance</span><DistanceUnitSelect unit={distanceUnit} onChange={setDistanceOverride}/></div>
+              <DistanceInput valueM={ex.sets.every(s => Object.is(s.targetDistanceM, ex.sets[0]?.targetDistanceM)) ? ex.sets[0]?.targetDistanceM : null} placeholder={ex.sets.some(s => !Object.is(s.targetDistanceM,ex.sets[0]?.targetDistanceM)) ? "Mixed" : "—"} unit={distanceUnit} label="Target distance per round" className={inputClass}
+                onChange={m => onChange({sets:ex.sets.map(s => ({...s,targetDistanceM:m ?? undefined}))})}/>
+            </div>}
           </div>
 
-          <div>
+          {showWeight && <div>
             <button
               type="button"
               onClick={() => {
@@ -386,7 +417,7 @@ function ExerciseCard({
                 </div>
               </div>
             )}
-          </div>
+          </div>}
 
           {ex.sets.length > 0 && (
             <div className="rounded-xl bg-zinc-50 dark:bg-zinc-800/50 px-3 py-2.5 space-y-1.5">
@@ -406,68 +437,36 @@ function ExerciseCard({
 
               {advanced ? (
                 <div className="space-y-1.5">
-                  <div className="grid grid-cols-[20px_1fr_1fr_1fr_20px] gap-1.5 text-[10px] font-semibold uppercase text-zinc-400">
-                    <span className="text-center">#</span>
-                    <span className="text-center">Reps</span>
-                    <span className="text-center">Wt ({unit})</span>
-                    <span className="text-center">Rest</span>
-                    <span />
-                  </div>
-                  {ex.sets.map((s, i) => (
-                    <div key={i} className="grid grid-cols-[20px_1fr_1fr_1fr_20px] gap-1.5 items-center">
-                      <span className="text-center text-xs font-semibold text-zinc-400">{s.setNumber}</span>
-                      <div className="flex items-center gap-0.5">
-                        <input
-                          type="number"
-                          value={s.targetRepsMin ?? ''}
-                          onChange={e => {
-                            const sets = ex.sets.map((s2, idx) => idx === i ? { ...s2, targetRepsMin: e.target.value ? Number(e.target.value) : undefined } : s2)
-                            onChange({ sets })
-                          }}
-                          className="w-full rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 py-1.5 text-xs text-zinc-900 dark:text-white text-center focus:outline-none"
-                        />
-                        <span className="text-zinc-300 text-[10px] shrink-0">–</span>
-                        <input
-                          type="number"
-                          value={s.targetRepsMax ?? ''}
-                          onChange={e => {
-                            const sets = ex.sets.map((s2, idx) => idx === i ? { ...s2, targetRepsMax: e.target.value ? Number(e.target.value) : undefined } : s2)
-                            onChange({ sets })
-                          }}
-                          className="w-full rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 py-1.5 text-xs text-zinc-900 dark:text-white text-center focus:outline-none"
-                        />
+                  {ex.sets.map((set, i) => {
+                    const update = (patch: Partial<SetDraft>) => onChange({sets:ex.sets.map((s,j) => j === i ? {...s,...patch} : s)})
+                    return <div key={i} className="rounded-lg border border-zinc-200 dark:border-zinc-700 p-2 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-zinc-500">{showRounds ? 'Round' : 'Set'} {set.setNumber}</span>
+                        <button type="button" aria-label={`Remove set ${set.setNumber}`} disabled={ex.sets.length <= 1}
+                          onClick={() => removeSetAt(i)} className="text-zinc-400 hover:text-red-500 disabled:opacity-30"><Trash2 className="size-3.5"/></button>
                       </div>
-                      <input
-                        type="number"
-                        placeholder={unit}
-                        value={kgToDisplay(s.targetWeightKg, unit)}
-                        onChange={e => {
-                          const sets = ex.sets.map((s2, idx) => idx === i ? { ...s2, targetWeightKg: inputToKg(e.target.value, unit) } : s2)
-                          onChange({ sets })
-                        }}
-                        className="w-full rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 py-1.5 text-xs text-zinc-900 dark:text-white text-center focus:outline-none"
-                      />
-                      <input
-                        type="number"
-                        value={s.restSeconds ?? ''}
-                        onChange={e => {
-                          const sets = ex.sets.map((s2, idx) => idx === i ? { ...s2, restSeconds: e.target.value ? Number(e.target.value) : undefined } : s2)
-                          onChange({ sets })
-                        }}
-                        className="w-full rounded border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 px-1 py-1.5 text-xs text-zinc-900 dark:text-white text-center focus:outline-none"
-                      />
-                      <button
-                        onClick={() => removeSetAt(i)}
-                        className="flex items-center justify-center text-zinc-300 hover:text-red-400 transition-colors"
-                      >
-                        <Trash2 className="size-3" />
-                      </button>
+                      <div className={fieldsClass}>
+                        {showReps && <>
+                          <label className="text-xs text-zinc-500">Min reps<input type="number" min={1} value={set.targetRepsMin ?? ''} className={inputClass}
+                            onChange={e => update({targetRepsMin:e.target.value === '' ? undefined : Number(e.target.value)})}/></label>
+                          <label className="text-xs text-zinc-500">Max reps<input type="number" min={1} value={set.targetRepsMax ?? ''} className={inputClass}
+                            onChange={e => update({targetRepsMax:e.target.value === '' ? undefined : Number(e.target.value)})}/></label>
+                        </>}
+                        {showWeight && <label className="text-xs text-zinc-500">Weight ({unit})<input type="number" min={0} value={kgToDisplay(set.targetWeightKg,unit)} className={inputClass}
+                          onChange={e => update({targetWeightKg:inputToKg(e.target.value,unit)})}/></label>}
+                        {showDuration && <label className="text-xs text-zinc-500">Time (sec)<input type="number" min={0} step={1} value={set.targetDurationSeconds ?? ''} className={inputClass}
+                          onChange={e => update({targetDurationSeconds:e.target.value === '' ? undefined : Number(e.target.value)})}/></label>}
+                        {showDistance && <label className="text-xs text-zinc-500">Distance ({distanceUnit})<DistanceInput label={`Set ${set.setNumber} distance`} valueM={set.targetDistanceM}
+                          unit={distanceUnit} className={inputClass} onChange={m => update({targetDistanceM:m ?? undefined})}/></label>}
+                        <label className="text-xs text-zinc-500">Rest (sec)<input type="number" min={0} value={set.restSeconds ?? ''} className={inputClass}
+                          onChange={e => update({restSeconds:e.target.value === '' ? undefined : Number(e.target.value)})}/></label>
+                      </div>
                     </div>
-                  ))}
+                  })}
                   <button
                     onClick={() => {
                       const last = ex.sets[ex.sets.length - 1]
-                      const newSet: SetDraft = { setNumber: ex.sets.length + 1, targetRepsMin: last?.targetRepsMin, targetRepsMax: last?.targetRepsMax, targetWeightKg: last?.targetWeightKg, restSeconds: last?.restSeconds }
+                      const newSet: SetDraft = { ...(last ?? trainerDefaultSets(ex.exerciseName, ex.trackingType)[0]), setNumber: ex.sets.length + 1 }
                       onChange({ sets: [...ex.sets, newSet] })
                       setNumSets(ex.sets.length + 1)
                     }}
@@ -480,11 +479,13 @@ function ExerciseCard({
                 ex.sets.map((s, i) => (
                   <div key={i} className="flex items-center gap-2 text-xs">
                     <span className="w-4 text-center font-semibold text-zinc-400 shrink-0">{s.setNumber}</span>
-                    <span className="text-zinc-700 dark:text-zinc-300">
-                      {s.targetRepsMin ?? '?'}
-                      {s.targetRepsMax && s.targetRepsMax !== s.targetRepsMin ? `–${s.targetRepsMax}` : ''} reps
-                    </span>
-                    {s.targetWeightKg !== undefined && (
+                    {showReps && (s.targetRepsMin != null || s.targetRepsMax != null) && <span className="text-zinc-700 dark:text-zinc-300">
+                      {s.targetRepsMin ?? s.targetRepsMax}
+                      {s.targetRepsMax && s.targetRepsMin != null && s.targetRepsMax !== s.targetRepsMin ? `–${s.targetRepsMax}` : ''} reps
+                    </span>}
+                    {s.targetDurationSeconds != null && <span className="text-zinc-500">{s.targetDurationSeconds}s</span>}
+                    {s.targetDistanceM != null && <span className="text-zinc-500">{distanceLabel(s.targetDistanceM,distanceUnit)}</span>}
+                    {showWeight && s.targetWeightKg != null && (
                       <span className="text-zinc-500">
                         · {kgToDisplay(s.targetWeightKg, unit)} {unit}
                       </span>
@@ -523,98 +524,16 @@ function ExerciseCard({
 // ─── ExercisePicker ───────────────────────────────────────────────────────────
 
 function ExercisePicker({ onSelect }: { onSelect: (ex: ExerciseResult) => void }) {
-  const [query, setQuery]         = useState('')
-  const [results, setResults]     = useState<ExerciseResult[]>([])
-  const [searching, setSearching] = useState(false)
-  const [open, setOpen]           = useState(false)
-  const [ymoveMode, setYmoveMode] = useState<boolean | null>(null)
-  const debounceRef               = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  useEffect(() => {
-    fetch('/api/training/exercises/config')
-      .then(r => r.json())
-      .then((d: { ymove: boolean }) => setYmoveMode(d.ymove === true))
-      .catch(() => setYmoveMode(false))
-  }, [])
-
-  function handleQuery(val: string) {
-    setQuery(val)
-    if (debounceRef.current) clearTimeout(debounceRef.current)
-    if (!val.trim()) { setResults([]); setOpen(false); return }
-
-    debounceRef.current = setTimeout(async () => {
-      setSearching(true)
-      try {
-        if (ymoveMode === true) {
-          const r = await fetch(`/api/training/exercises/ymove?q=${encodeURIComponent(val)}&limit=20`)
-          if (r.ok) {
-            const d = await r.json() as { items: ExerciseResult[] }
-            setResults(d.items ?? [])
-            setOpen(true)
-          }
-        } else {
-          const r = await fetch(`/api/training/exercises?q=${encodeURIComponent(val)}&limit=20`)
-          if (r.ok) {
-            const d = await r.json() as { exercises: ExerciseResult[] }
-            setResults(d.exercises ?? [])
-            setOpen(true)
-          }
-        }
-      } finally {
-        setSearching(false)
-      }
-    }, 300)
-  }
-
-  function select(ex: ExerciseResult) {
-    onSelect(ex)
-    setQuery('')
-    setResults([])
-    setOpen(false)
-  }
-
-  return (
-    <div className="relative">
-      <div className="flex items-center gap-2 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-600 px-3 py-2 focus-within:border-zinc-500">
-        <Search className="size-4 text-zinc-400 shrink-0" />
-        {searching && <Loader2 className="size-4 animate-spin text-zinc-400 shrink-0" />}
-        <input
-          type="text"
-          value={query}
-          onChange={e => handleQuery(e.target.value)}
-          placeholder="Search exercises to add…"
-          className="flex-1 bg-transparent text-sm text-zinc-900 dark:text-white placeholder:text-zinc-400 focus:outline-none"
-        />
-      </div>
-      {open && results.length > 0 && (
-        <div className="absolute top-full left-0 right-0 z-20 mt-1 max-h-56 overflow-y-auto rounded-xl border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 shadow-lg">
-          {results.map(ex => (
-            <button
-              key={ex.id}
-              onClick={() => select(ex)}
-              className="flex w-full items-center gap-2 px-3 py-2.5 text-left hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors border-b border-zinc-50 dark:border-zinc-800 last:border-0"
-            >
-              {ymoveMode && ex.thumbnailMediaId ? (
-                <Image
-                  src={`/api/ymove/thumbnail/${ex.thumbnailMediaId}?crop=square`}
-                  alt=""
-                  width={32}
-                  height={32}
-                  unoptimized
-                  loading="lazy"
-                  className="size-8 rounded-md object-cover shrink-0 bg-zinc-100 dark:bg-zinc-800"
-                />
-              ) : null}
-              <div>
-                <p className="text-sm font-medium text-zinc-900 dark:text-white">{ex.name}</p>
-                <p className="text-xs text-zinc-400 capitalize">{ex.bodyPart} · {ex.equipment}</p>
-              </div>
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  )
+  const [open, setOpen] = useState(false)
+  return <>
+    <button type="button" onClick={() => setOpen(true)} className="w-full flex items-center justify-center gap-2 rounded-xl border border-dashed border-zinc-300 dark:border-zinc-600 px-3 py-3 text-sm text-zinc-500">
+      <Plus className="size-4"/> Add exercise
+    </button>
+    {open && <>
+      <div className="fixed inset-0 z-40 bg-black/60" onClick={() => setOpen(false)}/>
+      <SharedExercisePicker includeCustom={false} onSelect={ex => { onSelect(ex); setOpen(false) }} onClose={() => setOpen(false)}/>
+    </>}
+  </>
 }
 
 // ─── ProgramBuilderForm ───────────────────────────────────────────────────────
@@ -721,10 +640,7 @@ export function ProgramBuilderForm({
         const committedCount = commitDraftCount(numSetsDraft, sets.length, 1, 20)
         if (committedCount !== sets.length) {
           sets = resizeSets(sets, committedCount, () => ({
-            targetRepsMin:  sets[0]?.targetRepsMin,
-            targetRepsMax:  sets[0]?.targetRepsMax,
-            targetWeightKg: sets[0]?.targetWeightKg,
-            restSeconds:    sets[0]?.restSeconds,
+            ...trainerDefaultSets(ex.exerciseName, ex.trackingType)[0],
           }))
         }
 
@@ -732,8 +648,9 @@ export function ProgramBuilderForm({
         // Current committed repsMin/repsMax come from the first set (post count-resize).
         const currentRepsMin = sets[0]?.targetRepsMin ?? 8
         const currentRepsMax = sets[0]?.targetRepsMax ?? 12
-        const repsMinDraft = repsMinDraftRefs.current[ex.id]?.current ?? null
-        const repsMaxDraft = repsMaxDraftRefs.current[ex.id]?.current ?? null
+        const hasReps = trainerTrackingFields(ex.exerciseName, ex.trackingType).showReps
+        const repsMinDraft = hasReps ? repsMinDraftRefs.current[ex.id]?.current ?? null : null
+        const repsMaxDraft = hasReps ? repsMaxDraftRefs.current[ex.id]?.current ?? null : null
         const committedRepsMax = repsMaxDraft !== null
           ? commitDraftCount(repsMaxDraft, currentRepsMax, currentRepsMin, 999)
           : currentRepsMax
@@ -752,6 +669,11 @@ export function ProgramBuilderForm({
       }),
     }))
 
+    if (!validTrainerProgramTargets(effectiveDays)) {
+      setError('Enter valid distances and durations, or clear the fields.')
+      setSaving(false)
+      return
+    }
     const body: SaveProgramBody = {
       name:            name.trim(),
       description:     description.trim() || undefined,
@@ -767,20 +689,19 @@ export function ProgramBuilderForm({
           trackingType: ex.trackingType,
           restSeconds:  ex.restSeconds,
           notes:        ex.notes,
-          sets:         ex.sets.map(s => ({
-            setNumber:      s.setNumber,
-            targetRepsMin:  s.targetRepsMin,
-            targetRepsMax:  s.targetRepsMax,
-            targetWeightKg: s.targetWeightKg,
-            restSeconds:    s.restSeconds,
-          })),
+          sets:         ex.sets.map(s => ({ ...s })),
         })),
       })),
     }
 
-    const d = await onSave(body)
-    if (d.error) {
-      setError(d.error)
+    try {
+      const d = await onSave(body)
+      if (d.error) {
+        setError(d.error)
+        setSaving(false)
+      }
+    } catch {
+      setError('Could not save program. Please try again.')
       setSaving(false)
     }
     // onSave handles navigation on success

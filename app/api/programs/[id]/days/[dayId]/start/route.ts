@@ -36,7 +36,7 @@ export async function POST(req: NextRequest, { params }: Params) {
     const day = await prisma.programDay.findFirst({
       where: { id: dayId, program: { id: programId, userId: user.id } },
       include: {
-        program: { select: { name: true, durationWeeks: true } },
+        program: { select: { name: true, durationWeeks: true, trainerCreatedById: true } },
         exercises: {
           orderBy: { sortOrder: 'asc' },
           include: { sets: { orderBy: { setNumber: 'asc' } } },
@@ -57,7 +57,8 @@ export async function POST(req: NextRequest, { params }: Params) {
         programDayId: dayId,
         title: maxWeek > 1 ? `${day.name} — Week ${week}` : day.name,
         status: 'in_progress',
-        source: 'manual',
+        source: day.program.trainerCreatedById ? 'trainer_assigned' : 'manual',
+        assignedById: day.program.trainerCreatedById ?? null,
         scheduledDate: now,
         startedAt: now,
         exercises: {
