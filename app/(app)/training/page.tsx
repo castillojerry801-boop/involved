@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import { NutritionSharing } from '@/components/trainer/NutritionSharing'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Dumbbell, Plus, ChevronRight, BookOpen, ClipboardList, Calendar, PlayCircle, Zap, LayoutTemplate, BarChart2, Calculator, Target, MessageCircle } from 'lucide-react'
+import { Dumbbell, Plus, ChevronRight, BookOpen, ClipboardList, Calendar, PlayCircle, Zap, LayoutTemplate, BarChart2, Calculator, Target, MessageCircle, Download } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Card } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -26,6 +26,7 @@ const TOOLS = [
   { href: '/training/volume',           icon: BarChart2,     label: 'Volume'         },
   { href: '/training/plate-calculator', icon: Calculator,    label: 'Plate calc'     },
   { href: '/training/exercises/custom', icon: Plus,          label: 'Custom'         },
+  { href: '/training/import-history',   icon: Download,      label: 'Import history' },
 ]
 
 export default async function TrainingPage() {
